@@ -40,7 +40,7 @@ local function makeWidget(kind, name, parent)
     function w:SetMovable() end
     function w:RegisterForDrag() end
     function w:SetAutoFocus() end
-    function w:SetMultiLine() end
+    function w:SetMultiLine(v) self._multiLine = v end
     function w:SetFont() end
     function w:SetTextColor() end
     function w:SetJustifyH() end
@@ -360,6 +360,30 @@ assert(string.find(countLabel:GetText(), 'Показано 4 з 4', 1, true) ~= 
 _G._setTime(1700000000 + 8 * 86400)
 copyBtn._scripts.OnClick(copyBtn)
 assert(copyDlg.edit:GetText() == '', 'Copy must prune expired entries and not export stale lastVisible')
+
+-- Shift-Click on player link: inserts name when compose is focused, calls SetItemRef (/who) when unfocused
+local composeBox
+for _, f in ipairs(_G._createdFrames) do
+    if f._kind == 'EditBox' and f._scripts.OnEnterPressed ~= nil then composeBox = f end
+end
+assert(composeBox ~= nil, 'compose EditBox must exist')
+local composeFocused = true
+composeBox.HasFocus = function() return composeFocused end
+composeBox.Insert = function(self, t) self._text = (self._text or '') .. t end
+IsShiftKeyDown = function() return true end
+local setItemRefCalled = nil
+SetItemRef = function(lnk) setItemRefCalled = lnk end
+
+feed._scripts.OnHyperlinkClick(feed, 'player:Astrent', '[Astrent]', 'LeftButton')
+assert(composeBox:GetText() == 'Astrent', 'Shift-Click on player link with focused compose must insert player name')
+assert(setItemRefCalled == nil, 'SetItemRef must not run when compose is focused')
+
+composeFocused = false
+feed._scripts.OnHyperlinkClick(feed, 'player:Astrent', '[Astrent]', 'LeftButton')
+assert(setItemRefCalled == 'player:Astrent', 'Shift-Click on player link without focused input must call SetItemRef for /who info')
+IsShiftKeyDown = nil
+SetItemRef = nil
+
 ''')
 
 print('GuildChat checks passed')

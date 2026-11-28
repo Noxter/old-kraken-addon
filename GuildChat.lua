@@ -639,16 +639,39 @@ local function createPage(parent)
         syncScrollbar()
     end)
     feed:SetScript('OnHyperlinkClick', function(self, link, text, button)
+        local isShift = (type(IsShiftKeyDown) == 'function' and IsShiftKeyDown())
+            or (type(IsModifiedClick) == 'function' and IsModifiedClick('CHATLINK'))
         if type(link) == 'string' and string.sub(link, 1, 7) == 'player:' then
             local target = string.match(link, '^player:([^:]+)')
             if target and target ~= '' then
-                if button == 'RightButton' then
+                if isShift and button == 'LeftButton' then
+                    local box = pageState.compose
+                    if box and box.HasFocus and box:HasFocus() then
+                        if box.Insert then box:Insert(target) else box:SetText((box:GetText() or '') .. target) end
+                        return
+                    end
+                    if type(ChatEdit_GetActiveWindow) == 'function' and ChatEdit_GetActiveWindow() and type(ChatEdit_InsertLink) == 'function' then
+                        ChatEdit_InsertLink(target)
+                        return
+                    end
+                    if type(SetItemRef) == 'function' then
+                        pcall(SetItemRef, link, text, button, self)
+                    end
+                    return
+                elseif button == 'RightButton' then
                     openAuthorMenu(target)
                 elseif type(ChatFrame_OpenChat) == 'function' then
                     ChatFrame_OpenChat('/w ' .. target .. ' ')
                 end
             end
             return
+        end
+        if isShift and button == 'LeftButton' and type(text) == 'string' and text ~= '' then
+            local box = pageState.compose
+            if box and box.HasFocus and box:HasFocus() then
+                if box.Insert then box:Insert(text) else box:SetText((box:GetText() or '') .. text) end
+                return
+            end
         end
         if link == 'oldkraken:groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
             OldKraken.GroupFinder:Show('all')
@@ -710,6 +733,7 @@ local function createPage(parent)
     pageState.onlineLabel = onlineLabel
     pageState.feed = feed
     pageState.scrollbar = scrollbar
+    pageState.compose = compose
     pageState.countLabel = countLabel
     renderMessages()
     return page
