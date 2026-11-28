@@ -471,6 +471,17 @@ local function renderMessages()
 
     local feed = pageState.feed
     if feed and type(feed.Clear) == 'function' and type(feed.AddMessage) == 'function' then
+        local wasAtBottom = true
+        local prevOffset = 0
+        if type(feed.AtBottom) == 'function' then
+            wasAtBottom = feed:AtBottom() and true or false
+        elseif type(feed.GetScrollOffset) == 'function' then
+            prevOffset = tonumber(feed:GetScrollOffset()) or 0
+            wasAtBottom = prevOffset == 0
+        end
+        if not wasAtBottom and type(feed.GetScrollOffset) == 'function' then
+            prevOffset = tonumber(feed:GetScrollOffset()) or prevOffset
+        end
         feed:Clear()
         local now = serverTime()
         local todayKey = dayKeyFor(now)
@@ -482,8 +493,10 @@ local function renderMessages()
             pageState.hadEmptyPlaceholder = true
             feed:AddMessage('|cff8b96a8' .. T('Історія гільдійського чату порожня або за запитом нічого не знайдено.') .. '|r')
         end
-        if type(feed.ScrollToBottom) == 'function' then
-            feed:ScrollToBottom()
+        if wasAtBottom then
+            if type(feed.ScrollToBottom) == 'function' then feed:ScrollToBottom() end
+        elseif prevOffset > 0 and type(feed.SetScrollOffset) == 'function' then
+            feed:SetScrollOffset(prevOffset)
         end
     end
 
@@ -527,9 +540,17 @@ function GuildChat:OnMessageAdded(entry, pruned)
     if matches then
         local feed = pageState.feed
         if feed and type(feed.AddMessage) == 'function' then
+            local wasAtBottom = true
+            if type(feed.AtBottom) == 'function' then
+                wasAtBottom = feed:AtBottom() and true or false
+            elseif type(feed.GetScrollOffset) == 'function' then
+                wasAtBottom = (tonumber(feed:GetScrollOffset()) or 0) == 0
+            end
             local now = serverTime()
             appendEntryToFeed(feed, entry, dayKeyFor(now), dayKeyFor(now - 86400))
-            if type(feed.ScrollToBottom) == 'function' then feed:ScrollToBottom() end
+            if wasAtBottom and type(feed.ScrollToBottom) == 'function' then
+                feed:ScrollToBottom()
+            end
         end
         if type(pageState.lastVisible) == 'table' and q ~= '' then
             pageState.lastVisible[#pageState.lastVisible + 1] = entry
@@ -680,8 +701,22 @@ local function createPage(parent)
             OldKraken.GuildEvents:Show()
             return
         end
+        if type(ItemRefTooltip) == 'table' and ItemRefTooltip.IsShown and ItemRefTooltip:IsShown() and pageState.lastItemRefLink == link then
+            if type(HideUIPanel) == 'function' then
+                HideUIPanel(ItemRefTooltip)
+            elseif ItemRefTooltip.Hide then
+                ItemRefTooltip:Hide()
+            end
+            pageState.lastItemRefLink = nil
+            return
+        end
         if type(SetItemRef) == 'function' then
             pcall(SetItemRef, link, text, button, self)
+            if type(ItemRefTooltip) == 'table' and ItemRefTooltip.IsShown and ItemRefTooltip:IsShown() then
+                pageState.lastItemRefLink = link
+            else
+                pageState.lastItemRefLink = nil
+            end
         end
     end)
 
