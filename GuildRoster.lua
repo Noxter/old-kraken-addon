@@ -455,6 +455,36 @@ local function CreateRosterWindow(parent)
     frame.totalChip:ClearAllPoints()
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
+    if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 28})
+        rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, -2)
+        rosterSubTab:SetActive(true)
+
+        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 28})
+        historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
+        historySubTab:SetActive(false)
+
+        local function showRosterTab()
+            if frame.historyPanel then frame.historyPanel:Hide() end
+            rosterSubTab:SetActive(true)
+            historySubTab:SetActive(false)
+        end
+        local function showHistoryTab()
+            if frame.historyPanel then
+                frame.historyPanel:Show()
+                OldKraken.GuildRosterHistory:RequestLog()
+                OldKraken.GuildRosterHistory:RenderUI()
+            end
+            rosterSubTab:SetActive(false)
+            historySubTab:SetActive(true)
+        end
+        frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
+        rosterSubTab:SetScript("OnClick", showRosterTab)
+        historySubTab:SetScript("OnClick", showHistoryTab)
+        frame.rosterSubTab = rosterSubTab
+        frame.historySubTab = historySubTab
+    end
+
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
     OldKraken.UIStyle.Input(searchBox, {rounded = true})
     searchBox:SetSize(248, 34)
@@ -569,6 +599,16 @@ local function CreateRosterWindow(parent)
     end
     frame.summaryText = summary
     frame.footerText = summary
+
+    local historyButton = CreateFrame("Button", "OldKrakenRosterHistoryButton", frame, "UIPanelButtonTemplate")
+    OldKraken.UIStyle.Button(historyButton, nil, {rounded = true})
+    historyButton:SetSize(84, 24)
+    historyButton:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 10)
+    historyButton:SetText(T("Історія"))
+    historyButton:SetScript("OnClick", function()
+        if OldKraken.GuildRosterHistory then OldKraken.GuildRosterHistory:Show() end
+    end)
+    frame.historyButton = historyButton
 
     CreateColumnHeader(frame, T("ІМ'Я"), "name", 40, 190)
     CreateColumnHeader(frame, T("РАНГ"), "rank", 240, 70)
@@ -1604,6 +1644,9 @@ SlashCmdList["OLDKRAKEN"] = function(message)
         return
     elseif command == 'chat' then
         if OldKraken.GuildChat then OldKraken.GuildChat:Show() end
+        return
+    elseif command == 'roster history' then
+        if OldKraken.GuildRosterHistory then OldKraken.GuildRosterHistory:Show() end
         return
     elseif command == 'events' or command == 'calendar' then
         if OldKraken.GuildEvents then OldKraken.GuildEvents:Show() end
