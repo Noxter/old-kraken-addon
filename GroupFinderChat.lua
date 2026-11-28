@@ -1,5 +1,7 @@
 -- Highlight and format Old Kraken group announcements in the local guild chat.
-local T = OldKraken and OldKraken.Translate or function(text) return text end
+OldKraken = OldKraken or {}
+OldKraken.GroupFinderChat = OldKraken.GroupFinderChat or {}
+local T = OldKraken.Translate or function(text) return text end
 local GOLD = '|cffe0b052'
 local MUTED = '|cff9aa4b2'
 local CREAM = '|cfff3ebd3'
@@ -95,6 +97,11 @@ local function formatAnnouncement(message)
         return GOLD .. message .. '|r ' .. link
     end
     return formatEventAnnouncement(message)
+end
+
+function OldKraken.GroupFinderChat:FormatAnnouncement(message)
+    if type(message) ~= 'string' then return nil end
+    return formatAnnouncement(message)
 end
 
 local function highlightGroupChat(_, event, message, ...)

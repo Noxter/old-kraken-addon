@@ -3,7 +3,7 @@ OldKraken = OldKraken or {}
 local Database = {}
 OldKraken.Database = Database
 
-local SCHEMA_VERSION = 3
+local SCHEMA_VERSION = 4
 
 local function EnsureTable(parent, key)
     if type(parent[key]) ~= "table" then
@@ -50,6 +50,7 @@ local DEFAULTS = {
     events = {},
     groupFinder = {},
     workshop = {},
+    guildChat = {},
 }
 
 local function NormalizeRosterSettings(settings)
@@ -111,12 +112,18 @@ function Database.Initialize()
         db.schemaVersion = 3
     end
 
+    if schemaVersion < 4 then
+        EnsureTable(db, "guildChat")
+        db.schemaVersion = 4
+    end
+
     EnsureTable(db, "settings")
     EnsureTable(db.settings, "roster")
     EnsureTable(db, "roster")
     EnsureTable(db, "events")
     EnsureTable(db, "groupFinder")
     EnsureTable(db, "workshop")
+    EnsureTable(db, "guildChat")
     ApplyDefaults(db, DEFAULTS)
     NormalizeRosterSettings(db.settings.roster)
 

@@ -1597,6 +1597,14 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     elseif command == 'new' or command == 'whatsnew' then
         if OldKraken.WhatsNew then OldKraken.WhatsNew:Show(true) end
         return
+    elseif command == 'chat clear' then
+        if OldKraken.GuildChat and OldKraken.GuildChat:ClearHistory() then
+            chatInfo(T('Історію гільдійського чату очищено.'))
+        end
+        return
+    elseif command == 'chat' then
+        if OldKraken.GuildChat then OldKraken.GuildChat:Show() end
+        return
     elseif command == 'events' or command == 'calendar' then
         if OldKraken.GuildEvents then OldKraken.GuildEvents:Show() end
         return

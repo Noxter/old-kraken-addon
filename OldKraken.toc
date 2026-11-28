@@ -13,6 +13,7 @@ Core.lua
 UIHub.lua
 Communication.lua
 GuildRoster.lua
+GuildChat.lua
 ActivityCatalog.lua
 GroupFinder.lua
 GroupFinderIntegration.lua

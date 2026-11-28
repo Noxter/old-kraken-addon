@@ -1,0 +1,365 @@
+from pathlib import Path
+from lupa.lua51 import LuaRuntime
+
+root = Path(__file__).resolve().parents[1]
+lua = LuaRuntime(unpack_returned_tuples=True)
+
+lua.execute('''
+OldKraken = { version = "0.5.10-alpha.1", Translate = function(s) return s end }
+local listeners = {}
+function OldKraken:On(ev, fn)
+    listeners[ev] = listeners[ev] or {}
+    table.insert(listeners[ev], fn)
+end
+function OldKraken:Fire(ev, ...)
+    for _, fn in ipairs(listeners[ev] or {}) do fn(...) end
+end
+function OldKraken:InvitePlayer(name)
+    _G._invited = name
+end
+
+local function makeWidget(kind, name, parent)
+    local w = {
+        _kind = kind,
+        _name = name,
+        _parent = parent,
+        _text = '',
+        _visible = true,
+        _scripts = {},
+        _messages = {},
+        _clearCount = 0,
+        _scrollRectUpdates = 0,
+    }
+    function w:SetPoint() end
+    function w:SetAllPoints() end
+    function w:SetSize(width, height) self.width = width; self.height = height end
+    function w:SetHeight(h) self.height = h end
+    function w:SetWidth(width) self.width = width end
+    function w:SetFrameStrata() end
+    function w:EnableMouse() end
+    function w:SetMovable() end
+    function w:RegisterForDrag() end
+    function w:SetAutoFocus() end
+    function w:SetMultiLine() end
+    function w:SetFont() end
+    function w:SetTextColor() end
+    function w:SetJustifyH() end
+    function w:SetFading() end
+    function w:SetMaxLines() end
+    function w:SetIndentedWordWrap() end
+    function w:EnableMouseWheel() end
+    function w:SetHyperlinksEnabled() end
+    function w:SetScrollChild() end
+    function w:Show() self._visible = true end
+    function w:Hide() self._visible = false end
+    function w:SetShown(v) self._visible = not not v end
+    function w:IsVisible() return self._visible end
+    function w:SetText(t) self._text = t or '' end
+    function w:GetText() return self._text end
+    function w:ClearFocus() end
+    function w:SetFocus() end
+    function w:HighlightText() end
+    function w:Clear() self._messages = {}; self._clearCount = self._clearCount + 1 end
+    function w:AddMessage(m) table.insert(self._messages, m) end
+    function w:ScrollToBottom() end
+    function w:UpdateScrollChildRect() self._scrollRectUpdates = self._scrollRectUpdates + 1 end
+    function w:RegisterEvent(e) self._events = self._events or {}; self._events[e] = true end
+    function w:SetScript(ev, fn) self._scripts[ev] = fn end
+    if name then _G[name] = w end
+    return w
+end
+
+local createdFrames = {}
+UIParent = makeWidget('Frame', 'UIParent')
+function CreateFrame(kind, name, parent)
+    local f = makeWidget(kind, name, parent)
+    table.insert(createdFrames, f)
+    return f
+end
+_G._createdFrames = createdFrames
+
+local registeredPages = {}
+local hubState = { visible = false, currentPage = nil }
+OldKraken.UIHub = {
+    frame = { IsVisible = function() return hubState.visible end, IsShown = function() return hubState.visible end },
+    RegisterPage = function(_, key, title, shortcut, create)
+        registeredPages[key] = { title = title, shortcut = shortcut, create = create }
+    end,
+    ShowPage = function(_, key)
+        hubState.visible = true
+        hubState.currentPage = key
+    end,
+    Toggle = function(self, key)
+        if hubState.visible and hubState.currentPage == key then
+            hubState.visible = false
+        else
+            self:ShowPage(key)
+        end
+    end,
+}
+OldKraken.UIHub.__index = OldKraken.UIHub
+setmetatable(OldKraken.UIHub, {
+    __index = function(_, k)
+        if k == 'currentPage' then return hubState.currentPage end
+    end
+})
+
+OldKraken.UIStyle = {
+    Window = function() end,
+    Button = function() end,
+    Input = function() end,
+    ScrollBar = function() end,
+    FontPath = function() return 'Fonts\\\\FRIZQT__.TTF' end,
+    PanelFrame = function(_, _) return makeWidget('Frame') end,
+    Label = function(parent, text)
+        local l = makeWidget('FontString', nil, parent)
+        l:SetText(text)
+        table.insert(createdFrames, l)
+        return l
+    end,
+}
+
+RAID_CLASS_COLORS = {
+    WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
+    MAGE = { r = 0.25, g = 0.78, b = 0.92 },
+}
+
+local currentGuild = 'Old Kraken'
+local currentTime = 1700000000
+GetGuildInfo = function() return currentGuild end
+GetServerTime = function() return currentTime end
+_G._rosterScans = 0
+GetNumGuildMembers = function() return 2, 1 end
+GetGuildRosterInfo = function(i)
+    _G._rosterScans = _G._rosterScans + 1
+    if i == 1 then return 'Noxter-Forever', nil, nil, nil, nil, nil, nil, nil, true, nil, 'WARRIOR' end
+    return 'Veles-Forever', nil, nil, nil, nil, nil, nil, nil, false, nil, 'MAGE'
+end
+GetPlayerInfoByGUID = function(guid)
+    if guid == 'Player-1' then return 'Warrior', 'WARRIOR' end
+    if guid == 'Player-2' then return 'Mage', 'MAGE' end
+end
+
+_G._sent = {}
+SendChatMessage = function(msg, ch)
+    table.insert(_G._sent, { msg = msg, ch = ch })
+end
+
+_G._registeredPages = registeredPages
+_G._setGuild = function(g) currentGuild = g end
+_G._setTime = function(t) currentTime = t end
+''')
+
+lua.execute((root / 'Database.lua').read_text(encoding='utf-8'))
+lua.execute('OldKraken.Database.Initialize()')
+lua.execute((root / 'GuildChat.lua').read_text(encoding='utf-8'))
+
+lua.execute('''
+assert(_G._registeredPages.chat ~= nil, 'chat page must be registered in UIHub')
+assert(_G._registeredPages.chat.shortcut == '02', 'chat shortcut must be 02')
+assert(BINDING_HEADER_OLDKRAKEN == 'Old Kraken', 'binding header must be set')
+assert(type(BINDING_NAME_OLDKRAKEN_TOGGLE_CHAT) == 'string', 'toggle chat binding name must be set')
+
+local chat = OldKraken.GuildChat
+assert(chat:RecordMessage('Старе повідомлення', 'Noxter-Forever', 'Player-1', 1700000000 - 8 * 86400) == true)
+assert(chat:RecordMessage('Привіт з |cffa335ee|Hitem:12345|h[Оніксія]|h|r!', 'Veles-Forever', 'Player-2', 1700000000) == true)
+
+local entries, total = chat:GetEntries()
+assert(total == 1 and #entries == 1, '8-day-old entry must be pruned on 7-day retention')
+assert(entries[1].a == 'Veles', 'realm suffix must be stripped from author')
+assert(entries[1].c == 'MAGE', 'classFile must be captured')
+
+local matched, totalAll = chat:GetEntries('оніксія')
+assert(#matched == 1 and totalAll == 1, 'search must strip item link codes and match case-insensitively')
+
+local none = chat:GetEntries('відсутнє')
+assert(#none == 0, 'non-matching search must return empty list')
+
+local plain = chat:FormatPlainText(matched)
+assert(string.find(plain, '[Veles]: Привіт з [Оніксія]!', 1, true) ~= nil, 'plain text export must strip link markup')
+
+-- Scope isolation across guilds
+_G._setGuild('Other Guild')
+assert(chat:RecordMessage('Інша гільдія', 'Someone', nil, 1700000000) == true)
+local otherEntries, otherTotal = chat:GetEntries()
+assert(otherTotal == 1 and otherEntries[1].a == 'Someone')
+
+_G._setGuild('Old Kraken')
+local okEntries, okTotal = chat:GetEntries()
+assert(okTotal == 1 and okEntries[1].a == 'Veles', 'guilds must have isolated chat histories')
+
+-- Cap at 2000 entries with amortized batch trim
+for i = 1, 2005 do
+    chat:RecordMessage('msg ' .. i, 'Tester', nil, 1700000000)
+end
+local capped, cappedTotal = chat:GetEntries()
+assert(cappedTotal <= 2000 and cappedTotal == #capped and cappedTotal >= 1900, 'entries must stay within 2000 cap via batch trim')
+
+-- Send message & ClearHistory
+assert(chat:SendMessage('  Тестове повідомлення  ') == true)
+assert(#_G._sent == 1 and _G._sent[1].msg == 'Тестове повідомлення' and _G._sent[1].ch == 'GUILD')
+assert(chat:SendMessage('   ') == false)
+
+assert(chat:ClearHistory() == true)
+local afterClear, totalAfterClear = chat:GetEntries()
+assert(totalAfterClear == 0 and #afterClear == 0, 'ClearHistory must empty current guild bucket')
+
+-- Page creation & Toggle
+local page = _G._registeredPages.chat.create(UIParent)
+assert(page ~= nil and page.width == 900 and page.height == 608, 'chat page UI must build with explicit hub dimensions')
+assert(chat:Toggle() == true)
+assert(OldKraken.UIHub.frame:IsVisible() == true and OldKraken.UIHub.currentPage == 'chat')
+assert(chat:Toggle() == true)
+assert(OldKraken.UIHub.frame:IsVisible() == false)
+
+-- Incremental feed update (no feed:Clear() on new message when page is visible)
+chat:RecordMessage('Початкове', 'Noxter-Forever', 'Player-1', 1700000000)
+page:Show()
+page._scripts.OnShow(page)
+local feed = OldKrakenGuildChatFeed
+local clearsBefore = feed._clearCount
+local msgsBefore = #feed._messages
+
+-- Find eventFrame registered for CHAT_MSG_GUILD and fire with guid in arg12
+local eventFrame
+for _, f in ipairs(_G._createdFrames) do
+    if f._events and f._events.CHAT_MSG_GUILD then eventFrame = f; break end
+end
+assert(eventFrame ~= nil, 'CHAT_MSG_GUILD event frame must exist')
+eventFrame._scripts.OnEvent(eventFrame, 'CHAT_MSG_GUILD', 'Нове через подію', 'Veles-Forever', nil, nil, nil, nil, nil, nil, nil, nil, nil, 'Player-2')
+assert(feed._clearCount == clearsBefore, 'new message while visible must not Clear() feed')
+assert(#feed._messages == msgsBefore + 1, 'new message must be appended incrementally')
+local lastEntries = chat:GetEntries()
+assert(lastEntries[#lastEntries].c == 'MAGE', 'arg12 guid must resolve class via GetPlayerInfoByGUID')
+
+-- Class cache avoids repeated roster scans when GUID is absent
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+_G._rosterScans = 0
+chat:RecordMessage('Без GUID 1', 'Noxter-Forever', nil, 1700000001)
+local scansAfterFirst = _G._rosterScans
+chat:RecordMessage('Без GUID 2', 'Noxter-Forever', nil, 1700000002)
+assert(scansAfterFirst > 0 and _G._rosterScans == scansAfterFirst, 'classCache must prevent repeated roster scans')
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+chat:RecordMessage('Без GUID після апдейту', 'Noxter-Forever', nil, 1700000003)
+assert(_G._rosterScans > scansAfterFirst, 'GUILD_ROSTER_UPDATE must invalidate classCache')
+
+-- Copy dialog EditBox height scales for 2000-line export, and feed syncs when cap prunes oldest batch
+chat:ClearHistory()
+for i = 1, 2000 do
+    chat:RecordMessage('Експорт рядок ' .. i, 'Noxter-Forever', 'Player-1', 1700000000 + i)
+end
+page._scripts.OnShow(page)
+chat:RecordMessage('Експорт рядок 2001', 'Noxter-Forever', 'Player-1', 1700002001)
+local afterCapEntries, afterCapTotal = chat:GetEntries()
+assert(afterCapTotal == 1900 and afterCapEntries[1].m ~= 'Експорт рядок 1', 'oldest batch must be pruned from DB at cap')
+local clearsAt2001 = feed._clearCount
+chat:RecordMessage('Експорт рядок 2002', 'Noxter-Forever', 'Player-1', 1700002002)
+assert(feed._clearCount == clearsAt2001, 'subsequent message after batch trim must append incrementally without Clear()')
+-- Repeated batch trim cycle: 2003..2101 -> 2000, then 2102 -> 1900
+for i = 2003, 2101 do
+    chat:RecordMessage('Експорт рядок ' .. i, 'Noxter-Forever', 'Player-1', 1700000000 + i)
+end
+local _, totalAt2101 = chat:GetEntries()
+assert(totalAt2101 == 2000 and feed._clearCount == clearsAt2001, '99 messages after trim must reach 2000 incrementally without Clear()')
+chat:RecordMessage('Експорт рядок 2102', 'Noxter-Forever', 'Player-1', 1700002102)
+local _, totalAt2102 = chat:GetEntries()
+assert(totalAt2102 == 1900 and feed._clearCount == clearsAt2001 + 1, 'second threshold crossing must batch-trim back to 1900')
+local foundPrunedInFeed = false
+for _, line in ipairs(feed._messages) do
+    if string.find(line, 'Експорт рядок 1|', 1, true) or string.match(line, 'Експорт рядок 1$') then
+        foundPrunedInFeed = true
+        break
+    end
+end
+assert(not foundPrunedInFeed, 'oldest pruned entry must not remain in visible feed')
+assert(string.find(feed._messages[#feed._messages], 'Експорт рядок 2102', 1, true) ~= nil, 'newest entry must be in visible feed')
+local copyBtn
+for _, f in ipairs(_G._createdFrames) do
+    if f._kind == 'Button' and f._text == 'Копіювати' then copyBtn = f; break end
+end
+assert(copyBtn ~= nil, 'copy button must exist')
+copyBtn._scripts.OnClick(copyBtn)
+local copyDlg = OldKrakenGuildChatCopyDialog
+local copyScroll = OldKrakenGuildChatCopyScroll
+assert(copyDlg ~= nil and copyDlg.edit ~= nil, 'copy dialog and editBox must exist')
+assert(copyDlg.edit.height >= 1901 * 15, 'copy EditBox height must expand for 1901+ messages')
+assert(copyScroll._scrollRectUpdates >= 1, 'ScrollFrame UpdateScrollChildRect must be called')
+
+-- INITIALIZED prunes expired entries in inactive guild buckets and preserves fresh ones
+_G._setGuild('Inactive Guild')
+chat:RecordMessage('Старе неактивне', 'Oldie', nil, 1700000000 - 9 * 86400)
+chat:RecordMessage('Свіже неактивне', 'Freshie', nil, 1700000000)
+_G._setGuild('Old Kraken')
+OldKraken.Database.Initialize()
+OldKraken:Fire('INITIALIZED')
+_G._setGuild('Inactive Guild')
+local inactiveEntries, inactiveTotal = chat:GetEntries()
+assert(inactiveTotal == 1 and inactiveEntries[1].a == 'Freshie', 'INITIALIZED must prune expired entries in inactive guild buckets too')
+
+-- ItemLinkLocale integration translates item links in feed, search, and plain export
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, msg, noReq)
+        assert(noReq == true, 'GuildChat must pass noRequest=true during render/search/export')
+        return (string.gsub(msg, '%[Оніксія%]', '[Onyxia]'))
+    end
+}
+_G._setGuild('Old Kraken')
+chat:ClearHistory()
+chat:RecordMessage('Лінк |cffa335ee|Hitem:12345|h[Оніксія]|h|r тест', 'Veles-Forever', 'Player-2', 1700000000)
+page._scripts.OnShow(page)
+assert(string.find(feed._messages[#feed._messages], '[Onyxia]', 1, true) ~= nil, 'feed must display localized item link')
+local locSearch = chat:GetEntries('onyxia')
+assert(#locSearch == 1, 'search must match localized item name')
+assert(string.find(chat:FormatPlainText(locSearch), '[Onyxia]', 1, true) ~= nil, 'plain export must use localized item name')
+
+-- GroupFinderChat announcement formatting & link click integration
+local openedGroups = false
+OldKraken.GroupFinder = { Show = function(_, tab) openedGroups = (tab == 'all') end }
+OldKraken.GroupFinderChat = {
+    FormatAnnouncement = function(_, msg)
+        if string.find(msg, 'LFG ', 1, true) then
+            return '|cff2ec4b6»»» Old Kraken|r |Holdkraken:groups|h[Відкрити групи]|h'
+        end
+    end
+}
+chat:RecordMessage('LFG Мертві копальні — Old Kraken', 'Miwa-Forever', 'Player-2', 1700000001)
+assert(string.find(feed._messages[#feed._messages], 'oldkraken:groups', 1, true) ~= nil, 'feed must format Old Kraken announcements with clickable link')
+feed._scripts.OnHyperlinkClick(feed, 'oldkraken:groups', '[Відкрити групи]', 'LeftButton')
+assert(openedGroups == true, 'clicking oldkraken:groups in GuildChat must open GroupFinder')
+
+-- ClearHistory on open page immediately clears feed and Copy export
+chat:ClearHistory()
+assert(#feed._messages == 1 and string.find(feed._messages[1], 'порожня', 1, true) ~= nil, 'open feed must show empty placeholder after ClearHistory')
+copyBtn._scripts.OnClick(copyBtn)
+assert(copyDlg.edit:GetText() == '', 'Copy export must be empty after ClearHistory')
+
+-- Incremental update with active search
+local searchBox, countLabel
+for _, f in ipairs(_G._createdFrames) do
+    if f._kind == 'EditBox' and f.width == 280 then searchBox = f end
+    if f._kind == 'FontString' and string.find(f._text or '', 'Показано', 1, true) then countLabel = f end
+end
+assert(searchBox ~= nil and countLabel ~= nil, 'searchBox and countLabel must exist')
+chat:RecordMessage('Звичайне повідомлення', 'Noxter-Forever', 'Player-1', 1700000010)
+chat:RecordMessage('Стара Оніксія', 'Noxter-Forever', 'Player-1', 1700000010)
+searchBox:SetText('оніксія')
+searchBox._scripts.OnTextChanged(searchBox)
+local clearsSearch = feed._clearCount
+local countBeforeSearchMsg = #feed._messages
+chat:RecordMessage('Не підходить під фільтр', 'Noxter-Forever', 'Player-1', 1700000011)
+assert(#feed._messages == countBeforeSearchMsg and feed._clearCount == clearsSearch, 'non-matching message must not be added during active search')
+assert(string.find(countLabel:GetText(), 'Показано 1 з 3', 1, true) ~= nil, 'countLabel must update total while shown stays 1')
+chat:RecordMessage('Збір: Оніксія о 21:00', 'Veles-Forever', 'Player-2', 1700000012)
+assert(#feed._messages == countBeforeSearchMsg + 1 and feed._clearCount == clearsSearch, 'matching message must append incrementally during active search')
+assert(string.find(countLabel:GetText(), 'Показано 2 з 4', 1, true) ~= nil, 'countLabel must increment shown and total')
+searchBox:SetText('')
+searchBox._scripts.OnTextChanged(searchBox)
+assert(string.find(countLabel:GetText(), 'Показано 4 з 4', 1, true) ~= nil, 'clearing search must restore full current history')
+
+-- Copy after retention expiry without re-opening page excludes expired messages
+_G._setTime(1700000000 + 8 * 86400)
+copyBtn._scripts.OnClick(copyBtn)
+assert(copyDlg.edit:GetText() == '', 'Copy must prune expired entries and not export stale lastVisible')
+''')
+
+print('GuildChat checks passed')
