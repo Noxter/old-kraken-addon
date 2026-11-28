@@ -727,6 +727,12 @@ local function createPage(parent)
         end
     end)
 
+    local switcher = OldKraken.ChatLayoutSwitcher
+    if switcher and type(switcher.HookEditBox) == 'function' then
+        switcher:HookEditBox(searchBox)
+        switcher:HookEditBox(compose)
+    end
+
     pageState.frame = page
     pageState.searchBox = searchBox
     pageState.searchHint = searchHint

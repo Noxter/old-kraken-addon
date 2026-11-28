@@ -159,6 +159,10 @@ local function hookEditBox(box)
     end)
 end
 
+function Switcher:HookEditBox(box)
+    hookEditBox(box)
+end
+
 function Switcher:HookEditBoxes()
     local count = type(NUM_CHAT_WINDOWS) == 'number' and NUM_CHAT_WINDOWS or 10
     for i = 1, count do

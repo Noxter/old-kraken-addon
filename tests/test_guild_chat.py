@@ -384,6 +384,11 @@ assert(setItemRefCalled == 'player:Astrent', 'Shift-Click on player link without
 IsShiftKeyDown = nil
 SetItemRef = nil
 
+-- ChatLayoutSwitcher hooks both searchBox and compose on page creation
+local hookedBoxes = {}
+OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }
+local page2 = _G._registeredPages.chat.create(UIParent)
+assert(page2 ~= nil and #hookedBoxes == 2, 'ChatLayoutSwitcher:HookEditBox must be called for searchBox and compose')
 ''')
 
 print('GuildChat checks passed')
