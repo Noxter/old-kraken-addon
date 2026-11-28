@@ -2323,7 +2323,7 @@ function Finder:Toggle()
     end
 end
 if OldKraken.UIHub then
-    OldKraken.UIHub:RegisterPage('groups', 'Групи', '02', function(parent)
+    OldKraken.UIHub:RegisterPage('groups', 'Групи', '03', function(parent)
         if not window then window=createWindow(parent) end
         return window
     end)

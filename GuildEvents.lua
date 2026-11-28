@@ -1649,7 +1649,7 @@ function Events:ShowEvent(key)
     self:Show()
 end
 if OldKraken.UIHub then
-    OldKraken.UIHub:RegisterPage('events', 'Івенти', '03', function(parent)
+    OldKraken.UIHub:RegisterPage('events', 'Івенти', '04', function(parent)
         if not active then connect() end
         if not window then window=createWindow(parent) end
         return window

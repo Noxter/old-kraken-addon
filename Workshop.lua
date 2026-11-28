@@ -749,7 +749,7 @@ function Workshop:Show(view)
     render()
 end
 if OldKraken.UIHub then
-    OldKraken.UIHub:RegisterPage('workshop','Майстерня','04',function(parent)
+    OldKraken.UIHub:RegisterPage('workshop','Майстерня','05',function(parent)
         if not active then connect() end
         if not frame then
             local t0 = OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
