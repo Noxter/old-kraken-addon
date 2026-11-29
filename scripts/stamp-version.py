@@ -13,7 +13,7 @@ def stamp(path, commit):
     if len(matches) != 1:
         raise ValueError('expected exactly one TOC version')
     version = matches[0].group(2).split(b'+', 1)[0]
-    if not re.fullmatch(rb'\d+\.\d+\.\d+(?:-[a-z]+(?:\.\d+)?)?', version):
+    if not re.fullmatch(rb'\d+\.\d+\.\d+(?:\.\d+)?(?:-[a-z]+(?:\.\d+)?)?', version):
         raise ValueError('invalid TOC version')
     stamped = matches[0].group(1) + version + b'+g' + commit[:12].lower().encode('ascii')
     if len(version) + 14 > 48:

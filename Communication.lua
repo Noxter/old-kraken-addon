@@ -716,6 +716,12 @@ local function VersionParts(version)
     local major, minor, patch, suffix = version:match('^(%d+)%.(%d+)%.(%d+)(.*)$')
     if not major then return end
     suffix = suffix:match('^([^+]*)')
+    local hotfix = 0
+    local hotfixText = suffix:match('^%.(%d+)')
+    if hotfixText then
+        hotfix = tonumber(hotfixText)
+        suffix = suffix:sub(#hotfixText + 2)
+    end
     local stage, number = 3, 0
     if suffix ~= '' then
         local label, revision = suffix:match('^%-([a-z]+)%.?(%d*)$')
@@ -723,7 +729,7 @@ local function VersionParts(version)
         if not stage then return end
         number = tonumber(revision) or 0
     end
-    return {tonumber(major), tonumber(minor), tonumber(patch), stage, number}
+    return {tonumber(major), tonumber(minor), tonumber(patch), hotfix, stage, number}
 end
 function Communication:CompareVersions(left, right)
     local a, b = VersionParts(left), VersionParts(right)
@@ -753,7 +759,7 @@ function Communication:GetCompatibilityGateState()
 end
 function Communication:IsStableVersion(version)
     local parts = VersionParts(version)
-    return parts ~= nil and parts[4] == 3
+    return parts ~= nil and parts[5] == 3
 end
 function Communication:GetNewestKnownVersion()
     EnsurePresenceGuild(self)
