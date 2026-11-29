@@ -600,16 +600,6 @@ local function CreateRosterWindow(parent)
     frame.summaryText = summary
     frame.footerText = summary
 
-    local historyButton = CreateFrame("Button", "OldKrakenRosterHistoryButton", frame, "UIPanelButtonTemplate")
-    OldKraken.UIStyle.Button(historyButton, nil, {rounded = true})
-    historyButton:SetSize(84, 24)
-    historyButton:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 10)
-    historyButton:SetText(T("Історія"))
-    historyButton:SetScript("OnClick", function()
-        if OldKraken.GuildRosterHistory then OldKraken.GuildRosterHistory:Show() end
-    end)
-    frame.historyButton = historyButton
-
     CreateColumnHeader(frame, T("ІМ'Я"), "name", 40, 190)
     CreateColumnHeader(frame, T("РАНГ"), "rank", 240, 70)
     CreateColumnHeader(frame, T("РІВ."), "level", 320, 44)

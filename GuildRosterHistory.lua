@@ -555,7 +555,7 @@ function History:RenderUI()
     local total = #entries
     local shownCount = #filteredEntries
     if uiStatusText then
-        uiStatusText:SetText(string.format(T("Показано %d з %d (ліміт %d)  ·  * — за часом виявлення"), shownCount, total, MAX_ENTRIES))
+        uiStatusText:SetText(string.format(T("Показано %d з %d (ліміт %d)  -  * за часом виявлення"), shownCount, total, MAX_ENTRIES))
     end
     if uiEmptyText then
         uiEmptyText:SetShown(shownCount == 0)
