@@ -914,4 +914,47 @@ lua_fail_replay.execute(
     '''
 )
 
+# 23: Real WoW Forever 1.60.1 TransformMessages signature: passes (message, r, g, b, ...) and expects (newMessage, r, g, b, ...)
+lua_tm_str = make_client(
+    '''
+    delivered = {}
+    scheduledTimers = {}
+    C_Timer = {
+        After = function(delay, fn)
+            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
+        end,
+    }
+    ChatFrame1 = {
+        MessageEventHandler = function(self, event, msg, sender, ...)
+            local filter = registered[event]
+            local drop, newMsg = filter(self, event, msg, sender, ...)
+            if not drop then
+                delivered[#delivered + 1] = { msg = newMsg or msg, r = 0.67, g = 0.67, b = 1.0, extra = 'party' }
+            end
+        end,
+        TransformMessages = function(self, pred, fn)
+            for _, entry in ipairs(delivered) do
+                if pred(entry.msg, entry.r, entry.g, entry.b, entry.extra) then
+                    local newMsg, r, g, b, extra = fn(entry.msg, entry.r, entry.g, entry.b, entry.extra)
+                    entry.msg = newMsg
+                    entry.r, entry.g, entry.b, entry.extra = r, g, b, extra
+                end
+            end
+        end,
+    }
+    '''
+)
+lua_tm_str.execute(
+    '''
+    ChatFrame1:MessageEventHandler('CHAT_MSG_PARTY_LEADER', '|cnIQ2:|Hitem:6395::::::::33:253::::::::Player-6945-00C32D57:|h[Silver-thread Amice]|h|r', 'Unbound Greed')
+    assert(#delivered == 1 and delivered[1].msg:find('Silver-thread Amice', 1, true) ~= nil)
+    itemNames[6395] = 'Silberfadenamicia'
+    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 6395, true)
+    assert(#scheduledTimers == 1)
+    scheduledTimers[1].fn()
+    assert(delivered[1].msg:find('Silberfadenamicia', 1, true) ~= nil, 'string-based TransformMessages must localize in-place')
+    assert(delivered[1].r == 0.67 and delivered[1].g == 0.67 and delivered[1].b == 1.0 and delivered[1].extra == 'party', 'TransformMessages must preserve all extra return arguments')
+    '''
+)
+
 print('ItemLinkLocale checks passed')

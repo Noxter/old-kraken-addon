@@ -349,22 +349,32 @@ local function fixShown()
     end
     if #doneIds == 0 then return end
 
-    local function has(entry)
-        if type(entry) ~= 'table' or not isAccessibleString(entry.message) then return false end
-        if not entry.message:find('|Hitem:', 1, true) then return false end
-        for idStr in entry.message:gmatch('|Hitem:(%d+):') do
+    local function has(entryOrMsg)
+        local msg = type(entryOrMsg) == 'table' and entryOrMsg.message or entryOrMsg
+        if not isAccessibleString(msg) then return false end
+        if not msg:find('|Hitem:', 1, true) then return false end
+        for idStr in msg:gmatch('|Hitem:(%d+):') do
             local id = tonumber(idStr)
             if id and doneSet[id] then return true end
         end
         return false
     end
 
-    local function fix(entry)
-        if type(entry) ~= 'table' or not isAccessibleString(entry.message) then return end
-        local localized = Module:LocalizeMessage(entry.message, true)
-        if localized then
-            entry.message = localized
+    local function fix(entryOrMsg, ...)
+        if type(entryOrMsg) == 'table' then
+            if not isAccessibleString(entryOrMsg.message) then return end
+            local localized = Module:LocalizeMessage(entryOrMsg.message, true)
+            if localized then
+                entryOrMsg.message = localized
+            end
+            return
         end
+        if not isAccessibleString(entryOrMsg) then return entryOrMsg, ... end
+        local localized = Module:LocalizeMessage(entryOrMsg, true)
+        if localized then
+            return localized, ...
+        end
+        return entryOrMsg, ...
     end
 
     local numWindows = tonumber(NUM_CHAT_WINDOWS) or 10
