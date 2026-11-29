@@ -464,7 +464,7 @@ local function pruneWhisperState(now)
 end
 
 local function extractNotFoundWhisperTarget(msg)
-    if type(msg) ~= 'string' or msg == '' then return nil end
+    if Secret(msg) or type(msg) ~= 'string' or msg == '' then return nil end
     if not notFoundPatternChecked then
         notFoundPatternChecked = true
         if type(ERR_CHAT_PLAYER_NOT_FOUND_S) == 'string' and ERR_CHAT_PLAYER_NOT_FOUND_S ~= '' and ERR_CHAT_PLAYER_NOT_FOUND_S:find('%s', 1, true) then
