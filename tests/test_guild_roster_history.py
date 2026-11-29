@@ -412,7 +412,44 @@ ef2._scripts.OnEvent(ef2, "GUILD_EVENT_LOG_UPDATE")
 assert(#OldKraken.GuildRosterHistory:GetEntries() == 1, "Reload with saved lastSnapshot must not duplicate existing entry")
 ''')
 
-# 13. Slash command /okr roster history dispatch via GuildRoster.lua
+# 13. Embedded journal path uses the real CreateEmbedded()/Show() integration:
+# the callback registered by GuildRoster.lua's showHistoryTab() is the one invoked.
+lua.execute('''
+_setGuild("EmbeddedGuild", "Forever", true)
+_setTime(1700050200)
+local shownPage = nil
+local showHistoryCalls = 0
+OldKraken.UIHub = { ShowPage = function(_, key) shownPage = key end }
+
+local host = CreateFrame("Frame", "OldKrakenRosterHost", UIParent)
+host.historyPanel = CreateFrame("Frame", nil, host)
+local panelShown = false
+local function showHistoryTab()
+    showHistoryCalls = showHistoryCalls + 1
+    host.historyPanel._shown = true
+    panelShown = true
+    OldKraken.GuildRosterHistory:RequestLog()
+    OldKraken.GuildRosterHistory:RenderUI()
+end
+
+local standalone = _G["OldKrakenRosterHistoryFrame"]
+local standaloneShowCalls = 0
+if standalone then
+    local originalShow = standalone.Show
+    function standalone:Show() standaloneShowCalls = standaloneShowCalls + 1; originalShow(self) end
+end
+
+local embedded = OldKraken.GuildRosterHistory:CreateEmbedded(host, showHistoryTab)
+assert(embedded ~= nil and _G["OldKrakenRosterHistoryEmbedded"] == embedded,
+    "CreateEmbedded() must create the embedded history panel")
+OldKraken.GuildRosterHistory:Show()
+assert(shownPage == "roster", "embedded History:Show() must route to the UIHub roster page")
+assert(showHistoryCalls == 1 and panelShown,
+    "embedded History:Show() must invoke the callback registered by CreateEmbedded()")
+assert(standaloneShowCalls == 0, "embedded History:Show() must not open the standalone history window")
+''')
+
+# 14. Slash command /okr roster history dispatch via GuildRoster.lua
 lua.execute('''
 SlashCmdList = {}
 OldKraken.UIHub = { RegisterPage = function() end }

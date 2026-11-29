@@ -4,12 +4,14 @@ local T = OldKraken.Translate or function(text) return text end
 local WhatsNew = {}
 OldKraken.WhatsNew = WhatsNew
 
+local HISTORY_TAB = 'history'
+
 local CARDS = {
     {
         title = 'Історія подій гільдії',
         desc = 'Вступи, виходи, виключення та зміни рангів учасників у вкладці «Ростер».',
         icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = 'roster',
+        tab = HISTORY_TAB,
     },
     {
         title = 'Історія гільдійного чату',
@@ -45,6 +47,10 @@ local CARDS = {
 local frame = nil
 local titleText = nil
 local sessionChecked = false
+local specialRegistered = false
+local specialSuspended = false
+local restorePending = false
+local hubHookRegistered = false
 
 function WhatsNew:GetCards()
     return CARDS
@@ -70,11 +76,64 @@ function WhatsNew:ShouldAutoShow()
     return db.settings.whatsNewSeenVersion ~= ver
 end
 
+local function registerSpecial()
+    if specialRegistered or type(UISpecialFrames) ~= 'table' then return end
+    tinsert(UISpecialFrames, 'OldKrakenWhatsNewFrame')
+    specialRegistered = true
+end
+
+local function unregisterSpecial()
+    if not specialRegistered or type(UISpecialFrames) ~= 'table' then return end
+    for i = #UISpecialFrames, 1, -1 do
+        if UISpecialFrames[i] == 'OldKrakenWhatsNewFrame' then tremove(UISpecialFrames, i) end
+    end
+    specialRegistered = false
+end
+
+local function restoreSpecial()
+    restorePending = false
+    if not specialSuspended then return end
+    local hub = OldKraken.UIHub and OldKraken.UIHub.frame
+    if hub and type(hub.IsShown) == 'function' and hub:IsShown() then return end
+    specialSuspended = false
+    registerSpecial()
+end
+
+local function deferSpecialRestore()
+    if restorePending or not specialSuspended then return end
+    restorePending = true
+    -- CloseWindows() hides every visible UISpecialFrames entry in one pass, so
+    -- re-registering during OnHide would close the overview in the same pass.
+    -- Without a timer the overview stays unregistered until WhatsNew:Show()
+    -- restores it; no synchronous restoration is safe here.
+    if type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+        C_Timer.After(0, restoreSpecial)
+    end
+end
+
 local function openTab(tabKey)
     WhatsNew:MarkSeen()
-    if frame and type(frame.Hide) == 'function' then frame:Hide() end
-    if tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+    if tabKey == HISTORY_TAB then
+        -- Create the roster page first so History:Show() uses the embedded showHistoryTab callback.
+        if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+            OldKraken.UIHub:ShowPage('roster')
+        end
+        local history = OldKraken.GuildRosterHistory
+        if history and type(history.Show) == 'function' then history:Show() end
+    elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage(tabKey)
+    end
+    local hub = OldKraken.UIHub and OldKraken.UIHub.frame
+    if hub then
+        if type(hub.HookScript) == 'function' and not hubHookRegistered then
+            hubHookRegistered = true
+            hub:HookScript('OnHide', deferSpecialRestore)
+        end
+        if type(hub.Raise) == 'function' then hub:Raise() end
+        if specialRegistered then
+            specialSuspended = true
+            unregisterSpecial()
+        end
     end
 end
 
@@ -100,7 +159,7 @@ local function ensureFrame()
     frame:SetScript('OnDragStart', function(self) if type(self.StartMoving) == 'function' then self:StartMoving() end end)
     frame:SetScript('OnDragStop', function(self) if type(self.StopMovingOrSizing) == 'function' then self:StopMovingOrSizing() end end)
     frame:SetScript('OnHide', function() WhatsNew:MarkSeen() end)
-    if type(UISpecialFrames) == 'table' then tinsert(UISpecialFrames, 'OldKrakenWhatsNewFrame') end
+    registerSpecial()
 
     style.Window(frame)
     local colors = style.Colors or {}
@@ -203,6 +262,10 @@ function WhatsNew:Show(force)
     if not force and not self:ShouldAutoShow() then return false end
     local f = ensureFrame()
     if not f then return false end
+    local hub = OldKraken.UIHub and OldKraken.UIHub.frame
+    if specialSuspended and not (hub and type(hub.IsShown) == 'function' and hub:IsShown()) then
+        restoreSpecial()
+    end
     if titleText then
         local ver = type(OldKraken.version) == 'string' and OldKraken.version ~= '' and OldKraken.version or ''
         titleText:SetText(string.format(T('Оновлення Old Kraken %s'), ver))

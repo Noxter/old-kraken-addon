@@ -9,6 +9,13 @@ lua.execute('''
     UISpecialFrames = {}
     UIParent = {}
     inCombat = false
+    markSeenCalls = 0
+    historyShowCalls = 0
+    historyActivatedCalls = 0
+    local embeddedShowFn = nil
+    raiseCalls = 0
+    hubCreated = 0
+    rosterTabState = 'roster'
     timerCallbacks = {}
     C_Timer = {
         After = function(delay, fn)
@@ -17,6 +24,7 @@ lua.execute('''
     }
     function InCombatLockdown() return inCombat end
     function tinsert(t, v) table.insert(t, v) end
+    function tremove(t, i) return table.remove(t, i) end
     local function makeWidget()
         local w = { shown = false, scripts = {}, children = {} }
         function w:SetSize(x, y) self.w, self.h = x, y end
@@ -25,13 +33,22 @@ lua.execute('''
         function w:SetMovable() end
         function w:RegisterForDrag() end
         function w:SetScript(ev, fn) self.scripts[ev] = fn end
+        function w:HookScript(ev, fn)
+            self.hooks = self.hooks or {}
+            self.hooks[ev] = self.hooks[ev] or {}
+            table.insert(self.hooks[ev], fn)
+        end
         function w:RegisterEvent(ev) self.registered = self.registered or {}; self.registered[ev] = true end
         function w:Show() self.shown = true end
         function w:Hide()
             self.shown = false
             if self.scripts.OnHide then self.scripts.OnHide(self) end
+            if self.hooks and self.hooks.OnHide then
+                for _, fn in ipairs(self.hooks.OnHide) do fn(self) end
+            end
         end
         function w:IsShown() return self.shown end
+        function w:IsVisible() return self.shown end
         function w:SetText(t) self.text = t end
         function w:GetText() return self.text end
         function w:SetTextColor(...) end
@@ -58,6 +75,21 @@ lua.execute('''
         return f
     end
     shownPages = {}
+    function CloseWindows()
+        local found
+        for _, name in pairs(UISpecialFrames) do
+            local f = _G[name]
+            if f and f:IsVisible() then
+                f:Hide()
+                found = true
+            end
+        end
+        return found
+    end
+    function activateHistoryTab()
+        historyActivatedCalls = historyActivatedCalls + 1
+        rosterTabState = 'history'
+    end
     OldKraken = {
         version = '0.5.10.1',
         DB = { settings = { language = 'ukUA' } },
@@ -78,9 +110,29 @@ lua.execute('''
             Button = function(b, variant) b.variant = variant end,
         },
         UIHub = {
-            ShowPage = function(_, key) shownPages[#shownPages + 1] = key end,
+            frame = nil,
+            ShowPage = function(self, key)
+                shownPages[#shownPages + 1] = key
+                if not self.frame then
+                    self.frame = makeWidget()
+                    _G['OldKrakenHubFrame'] = self.frame
+                    function self.frame:Raise() raiseCalls = raiseCalls + 1 end
+                    tinsert(UISpecialFrames, 'OldKrakenHubFrame')
+                    hubCreated = hubCreated + 1
+                end
+                self.frame:Show()
+            end,
+        },
+        GuildRosterHistory = {
+            CreateEmbedded = function(_, _, onShowHistory) embeddedShowFn = onShowHistory end,
+            Show = function()
+                historyShowCalls = historyShowCalls + 1
+                OldKraken.UIHub:ShowPage('roster')
+                if embeddedShowFn then embeddedShowFn() end
+            end,
         },
     }
+    OldKraken.GuildRosterHistory:CreateEmbedded(nil, activateHistoryTab)
     _G.createdFrames = createdFrames
 ''')
 lua.execute((ROOT / 'Locale.lua').read_text(encoding='utf-8'))
@@ -88,6 +140,11 @@ lua.execute((ROOT / 'WhatsNew.lua').read_text(encoding='utf-8'))
 
 lua.execute('''
     local wn = OldKraken.WhatsNew
+    local originalMarkSeen = wn.MarkSeen
+    function wn:MarkSeen()
+        markSeenCalls = markSeenCalls + 1
+        return originalMarkSeen(self)
+    end
     assert(wn ~= nil)
     assert(#wn:GetCards() == 6)
 
@@ -197,13 +254,129 @@ lua.execute('''
     end
     local expectedTabs = { 'roster', 'chat', 'settings', 'help', 'settings' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
-    for i, btn in ipairs(openButtons) do
+
+    local function click(btn)
         assert(btn.scripts.OnClick ~= nil)
         if not OldKrakenWhatsNewFrame:IsShown() then assert(wn:Show(true) == true) end
+        local beforeSeen, beforePages = markSeenCalls, #shownPages
         btn.scripts.OnClick(btn)
-        assert(not OldKrakenWhatsNewFrame:IsShown())
-        assert(shownPages[i] == expectedTabs[i], 'wrong tab for Open button ' .. i)
+        assert(markSeenCalls == beforeSeen + 1, 'Open must call MarkSeen()')
+        assert(#shownPages > beforePages, 'Open must route to a UIHub page')
+        assert(OldKrakenWhatsNewFrame:IsShown(), 'Open must keep the overview visible')
+        return beforePages + 1
     end
+
+    local function specialCount(name)
+        local n = 0
+        for _, entry in ipairs(UISpecialFrames) do
+            if entry == name then n = n + 1 end
+        end
+        return n
+    end
+
+    local function tick()
+        local ready = {}
+        for i = #timerCallbacks, 1, -1 do
+            if timerCallbacks[i].delay == 0 then
+                local fn = table.remove(timerCallbacks, i).fn
+                ready[#ready + 1] = fn
+            end
+        end
+        for _, fn in ipairs(ready) do fn() end
+    end
+
+    local function assertOverviewSuspended()
+        assert(specialCount('OldKrakenWhatsNewFrame') == 0,
+            'overview must leave UISpecialFrames while UIHub is open')
+        assert(specialCount('OldKrakenHubFrame') == 1,
+            'UIHub must stay registered exactly once')
+    end
+
+    -- First transition also creates UIHub for the first time.
+    assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
+    rosterTabState = 'roster'
+    markSeenCalls = 0
+    local historyPage = click(openButtons[1])
+    assert(shownPages[historyPage] == 'roster', 'history card must open the Roster page')
+    assert(historyShowCalls == 1, 'history card must use GuildRosterHistory:Show()')
+    assert(historyActivatedCalls == 1, 'history card must invoke the embedded showHistoryTab() callback')
+    assert(rosterTabState == 'history', 'history card must select the Journal tab')
+    assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
+    assert(raiseCalls == 1, 'UIHub must be raised above the overview')
+    assertOverviewSuspended()
+
+    -- A previously selected Journal tab does not replace the explicit activation.
+    rosterTabState = 'history'
+    historyPage = click(openButtons[1])
+    assert(shownPages[historyPage] == 'roster')
+    assert(historyShowCalls == 2 and historyActivatedCalls == 2)
+    assert(rosterTabState == 'history')
+    assert(hubCreated == 1)
+    assertOverviewSuspended()
+
+    -- Other cards route to their own pages and never touch history.
+    for i = 2, #openButtons do
+        local historyBefore = historyShowCalls
+        local pageIndex = click(openButtons[i])
+        assert(shownPages[pageIndex] == expectedTabs[i], 'wrong page for Open button ' .. i)
+        assert(historyShowCalls == historyBefore, 'non-history cards must not call History:Show()')
+        assertOverviewSuspended()
+    end
+
+    -- Repeated transitions do not create duplicate cards or registrations.
+    for _, idx in ipairs({ 1, 2, 5, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    local openCount = 0
+    for _, f in ipairs(_G.createdFrames) do
+        if f.text == 'Відкрити' then openCount = openCount + 1 end
+    end
+    assert(openCount == #expectedTabs, 'repeated transitions must not create duplicate cards')
+
+    -- 1.12.1 CloseWindows() hides every visible UISpecialFrames entry: only UIHub must close.
+    assert(CloseWindows() == true)
+    assert(not OldKraken.UIHub.frame:IsShown(), 'Escape-like CloseWindows must close UIHub')
+    assert(OldKrakenWhatsNewFrame:IsShown(), 'overview must survive Escape while UIHub was open')
+    assert(specialCount('OldKrakenWhatsNewFrame') == 0, 'overview must stay excluded during the same pass')
+    tick()
+    assert(specialCount('OldKrakenWhatsNewFrame') == 1, 'overview registration must be restored after UIHub closes')
+    assert(CloseWindows() == true)
+    assert(not OldKrakenWhatsNewFrame:IsShown(), 'a later Escape must close the restored overview')
+
+    -- Pre-existing UIHub: reopening the overview and clicking another card keeps the same window.
+    OldKraken.UIHub:ShowPage('chat')
+    assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
+    assert(specialCount('OldKrakenWhatsNewFrame') == 1)
+    local pageIndex = click(openButtons[5])
+    assert(shownPages[pageIndex] == 'settings')
+    assert(hubCreated == 1, 'a pre-existing UIHub must not be recreated')
+    assertOverviewSuspended()
+    assert(CloseWindows() == true)
+    assert(OldKrakenWhatsNewFrame:IsShown())
+    tick()
+    assert(specialCount('OldKrakenWhatsNewFrame') == 1)
+
+    -- Without C_Timer there must be no synchronous restore inside OnHide.
+    local savedTimer = C_Timer
+    C_Timer = nil
+    assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
+    local noTimerPage = click(openButtons[2])
+    assert(shownPages[noTimerPage] == 'chat')
+    assertOverviewSuspended()
+    assert(CloseWindows() == true)
+    assert(not OldKraken.UIHub.frame:IsShown())
+    assert(OldKrakenWhatsNewFrame:IsShown(), 'overview must survive CloseWindows without C_Timer')
+    assert(specialCount('OldKrakenWhatsNewFrame') == 0,
+        'without C_Timer OnHide must not restore synchronously during CloseWindows')
+    assert(wn:Show(true) == true, 'Show() must restore registration without C_Timer')
+    assert(specialCount('OldKrakenWhatsNewFrame') == 1)
+    assert(OldKrakenWhatsNewFrame:IsShown())
+    C_Timer = savedTimer
+
+    -- Manual close and /okr new still work after MarkSeen().
+    OldKrakenWhatsNewFrame:Hide()
+    assert(not OldKrakenWhatsNewFrame:IsShown())
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.10.1')
+    assert(wn:ShouldAutoShow() == false)
+    assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
 
     -- 6. Nil DB guard
     local savedDB = OldKraken.DB
