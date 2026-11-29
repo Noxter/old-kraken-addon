@@ -119,6 +119,11 @@ lua.execute(
     assert(hideSparse == false and outSparse == '|cffff8000|Hitem:19019::::::::60:::::|h[Громовержець, Благословенний клинок Шукача Вітру]|h|r')
     assert(getInfoCalls == 0)
 
+    -- Modern payload with trailing Player GUID (WoW Forever 1.60.1)
+    itemNames[252483] = 'Dämmerrüstung'
+    local hideGuid, outGuid = filter(nil, 'CHAT_MSG_GUILD', '|cnIQ4:|Hitem:252483::::::::60:1485::::::::Player-6945-00C32D57:|h[Dawn Armor]|h|r')
+    assert(hideGuid == false and outGuid == '|cnIQ4:|Hitem:252483::::::::60:1485::::::::Player-6945-00C32D57:|h[Dämmerrüstung]|h|r')
+
     -- 4: Early-exit when no |Hitem: is present (0 API calls)
     getInfoCalls = 0
     requestCalls = 0
@@ -828,6 +833,84 @@ lua_held_no_timer.execute(
     '''
     ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', 'NoTimer |Hitem:55007:0:0:0:0:0:0:0|h[Raw]|h', 'Max')
     assert(#delivered == 1)
+    '''
+)
+
+# 21: When ChatFrame.TransformMessages exists (WoW Forever 1.60.1), uncached messages pass through immediately and update in-place
+lua_tm = make_client(
+    '''
+    delivered = {}
+    scheduledTimers = {}
+    C_Timer = {
+        After = function(delay, fn)
+            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
+        end,
+    }
+    ChatFrame1 = {
+        MessageEventHandler = function(self, event, msg, sender, ...)
+            local filter = registered[event]
+            local drop, newMsg = filter(self, event, msg, sender, ...)
+            if not drop then
+                delivered[#delivered + 1] = { message = newMsg or msg, sender = sender }
+            end
+        end,
+        TransformMessages = function(self, pred, fn)
+            for _, entry in ipairs(delivered) do
+                if pred(entry) then
+                    fn(entry)
+                end
+            end
+        end,
+    }
+    '''
+)
+lua_tm.execute(
+    '''
+    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|cnIQ1:|Hitem:4387:0:0:0:0:0:0:0|h[Discombobulator Ray]|h|r', 'Halloween')
+    assert(#delivered == 1, 'message must appear immediately when TransformMessages is available')
+    assert(delivered[1].message:find('Discombobulator Ray', 1, true) ~= nil)
+    itemNames[4387] = 'Diskombobulatorstrahl'
+    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 4387, true)
+    assert(#scheduledTimers == 1)
+    scheduledTimers[1].fn()
+    assert(delivered[1].message:find('Diskombobulatorstrahl', 1, true) ~= nil, 'TransformMessages must update shown message in-place')
+    '''
+)
+
+# 22: If MessageEventHandler replay fails once, holdDisabled prevents dropping subsequent uncached messages
+lua_fail_replay = make_client(
+    '''
+    delivered = {}
+    scheduledTimers = {}
+    C_Timer = {
+        After = function(delay, fn)
+            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
+        end,
+    }
+    ChatFrame1 = {
+        MessageEventHandler = function(self, event, msg, sender, ...)
+            local filter = registered[event]
+            local drop, newMsg = filter(self, event, msg, sender, ...)
+            if drop then return end
+            if sender == 'ReplayCrash' then
+                error('attempt to index local discordInfo (a nil value)')
+            end
+            delivered[#delivered + 1] = { msg = newMsg or msg, sender = sender }
+        end,
+    }
+    '''
+)
+lua_fail_replay.execute(
+    '''
+    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66001:0:0:0:0:0:0:0|h[First]|h', 'ReplayCrash')
+    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66001:0:0:0:0:0:0:0|h[QueuedOk]|h', 'QueuedUser')
+    assert(#delivered == 0)
+    itemNames[66001] = 'Erste'
+    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 66001, true)
+    assert(#delivered == 1 and delivered[1].sender == 'QueuedUser', 'ready batch still replays remaining queued entries after first replay error')
+    -- Subsequent uncached message must not be held after replay failure
+    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66002:0:0:0:0:0:0:0|h[Second]|h', 'SafeUser')
+    assert(#delivered == 2 and delivered[2].sender == 'SafeUser', 'holdDisabled must let subsequent messages pass through')
     '''
 )
 

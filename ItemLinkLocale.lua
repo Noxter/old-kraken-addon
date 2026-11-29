@@ -40,6 +40,7 @@ local lateTimer = false
 local heldQueue = {}
 local heldTimer = false
 local replaying = false
+local holdDisabled = false
 local failedHold = {}
 
 local CHAT_EVENTS = {
@@ -249,13 +250,13 @@ local function parseItemPayload(data)
     if not isAccessibleString(data) or data == '' then return nil, nil end
     local _, colonCount = data:gsub(':', ':')
     if colonCount < 7 then return nil, nil end
-    if not data:match('^[%d:%-]+$') then return nil, nil end
+    if not data:match('^[%w:%-]+$') then return nil, nil end
     local fieldIndex = 0
     local id = nil
     local f7 = 0
     for part in (data .. ':'):gmatch('([^:]*):') do
         fieldIndex = fieldIndex + 1
-        if part ~= '' and not part:match('^%-?%d+$') then
+        if fieldIndex <= 8 and part ~= '' and not part:match('^%-?%d+$') then
             return nil, nil
         end
         if fieldIndex == 1 then
@@ -265,6 +266,8 @@ local function parseItemPayload(data)
             end
         elseif fieldIndex == 7 then
             f7 = tonumber(part) or 0
+        elseif fieldIndex >= 8 then
+            break
         end
     end
     return id, f7
@@ -403,8 +406,11 @@ local function replayHeldEntry(entry)
         return
     end
     replaying = true
-    pcall(entry.chatFrame.MessageEventHandler, entry.chatFrame, entry.event, unpack(entry.args, 1, entry.argCount))
+    local ok = pcall(entry.chatFrame.MessageEventHandler, entry.chatFrame, entry.event, unpack(entry.args, 1, entry.argCount))
     replaying = false
+    if not ok then
+        holdDisabled = true
+    end
 end
 
 local scheduleHeldTimeout
@@ -505,10 +511,13 @@ local function filterChat(chatFrame, event, message, ...)
     local localized, unresolved = Module:LocalizeMessage(message)
     local currentTime = now()
     local holdIds = collectHoldIds(unresolved, currentTime)
-    if holdIds
-        and type(chatFrame) == 'table' and type(chatFrame.MessageEventHandler) == 'function'
+    local canHold = not holdDisabled
+        and type(chatFrame) == 'table'
+        and type(chatFrame.MessageEventHandler) == 'function'
+        and type(chatFrame.TransformMessages) ~= 'function'
         and #heldQueue < MAX_HELD
-        and type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+        and type(C_Timer) == 'table' and type(C_Timer.After) == 'function'
+    if holdIds and canHold then
         local args = { message, ... }
         local argCount = select('#', message, ...)
         heldQueue[#heldQueue + 1] = {
