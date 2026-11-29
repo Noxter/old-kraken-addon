@@ -54,7 +54,8 @@ local function EnsurePresenceGuild(self)
     end
 end
 local function Secret(value)
-    return type(issecretvalue) == 'function' and issecretvalue(value)
+    if type(issecretvalue) == 'function' and issecretvalue(value) then return true end
+    return type(canaccessvalue) == 'function' and not canaccessvalue(value)
 end
 local function ValidSpecID(value)
     return not Secret(value) and type(value) == 'number' and value >= 1 and value <= 9999999 and math.floor(value) == value
@@ -312,6 +313,7 @@ local function Print(message)
 end
 
 local function IsOurMessagePrefix(prefix)
+    if Secret(prefix) then return false end
     return prefix == Communication.PREFIX
 end
 
@@ -467,7 +469,8 @@ local function extractNotFoundWhisperTarget(msg)
     if Secret(msg) or type(msg) ~= 'string' or msg == '' then return nil end
     if not notFoundPatternChecked then
         notFoundPatternChecked = true
-        if type(ERR_CHAT_PLAYER_NOT_FOUND_S) == 'string' and ERR_CHAT_PLAYER_NOT_FOUND_S ~= '' and ERR_CHAT_PLAYER_NOT_FOUND_S:find('%s', 1, true) then
+        if not Secret(ERR_CHAT_PLAYER_NOT_FOUND_S) and type(ERR_CHAT_PLAYER_NOT_FOUND_S) == 'string'
+            and ERR_CHAT_PLAYER_NOT_FOUND_S ~= '' and ERR_CHAT_PLAYER_NOT_FOUND_S:find('%s', 1, true) then
             local escaped = ERR_CHAT_PLAYER_NOT_FOUND_S:gsub('([%(%)%.%%%+%-%*%?%[%]%^%$])', '%%%1')
             notFoundPattern = '^' .. escaped:gsub('%%%%s', '(.-)', 1) .. '$'
         end
@@ -1421,9 +1424,10 @@ local function receiveAddonMessage(self, message, sender)
 end
 
 function Communication:OnAddonMessage(prefix, message, channel, sender)
-    if not IsOurMessagePrefix(prefix) or type(message) ~= "string" then
+    if not IsOurMessagePrefix(prefix) or Secret(message) or type(message) ~= "string" then
         return
     end
+    if Secret(channel) or Secret(sender) then return end
     if channel ~= "GUILD" then
         if channel ~= "WHISPER" or message:sub(1, 4) ~= "GF2^" then return end
         local kind = message:match("^GF2%^([A-Z]+)%^")
@@ -1602,12 +1606,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == 'ADDON_LOADED' then
         local addon = ...
-        if addon == 'Blizzard_PlayerSpells' or (PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame) then InstallTalentHooks() end
+        if not Secret(addon) and (addon == 'Blizzard_PlayerSpells' or (PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame)) then InstallTalentHooks() end
     elseif event == 'ACTIVE_TALENT_GROUP_CHANGED' then
         Communication:SendLocalSpec(false)
     elseif event == 'PLAYER_SPECIALIZATION_CHANGED' then
         local unit = ...
-        if unit == 'player' then Communication:SendLocalSpec(false) end
+        if not Secret(unit) and unit == 'player' then Communication:SendLocalSpec(false) end
     elseif event == 'PLAYER_ENTERING_WORLD' then
         local isInitialLogin, isReloadingUi = ...
         if isInitialLogin == true and not isReloadingUi and OldKraken.DB and type(OldKraken.DB.settings) == 'table' then

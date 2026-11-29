@@ -633,4 +633,59 @@ fb_lua.execute('''
 assert(type(fbFilters.CHAT_MSG_SYSTEM) == 'function')
 ''')
 
+# Secret event strings must be ignored before comparisons on WoW clients with secret-value APIs.
+scenario('''
+ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+c.GetRosterVersion = function(_, name) if name == 'Rainira Moonveil' then return '0.5.9-alpha.1' end end
+local secretMsg = "No player named 'Rainira Moonveil' is currently playing."
+
+function issecretvalue(v) return v == secretMsg end
+assert(c:SendProtocol('WRPAGE', string.rep('x', 200), 'Rainira Moonveil'))
+c:Pump()
+local queueBefore = #c.queue
+assert(queueBefore > 1)
+assert(c:OnSystemMessage(secretMsg) == false, 'secret system message must be skipped')
+assert(#c.queue == queueBefore, 'secret system message must not drop queued sends')
+issecretvalue = nil
+
+function canaccessvalue(v) return v ~= secretMsg end
+assert(c:OnSystemMessage(secretMsg) == false, 'inaccessible system message must be skipped')
+assert(#c.queue == queueBefore)
+canaccessvalue = nil
+
+assert(c:SendProtocol('ANNOUNCE', 'payload'))
+local packet = c.queue[#c.queue].message
+c:Pump()
+local receivedBefore = c.stats.received
+function issecretvalue(v)
+    return v == 'SECRET_PREFIX' or v == 'SECRET_MESSAGE' or v == 'SECRET_CHANNEL' or v == 'SECRET_SENDER'
+end
+c:OnAddonMessage('SECRET_PREFIX', packet, 'GUILD', 'Alice')
+c:OnAddonMessage(c.PREFIX, 'SECRET_MESSAGE', 'GUILD', 'Alice')
+c:OnAddonMessage(c.PREFIX, packet, 'SECRET_CHANNEL', 'Alice')
+c:OnAddonMessage(c.PREFIX, packet, 'GUILD', 'SECRET_SENDER')
+assert(c.stats.received == receivedBefore, 'secret addon-message fields must be ignored')
+''')
+
+# Secret/inaccessible ERR_CHAT_PLAYER_NOT_FOUND_S must not reach :find() or :gsub().
+scenario('''
+local secretPattern = "No player named '%s' is currently playing."
+ERR_CHAT_PLAYER_NOT_FOUND_S = secretPattern
+function issecretvalue(v) return v == secretPattern end
+local realFind, realGsub = string.find, string.gsub
+string.find = function(s, ...) if s == secretPattern then error('secret pattern reached string.find') end return realFind(s, ...) end
+string.gsub = function(s, ...) if s == secretPattern then error('secret pattern reached string.gsub') end return realGsub(s, ...) end
+assert(c:OnSystemMessage("No player named 'Rainira Moonveil' is currently playing.") == false)
+''')
+
+scenario('''
+local secretPattern = "No player named '%s' is currently playing."
+ERR_CHAT_PLAYER_NOT_FOUND_S = secretPattern
+function canaccessvalue(v) return v ~= secretPattern end
+local realFind, realGsub = string.find, string.gsub
+string.find = function(s, ...) if s == secretPattern then error('inaccessible pattern reached string.find') end return realFind(s, ...) end
+string.gsub = function(s, ...) if s == secretPattern then error('inaccessible pattern reached string.gsub') end return realGsub(s, ...) end
+assert(c:OnSystemMessage("No player named 'Rainira Moonveil' is currently playing.") == false)
+''')
+
 print('Transport reliability regression checks passed')

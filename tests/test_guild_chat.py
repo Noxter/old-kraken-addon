@@ -598,6 +598,25 @@ local hookedBoxes = {}
 OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }
 local page2 = _G._registeredPages.chat.create(UIParent)
 assert(page2 ~= nil and #hookedBoxes == 2, 'ChatLayoutSwitcher:HookEditBox must be called for searchBox and compose')
+
+-- Secret chat-event strings must be rejected before any string comparison or storage.
+local secretText = 'SECRET_GUILD_TEXT'
+local secretSender = 'SECRET_GUILD_SENDER'
+local secretSenderByAccess = 'SECRET_GUILD_SENDER_ACCESS'
+local entriesBefore = select(2, OldKraken.GuildChat:GetEntries())
+function issecretvalue(value)
+    return value == secretText or value == secretSender
+end
+assert(OldKraken.GuildChat:RecordMessage(secretText, 'Noxter-Forever', nil, 1700000000) == false)
+assert(OldKraken.GuildChat:RecordMessage('normal text', secretSender, nil, 1700000000) == false)
+issecretvalue = nil
+function canaccessvalue(value)
+    return value ~= secretText and value ~= secretSenderByAccess
+end
+assert(OldKraken.GuildChat:RecordMessage(secretText, 'Noxter-Forever', nil, 1700000000) == false)
+assert(OldKraken.GuildChat:RecordMessage('normal text', secretSenderByAccess, nil, 1700000000) == false)
+canaccessvalue = nil
+assert(select(2, OldKraken.GuildChat:GetEntries()) == entriesBefore, 'secret values must not be recorded')
 ''')
 
 print('GuildChat checks passed')

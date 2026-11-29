@@ -26,8 +26,14 @@ local function serverTime()
     return 0
 end
 
+local function isUsableString(value)
+    if (type(issecretvalue) == 'function' and issecretvalue(value))
+        or (type(canaccessvalue) == 'function' and not canaccessvalue(value)) then return false end
+    return type(value) == 'string' and value ~= ''
+end
+
 local function shortName(name)
-    if type(name) ~= 'string' or name == '' then return '' end
+    if not isUsableString(name) then return '' end
     return string.match(name, '^([^%-]+)') or name
 end
 
@@ -42,13 +48,13 @@ local CYR_LOWER = {
 }
 
 local function utf8Lower(text)
-    if type(text) ~= 'string' or text == '' then return '' end
+    if not isUsableString(text) then return '' end
     local lowered = string.lower(text)
     return (string.gsub(lowered, '[\208\209\210][\128-\191]', CYR_LOWER))
 end
 
 local function stripWowFormatting(text)
-    if type(text) ~= 'string' or text == '' then return '' end
+    if not isUsableString(text) then return '' end
     local clean = string.gsub(text, '|c%x%x%x%x%x%x%x%x', '')
     clean = string.gsub(clean, '|r', '')
     clean = string.gsub(clean, '|H[^|]*|h(.-)|h', '%1')
@@ -64,13 +70,12 @@ local function isItemCached(id)
         or (type(GetItemInfo) == 'function' and GetItemInfo)
     if not fn then return false end
     local ok, name = pcall(fn, id)
-    if not ok or type(name) ~= 'string' then return false end
-    if type(issecretvalue) == 'function' and issecretvalue(name) then return false end
-    return name ~= ''
+    if not ok then return false end
+    return isUsableString(name)
 end
 
 local function localizeLinks(text, trackPending)
-    if type(text) ~= 'string' or text == '' then return '' end
+    if not isUsableString(text) then return '' end
     local loc = OldKraken.ItemLinkLocale
     if loc and type(loc.LocalizeMessage) == 'function' and string.find(text, '|Hitem:', 1, true) then
         local out, unresolved = loc:LocalizeMessage(text, true)
@@ -90,7 +95,7 @@ local function localizeLinks(text, trackPending)
                 end
             end
         end
-        if type(out) == 'string' and out ~= '' then return out end
+        if isUsableString(out) then return out end
     end
     return text
 end
@@ -99,9 +104,9 @@ local function currentScopeKey()
     local db = OldKraken.DB
     if type(db) ~= 'table' or type(GetGuildInfo) ~= 'function' then return nil end
     local guild = GetGuildInfo('player')
-    if type(guild) ~= 'string' or guild == '' then return nil end
+    if not isUsableString(guild) then return nil end
     local realm = OldKraken.Database and OldKraken.Database.GetRealmScope and OldKraken.Database:GetRealmScope() or 'Forever'
-    if type(realm) ~= 'string' or realm == '' then return nil end
+    if not isUsableString(realm) then return nil end
     return realm .. '\001' .. guild
 end
 
@@ -158,22 +163,22 @@ end
 local classCache = {}
 
 local function resolveClassFile(guid, author)
-    if type(guid) == 'string' and guid ~= '' and type(GetPlayerInfoByGUID) == 'function' then
+    if isUsableString(guid) and type(GetPlayerInfoByGUID) == 'function' then
         local ok, _, classFile = pcall(GetPlayerInfoByGUID, guid)
-        if ok and type(classFile) == 'string' and classFile ~= '' then
-            if author ~= '' then classCache[author] = classFile end
+        if ok and isUsableString(classFile) then
+            if isUsableString(author) then classCache[author] = classFile end
             return classFile
         end
     end
-    if author ~= '' and classCache[author] ~= nil then
+    if isUsableString(author) and classCache[author] ~= nil then
         return classCache[author] or nil
     end
-    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and author ~= '' then
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and isUsableString(author) then
         local total = GetNumGuildMembers() or 0
         for i = 1, total do
             local name, _, _, _, _, _, _, _, _, _, classFileName = GetGuildRosterInfo(i)
             local short = name and shortName(name) or ''
-            if short ~= '' and type(classFileName) == 'string' and classFileName ~= '' then
+            if isUsableString(short) and isUsableString(classFileName) then
                 classCache[short] = classFileName
             end
         end
@@ -226,7 +231,7 @@ local pageState = {
 }
 
 function GuildChat:RecordMessage(text, sender, guid, timestamp)
-    if type(text) ~= 'string' or text == '' then return false end
+    if not isUsableString(text) then return false end
     local author = shortName(sender)
     if author == '' then return false end
     local bucket = ensureScopeBucket(true)
@@ -254,7 +259,7 @@ function GuildChat:GetEntries(filterText)
         pageState.dirty = true
     end
     local total = #entries
-    local q = type(filterText) == 'string' and utf8Lower(string.gsub(filterText, '^%s*(.-)%s*$', '%1')) or ''
+    local q = isUsableString(filterText) and utf8Lower(string.gsub(filterText, '^%s*(.-)%s*$', '%1')) or ''
     if q == '' then
         return entries, total
     end
