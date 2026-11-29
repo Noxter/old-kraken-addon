@@ -56,11 +56,40 @@ local function stripWowFormatting(text)
     return clean
 end
 
-local function localizeLinks(text)
+local pendingItemIds = nil
+local itemRefreshPending = false
+
+local function isItemCached(id)
+    local fn = (type(C_Item) == 'table' and type(C_Item.GetItemInfo) == 'function' and C_Item.GetItemInfo)
+        or (type(GetItemInfo) == 'function' and GetItemInfo)
+    if not fn then return false end
+    local ok, name = pcall(fn, id)
+    if not ok or type(name) ~= 'string' then return false end
+    if type(issecretvalue) == 'function' and issecretvalue(name) then return false end
+    return name ~= ''
+end
+
+local function localizeLinks(text, trackPending)
     if type(text) ~= 'string' or text == '' then return '' end
     local loc = OldKraken.ItemLinkLocale
     if loc and type(loc.LocalizeMessage) == 'function' and string.find(text, '|Hitem:', 1, true) then
-        local out = loc:LocalizeMessage(text, true)
+        local out, unresolved = loc:LocalizeMessage(text, true)
+        if trackPending then
+            if type(unresolved) == 'table' then
+                pendingItemIds = pendingItemIds or {}
+                for itemId in pairs(unresolved) do
+                    pendingItemIds[itemId] = true
+                end
+            else
+                for itemIdStr in string.gmatch(out or text, '|Hitem:(%d+)') do
+                    local id = tonumber(itemIdStr)
+                    if id and not isItemCached(id) then
+                        pendingItemIds = pendingItemIds or {}
+                        pendingItemIds[id] = true
+                    end
+                end
+            end
+        end
         if type(out) == 'string' and out ~= '' then return out end
     end
     return text
@@ -428,7 +457,7 @@ end
 
 local function formatFeedLine(e)
     local author = e.a or '?'
-    local msg = localizeLinks(e.m or '')
+    local msg = localizeLinks(e.m or '', true)
     local gfc = OldKraken.GroupFinderChat
     if gfc and type(gfc.FormatAnnouncement) == 'function' then
         local formatted = gfc:FormatAnnouncement(msg)
@@ -468,6 +497,7 @@ local function renderMessages()
     pageState.visibleCount = #list
     pageState.lastDayKey = ''
     pageState.hadEmptyPlaceholder = false
+    pendingItemIds = nil
 
     local feed = pageState.feed
     if feed and type(feed.Clear) == 'function' and type(feed.AddMessage) == 'function' then
@@ -801,6 +831,7 @@ end
 local eventFrame = CreateFrame('Frame')
 pcall(eventFrame.RegisterEvent, eventFrame, 'CHAT_MSG_GUILD')
 pcall(eventFrame.RegisterEvent, eventFrame, 'GUILD_ROSTER_UPDATE')
+pcall(eventFrame.RegisterEvent, eventFrame, 'GET_ITEM_INFO_RECEIVED')
 eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _, _, _, _, guid)
     if event == 'CHAT_MSG_GUILD' then
         GuildChat:RecordMessage(arg1, arg2, guid)
@@ -808,6 +839,28 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
         classCache = {}
         if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
             updateOnlineCount()
+        end
+    elseif event == 'GET_ITEM_INFO_RECEIVED' then
+        local itemId = tonumber(arg1)
+        if itemId and pendingItemIds and pendingItemIds[itemId] then
+            pendingItemIds[itemId] = nil
+            if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
+                if not itemRefreshPending and type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+                    itemRefreshPending = true
+                    C_Timer.After(0.05, function()
+                        itemRefreshPending = false
+                        if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
+                            renderMessages()
+                        else
+                            pageState.dirty = true
+                        end
+                    end)
+                elseif not itemRefreshPending then
+                    renderMessages()
+                end
+            else
+                pageState.dirty = true
+            end
         end
     end
 end)

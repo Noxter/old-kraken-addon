@@ -432,6 +432,167 @@ ItemRefTooltip = nil
 HideUIPanel = nil
 SetItemRef = nil
 
+-- Auto-refresh GuildChat feed when GET_ITEM_INFO_RECEIVED resolves a pending item link
+-- Mirrors real ItemLinkLocale:LocalizeMessage(text, true) returning nil, nil while uncached
+local itemResolved = false
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, text, noRequest)
+        assert(noRequest == true, 'GuildChat must pass noRequest=true to LocalizeMessage')
+        if itemResolved then
+            return string.gsub(text, '%[Skyfury Helm%]', '[Helm des Himmelszorns]'), nil
+        end
+        return nil, nil
+    end
+}
+local chatEventFrame
+for _, f in ipairs(_G._createdFrames) do
+    if f._events and f._events.GET_ITEM_INFO_RECEIVED then chatEventFrame = f end
+end
+assert(chatEventFrame ~= nil, 'GuildChat eventFrame must register GET_ITEM_INFO_RECEIVED')
+OldKraken.GuildChat:RecordMessage('Loot: |cff0070dd|Hitem:19019:0:0:0|h[Skyfury Helm]|h|r', 'Smetna')
+assert(string.find(feed._messages[#feed._messages], 'Skyfury Helm', 1, true) ~= nil, 'Initial uncached item link shows original name')
+local clearCountBefore = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 99999)
+assert(feed._clearCount == clearCountBefore, 'Unrelated GET_ITEM_INFO_RECEIVED must not trigger re-render')
+itemResolved = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19019)
+assert(feed._clearCount == clearCountBefore + 1, 'Pending GET_ITEM_INFO_RECEIVED must re-render GuildChat')
+assert(string.find(feed._messages[#feed._messages], 'Helm des Himmelszorns', 1, true) ~= nil, 'Re-rendered GuildChat must display localized item name')
+OldKraken.ItemLinkLocale = nil
+
+-- Mixed message: cached item (via C_Item.GetItemInfo) + uncached item, plus coalescing and hidden-tab dirty refresh
+local item2Cached = false
+C_Item = {
+    GetItemInfo = function(id)
+        if id == 19020 then return 'Cached Blade' end
+        if id == 19021 and item2Cached then return 'Localized Shield' end
+        return nil
+    end
+}
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, text, noRequest)
+        assert(noRequest == true, 'GuildChat must pass noRequest=true to LocalizeMessage')
+        local out = string.gsub(text, '%[Old Blade%]', '[Cached Blade]')
+        if item2Cached then
+            out = string.gsub(out, '%[Uncached Shield%]', '[Localized Shield]')
+        end
+        if out == text then return nil, nil end
+        return out, nil
+    end
+}
+OldKraken.GuildChat:RecordMessage(
+    'Mix: |cff0070dd|Hitem:19020:0:0:0|h[Old Blade]|h|r + |cff0070dd|Hitem:19021:0:0:0|h[Uncached Shield]|h|r',
+    'Smetna'
+)
+assert(string.find(feed._messages[#feed._messages], 'Cached Blade', 1, true) ~= nil, 'Cached item in mixed message is localized immediately')
+assert(string.find(feed._messages[#feed._messages], 'Uncached Shield', 1, true) ~= nil, 'Uncached item in mixed message keeps original name')
+local mixClearBefore = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19020)
+assert(feed._clearCount == mixClearBefore, 'Already-cached item ID must not be tracked as pending')
+item2Cached = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19021)
+assert(feed._clearCount == mixClearBefore + 1, 'Uncached item GET_ITEM_INFO_RECEIVED must re-render mixed message')
+assert(string.find(feed._messages[#feed._messages], 'Localized Shield', 1, true) ~= nil, 'Re-rendered mixed message must show localized second item')
+
+-- Coalescing multiple GET_ITEM_INFO_RECEIVED within 50ms via C_Timer.After
+local scheduledTimers = {}
+C_Timer = {
+    After = function(delay, fn)
+        table.insert(scheduledTimers, { delay = delay, fn = fn })
+    end
+}
+local item3Cached = false
+local item4Cached = false
+GetItemInfo = function(id)
+    if id == 19022 and item3Cached then return 'Item Three' end
+    if id == 19023 and item4Cached then return 'Item Four' end
+    return nil
+end
+C_Item = nil
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, text)
+        local out = text
+        if item3Cached then out = string.gsub(out, '%[Raw Three%]', '[Item Three]') end
+        if item4Cached then out = string.gsub(out, '%[Raw Four%]', '[Item Four]') end
+        if out == text then return nil, nil end
+        return out, nil
+    end
+}
+OldKraken.GuildChat:RecordMessage(
+    'Pair: |cff0070dd|Hitem:19022:0:0:0|h[Raw Three]|h|r |cff0070dd|Hitem:19023:0:0:0|h[Raw Four]|h|r',
+    'Smetna'
+)
+local coalesceClearBefore = feed._clearCount
+item3Cached = true
+item4Cached = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19022)
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19023)
+assert(#scheduledTimers == 1 and scheduledTimers[1].delay == 0.05, 'Multiple GET_ITEM_INFO_RECEIVED must coalesce into one 50ms timer')
+assert(feed._clearCount == coalesceClearBefore, 'Coalesced refresh must wait for timer callback')
+scheduledTimers[1].fn()
+assert(feed._clearCount == coalesceClearBefore + 1, 'Timer callback must perform single re-render')
+assert(string.find(feed._messages[#feed._messages], 'Item Three', 1, true) ~= nil, 'Coalesced re-render updates first item')
+assert(string.find(feed._messages[#feed._messages], 'Item Four', 1, true) ~= nil, 'Coalesced re-render updates second item')
+
+-- Hidden tab sets dirty on GET_ITEM_INFO_RECEIVED and refreshes on OnShow
+local item5Cached = false
+GetItemInfo = function(id)
+    if id == 19024 and item5Cached then return 'Item Five' end
+    return nil
+end
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, text)
+        if item5Cached then return string.gsub(text, '%[Raw Five%]', '[Item Five]'), nil end
+        return nil, nil
+    end
+}
+OldKraken.GuildChat:RecordMessage('Hidden: |cff0070dd|Hitem:19024:0:0:0|h[Raw Five]|h|r', 'Smetna')
+page:Hide()
+local hiddenClearBefore = feed._clearCount
+item5Cached = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19024)
+assert(feed._clearCount == hiddenClearBefore, 'Hidden tab must not re-render immediately on GET_ITEM_INFO_RECEIVED')
+page:Show()
+page._scripts.OnShow(page)
+assert(feed._clearCount == hiddenClearBefore + 1, 'Showing dirty tab must re-render pending item update')
+assert(string.find(feed._messages[#feed._messages], 'Item Five', 1, true) ~= nil, 'OnShow re-render must display localized item')
+
+-- Hiding tab while coalescing timer is pending sets dirty and refreshes on OnShow
+local timerWhileVisible = {}
+C_Timer = {
+    After = function(delay, fn)
+        table.insert(timerWhileVisible, { delay = delay, fn = fn })
+    end
+}
+local item6Cached = false
+GetItemInfo = function(id)
+    if id == 19025 and item6Cached then return 'Item Six' end
+    return nil
+end
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, text)
+        if item6Cached then return string.gsub(text, '%[Raw Six%]', '[Item Six]'), nil end
+        return nil, nil
+    end
+}
+OldKraken.GuildChat:RecordMessage('HideMidTimer: |cff0070dd|Hitem:19025:0:0:0|h[Raw Six]|h|r', 'Smetna')
+local midTimerClearBefore = feed._clearCount
+item6Cached = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19025)
+assert(#timerWhileVisible == 1, 'Visible tab schedules 50ms timer on GET_ITEM_INFO_RECEIVED')
+page:Hide()
+timerWhileVisible[1].fn()
+assert(feed._clearCount == midTimerClearBefore, 'Timer callback must not re-render if tab was hidden before firing')
+page:Show()
+page._scripts.OnShow(page)
+assert(feed._clearCount == midTimerClearBefore + 1, 'OnShow must re-render after timer marked hidden tab dirty')
+assert(string.find(feed._messages[#feed._messages], 'Item Six', 1, true) ~= nil, 'OnShow after mid-timer hide must display localized item')
+
+C_Timer = nil
+GetItemInfo = nil
+C_Item = nil
+OldKraken.ItemLinkLocale = nil
+
 -- ChatLayoutSwitcher hooks both searchBox and compose on page creation
 local hookedBoxes = {}
 OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }
