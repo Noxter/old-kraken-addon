@@ -715,6 +715,15 @@ local function createSettings(parent)
         local finder = OldKraken.GroupFinder
         if finder and type(finder.PreviewAlert) == 'function' then finder:PreviewAlert(kind) end
     end)
+    previewButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Тест банера'))
+            GameTooltip:AddLine(T('Кожен клік по черзі показує приклад банера: група -> заявка -> подія -> майстерня.'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    previewButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     resetPositionsButton:SetScript('OnClick', function()
         local finder = OldKraken.GroupFinder
         if finder and type(finder.ResetAlertPositions) == 'function' then finder:ResetAlertPositions()
