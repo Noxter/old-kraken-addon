@@ -2789,7 +2789,8 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
     end
     for _,control in ipairs(groupAlert.roleSlots or {}) do control:Hide() end
     local graphical=kind=='group' and rosterGroup~=nil
-    groupAlert:SetSize(graphical and 620 or 480, graphical and 204 or 122)
+    local alertWidth = graphical and 620 or 480
+    groupAlert:SetSize(alertWidth, graphical and 204 or 122)
     groupAlert.alertAccent:SetShown(true)
     groupAlert.alertArt:SetSize(graphical and 90 or 52, graphical and 118 or 52)
     groupAlert.alertArt:ClearAllPoints()
@@ -2816,16 +2817,19 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
         groupAlert:SetPoint('TOP', UIParent, 'TOP', 0, -160)
     end
     local textLeft = graphical and 116 or 76
+    local textWidth = alertWidth - textLeft - 12
     groupAlert.alertCaption:ClearAllPoints()
     groupAlert.alertTitle:ClearAllPoints()
     groupAlert.alertSubtitle:ClearAllPoints()
     groupAlert.alertCaption:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -10)
     groupAlert.alertTitle:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -28)
     groupAlert.alertTitle:SetPoint('RIGHT', groupAlert, 'RIGHT', -12, 0)
+    if groupAlert.alertTitle.SetWidth then groupAlert.alertTitle:SetWidth(textWidth) end
     groupAlert.alertSubtitle:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -51)
     groupAlert.alertSubtitle:SetPoint('BOTTOMRIGHT', groupAlert, 'BOTTOMRIGHT', -12, graphical and 12 or 34)
+    if groupAlert.alertSubtitle.SetWidth then groupAlert.alertSubtitle:SetWidth(textWidth) end
     groupAlert.alertCaption:SetText(alertCaptions[kind] or 'OLD KRAKEN')
-    groupAlert.alertTitle:SetText(title)
+    groupAlert.alertTitle:SetText(title or '')
     groupAlert.alertFooter:ClearAllPoints()
     groupAlert.alertFooter:SetPoint('BOTTOMLEFT',groupAlert,'BOTTOMLEFT',textLeft-7,7)
     groupAlert.alertFooter:SetPoint('BOTTOMRIGHT',groupAlert,'BOTTOMRIGHT',-7,7)
@@ -2833,6 +2837,7 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
     groupAlert.alertHint:ClearAllPoints()
     groupAlert.alertHint:SetPoint('BOTTOMLEFT',groupAlert,'BOTTOMLEFT',textLeft,10)
     groupAlert.alertHint:SetPoint('RIGHT',groupAlert,'RIGHT',-12,0)
+    if groupAlert.alertHint.SetWidth then groupAlert.alertHint:SetWidth(textWidth) end
     groupAlert.alertHint:SetHeight(16)
     groupAlert.alertHint:SetText('|cff8ccfff'..(alertActions[kind] or T('ЛКМ — відкрити'))..T('|r  |cffb0baca· ПКМ — сховати · перетягніть|r'))
     if graphical then
@@ -2840,12 +2845,13 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
         groupAlert.alertSubtitle:ClearAllPoints()
         groupAlert.alertSubtitle:SetPoint('TOPLEFT',groupAlert,'TOPLEFT',116,-169)
         groupAlert.alertSubtitle:SetPoint('BOTTOMRIGHT',groupAlert,'BOTTOMRIGHT',-12,12)
+        if groupAlert.alertSubtitle.SetWidth then groupAlert.alertSubtitle:SetWidth(textWidth) end
         groupAlert.alertSubtitle:SetText(alertCompositionText(rosterGroup))
         groupAlert.rosterGroup,groupAlert.rosterRevision=rosterGroup,rosterGroup.revision
         groupAlert.alertHint:SetText(''); groupAlert.alertHint:Hide()
     else
     groupAlert.alertHint:Show()
-    groupAlert.alertSubtitle:SetText(subtitle)
+    groupAlert.alertSubtitle:SetText(subtitle or '')
     end
     groupAlert.remaining = ALERT_DURATION
     groupAlert:SetAlpha(1)
