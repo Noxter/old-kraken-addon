@@ -59,7 +59,7 @@ lua.execute('''
     end
     shownPages = {}
     OldKraken = {
-        version = '0.5.10-alpha.1',
+        version = '0.5.10.1',
         DB = { settings = { language = 'ukUA' } },
         UIStyle = {
             Colors = {
@@ -116,7 +116,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.10-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.10.1')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
@@ -124,19 +124,86 @@ lua.execute('''
     assert(wn:Show(true) == true)
     assert(OldKrakenWhatsNewFrame:IsShown() == true)
 
-    -- 5. Clicking 'Відкрити' buttons hides WhatsNew and opens target UIHub pages ('settings' and 'workshop')
+    -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
+    local expected = {
+        {
+            title = 'Історія подій гільдії',
+            desc = 'Вступи, виходи, виключення та зміни рангів учасників у вкладці «Ростер».',
+            enTitle = 'Guild Event History',
+            enDesc = 'Joins, leaves, removals, and rank changes in the Roster tab.',
+            tab = 'roster',
+        },
+        {
+            title = 'Історія гільдійного чату',
+            desc = 'Окрема вкладка: перегляд, пошук, копіювання, надсилання. Ліміт — 2000 повідомлень або 7 днів.',
+            enTitle = 'Guild Chat History',
+            enDesc = 'Separate tab: browse, search, copy, and send. Limit: 2000 messages or 7 days.',
+            tab = 'chat',
+        },
+        {
+            title = 'Переклад назв предметів',
+            desc = 'Експериментально: назви предметів у чаті відображаються мовою клієнта.',
+            enTitle = 'Item Name Translation',
+            enDesc = 'Experimental: item names in chat are shown in your client language.',
+            tab = 'settings',
+        },
+        {
+            title = 'Вікно «Що нового»',
+            desc = 'Огляд змін із переходами до відповідних розділів аддона.',
+            enTitle = "What's New Window",
+            enDesc = 'Overview of changes with links to the relevant addon sections.',
+        },
+        {
+            title = 'Сторінка довідки',
+            desc = 'Корисні команди /okr, підказки та інформація про версію аддона.',
+            enTitle = 'Help Page',
+            enDesc = 'Useful /okr commands, tips, and addon version info.',
+            tab = 'help',
+        },
+        {
+            title = 'Швидкий доступ',
+            desc = 'Old Kraken відкривається з меню Esc і через кнопку у вікні гільдії.',
+            enTitle = 'Quick Access',
+            enDesc = 'Open Old Kraken from the Esc menu or the button in the guild window.',
+            tab = 'settings',
+        },
+    }
+    local cards = wn:GetCards()
+    assert(#cards == 6 and #expected == 6, 'hotfix must show exactly six 0.5.10 cards')
+    local stale = {
+        'Нові перемикачі', 'Автозакриття групи', 'Швидша Майстерня',
+        'Чистіший чат', 'Події та сповіщення',
+    }
+    for i, card in ipairs(cards) do
+        assert(card.title == expected[i].title, 'unexpected card title at ' .. i)
+        assert(card.desc == expected[i].desc, 'unexpected card description at ' .. i)
+        for _, old in ipairs(stale) do
+            assert(not string.find(card.title, old, 1, true), 'stale 0.5.9 title: ' .. old)
+            assert(not string.find(card.desc, old, 1, true), 'stale 0.5.9 description: ' .. old)
+        end
+    end
+
+    -- Six cards must fit the existing 3-column grid without changing frame geometry.
+    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size')
+    local panels = {}
+    for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
+        if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
+    end
+    assert(#panels == 6, 'all six cards must be created at 270x152')
+
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 3 and openButtons[1].scripts.OnClick ~= nil and openButtons[2].scripts.OnClick ~= nil)
-    openButtons[1].scripts.OnClick(openButtons[1])
-    assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(#shownPages == 1 and shownPages[1] == 'settings')
-    assert(wn:Show(true) == true)
-    openButtons[2].scripts.OnClick(openButtons[2])
-    assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(#shownPages == 2 and shownPages[2] == 'workshop')
+    local expectedTabs = { 'roster', 'chat', 'settings', 'help', 'settings' }
+    assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
+    for i, btn in ipairs(openButtons) do
+        assert(btn.scripts.OnClick ~= nil)
+        if not OldKrakenWhatsNewFrame:IsShown() then assert(wn:Show(true) == true) end
+        btn.scripts.OnClick(btn)
+        assert(not OldKrakenWhatsNewFrame:IsShown())
+        assert(shownPages[i] == expectedTabs[i], 'wrong tab for Open button ' .. i)
+    end
 
     -- 6. Nil DB guard
     local savedDB = OldKraken.DB
@@ -145,12 +212,12 @@ lua.execute('''
     assert(wn:MarkSeen() == false)
     OldKraken.DB = savedDB
 
-    -- 7. English translations exist for all card titles & descriptions
+    -- 7. Exact English translations exist for all card titles & descriptions
     OldKraken.DB.settings.language = 'enUS'
     OldKraken.InitializeLocale(OldKraken.DB)
-    for _, card in ipairs(wn:GetCards()) do
-        assert(OldKraken.Translate(card.title) ~= card.title, 'missing EN title: ' .. card.title)
-        assert(OldKraken.Translate(card.desc) ~= card.desc, 'missing EN desc: ' .. card.desc)
+    for i, card in ipairs(wn:GetCards()) do
+        assert(OldKraken.Translate(card.title) == expected[i].enTitle, 'wrong EN title: ' .. card.title)
+        assert(OldKraken.Translate(card.desc) == expected[i].enDesc, 'wrong EN desc: ' .. card.desc)
     end
     assert(OldKraken.Translate('Що нового') == "What's New")
     assert(OldKraken.Translate('Зрозуміло') == 'Got it')

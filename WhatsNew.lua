@@ -6,37 +6,39 @@ OldKraken.WhatsNew = WhatsNew
 
 local CARDS = {
     {
-        title = 'Нові перемикачі',
-        desc = 'У вкладці «Налаштування» всі опції переведено на компактні перемикачі у дві колонки.',
+        title = 'Історія подій гільдії',
+        desc = 'Вступи, виходи, виключення та зміни рангів учасників у вкладці «Ростер».',
+        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
+        tab = 'roster',
+    },
+    {
+        title = 'Історія гільдійного чату',
+        desc = 'Окрема вкладка: перегляд, пошук, копіювання, надсилання. Ліміт — 2000 повідомлень або 7 днів.',
+        icon = 'Interface\\Icons\\INV_Letter_15',
+        tab = 'chat',
+    },
+    {
+        title = 'Переклад назв предметів',
+        desc = 'Експериментально: назви предметів у чаті відображаються мовою клієнта.',
         icon = 'Interface\\Icons\\INV_Misc_Gear_01',
         tab = 'settings',
     },
     {
-        title = 'Автозакриття групи',
-        desc = 'Ваше оголошення в Пошуку групи автоматично закриється, щойно ви зайдете в підземелля.',
-        icon = 'Interface\\Icons\\INV_Shield_06',
-    },
-    {
-        title = 'Швидша Майстерня',
-        desc = 'Список майстрів професій і рецептів тепер відкривається помітно швидше, без підвисань.',
-        icon = 'Interface\\Icons\\Trade_BlackSmithing',
-        tab = 'workshop',
-    },
-    {
-        title = 'Кнопка в ігровому меню',
-        desc = 'Додано кнопку Old Kraken у меню Esc над «AddOns» і збільшено герб у вікні гільдії.',
+        title = 'Вікно «Що нового»',
+        desc = 'Огляд змін із переходами до відповідних розділів аддона.',
         icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+    },
+    {
+        title = 'Сторінка довідки',
+        desc = 'Корисні команди /okr, підказки та інформація про версію аддона.',
+        icon = 'Interface\\Icons\\INV_Misc_QuestionMark',
+        tab = 'help',
+    },
+    {
+        title = 'Швидкий доступ',
+        desc = 'Old Kraken відкривається з меню Esc і через кнопку у вікні гільдії.',
+        icon = 'Interface\\Icons\\INV_Shield_06',
         tab = 'settings',
-    },
-    {
-        title = 'Чистіший чат',
-        desc = 'Фонова синхронізація рецептів більше не засмічує чат повідомленнями про гравців в офлайні.',
-        icon = 'Interface\\Icons\\INV_Letter_15',
-    },
-    {
-        title = 'Події та сповіщення',
-        desc = 'Анонси подій і записів у чат із клікабельними лінками та гнучкими сповіщеннями.',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
     },
 }
 
