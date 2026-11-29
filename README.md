@@ -3,7 +3,7 @@
 [![WoW Forever](https://img.shields.io/badge/WoW_Forever-1.60.1-blue.svg)](https://github.com/Noxter/old-kraken-addon)
 [![Interface](https://img.shields.io/badge/Interface-16001-orange.svg)](https://github.com/Noxter/old-kraken-addon)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-66%20test%20files-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-72%20test%20files-brightgreen.svg)](tests/)
 
 **Old Kraken** — аддон для гри World of Warcraft (клієнт **WoW Forever 1.60.1**, Interface `16001`), створений для об'єднання ключових активностей гільдії в одному зручному інтерфейсі: реєстр учасників, гільдійний пошук груп, календар подій, розумні сповіщення та майстерня професій.
 
@@ -101,8 +101,8 @@
 
 ## Комунікація та збереження даних
 
-- **Канал обміну:** усі повідомлення передаються через нативний гільдійний канал (`GUILD`) із префіксом `OLDKRKN`. Зовнішні сервери не використовуються.
-- **Збереження даних:** персональні налаштування та кеш зберігаються у файлі `WTF/Account/<Акаунт>/SavedVariables/OldKraken.lua` (`OldKrakenDB`, поточна схема версії 3).
+- **Канал обміну:** повідомлення за замовчуванням передаються через нативний гільдійний канал (`GUILD`) із префіксом `OLDKRKN`; адресні запити рецептів `WRGET`/`WRPAGE` між сумісними клієнтами надсилаються точковим `WHISPER`. Зовнішні сервери не використовуються.
+- **Збереження даних:** персональні налаштування та кеш зберігаються у файлі `WTF/Account/<Акаунт>/SavedVariables/OldKraken.lua` (`OldKrakenDB`, поточна схема версії 4).
 - **Синхронізація:** обмін даними між учасниками вимагає наявності встановленого аддона в обох сторін та одночасного перебування в мережі (або через механізм 1-hop ретрансляції збережених станів).
 - Повний технічний опис транспортного протоколу наведено в [docs/COMMUNICATION.md](docs/COMMUNICATION.md).
 
@@ -120,7 +120,7 @@
 
 ## Тестування та надійність
 
-Проєкт містить **66 автоматизованих тестових файлів** (`tests/test_*.py`), які CI (`.github/workflows/validate-pr.yml`) запускає через Python/Lupa на середовищі Lua 5.1. Вони перевіряють:
+Проєкт містить **72 автоматизовані тестові файли** (`tests/test_*.py`), які CI (`.github/workflows/validate-pr.yml`) запускає через Python/Lupa на середовищі Lua 5.1. Вони перевіряють:
 - Цілісність бази даних та міграції схеми (`Database.lua`).
 - Кодек, чергу, фрагментацію та обробку пакетів (`Communication.lua`).
 - Моделі станів груп, monotonic fence та дедуплікацію (`GroupFinder.lua`).
@@ -140,12 +140,15 @@ OldKraken/
 ├── Locale.lua                   # Таблиці локалізації (Українська та English)
 ├── Core.lua                     # Життєвий цикл, шина подій та спільний стиль UIStyle
 ├── UIHub.lua                    # Головне спільне вікно та менеджер сторінок
-├── Communication.lua            # Транспорт повідомлень (GF2 протокол у каналі GUILD)
+├── Communication.lua            # Транспорт повідомлень (GF2: GUILD, адресний WHISPER для WRGET/WRPAGE)
 ├── GuildRoster.lua              # Інтерфейс та логіка гільдійного ростера
+├── GuildRosterHistory.lua       # Історія подій складу гільдії (вступ, вихід/кік, зміна рангу)
+├── GuildChat.lua                # Історія гільдійського чату (вкладка 02 Чат, пошук, експорт)
 ├── ActivityCatalog.lua          # Довідник підземель, рейдів, рекомендованих рівнів та іконок
 ├── GroupFinder.lua              # Модель гільдійного пошуку груп та валідація станів
 ├── GroupFinderIntegration.lua   # Синхронізація зі складом поточної ігрової паті/рейду
 ├── GroupFinderChat.lua          # Форматування та клікабельні посилання оголошень у /g
+├── ItemLinkLocale.lua           # Локалізація назв предметів у чаті мовою клієнта
 ├── GroupFinderUI.lua            # Інтерфейс карток та деталей Group Finder
 ├── GroupFinderAPI.lua           # Безпечна read-only діагностика нативного C_LFGList
 ├── GuildEvents.lua              # Календар подій гільдії та облік заявок
@@ -154,8 +157,10 @@ OldKraken/
 ├── WorkshopSync.lua             # Пакетна синхронізація великих знімків рецептів
 ├── WorkshopOrders.lua           # Створення замовлень та керування їхнім статусом
 ├── WorkshopDeliveries.lua       # Відстеження передач через ігровий обмін та пошту
-├── Minimap.lua                  # Кнопка швидкого доступу біля мінікарти
+├── Minimap.lua                  # Кнопка швидкого доступу біля мінікарти та точок входу UI
 ├── ChatLayoutSwitcher.lua       # Перемикач розкладки чату (Ctrl+L: QWERTY ↔ ЙЦУКЕН)
+├── WhatsNew.lua                 # Вікно огляду оновлень «Що нового» (/okr new)
+├── Bindings.xml                 # Прив'язки клавіш для відкриття розділів аддона
 └── Media/                       # Графічні ресурси (герби, іконки ролей, фони)
 ```
 
