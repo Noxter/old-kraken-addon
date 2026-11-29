@@ -384,6 +384,54 @@ assert(setItemRefCalled == 'player:Astrent', 'Shift-Click on player link without
 IsShiftKeyDown = nil
 SetItemRef = nil
 
+-- Scroll preservation on OnMessageAdded and pruned renderMessages when scrolled up
+local scrollToBottomCount = 0
+local restoredScrollOffset = nil
+local isAtBottom = false
+local currentScrollOffset = 5
+feed.AtBottom = function() return isAtBottom end
+feed.GetScrollOffset = function() return currentScrollOffset end
+feed.SetScrollOffset = function(_, off) restoredScrollOffset = off end
+feed.ScrollToBottom = function() scrollToBottomCount = scrollToBottomCount + 1 end
+
+_G._setTime(1700000000)
+OldKraken.GuildChat:OnMessageAdded({ a = 'Nox', m = 'while scrolled up', t = 1700000000 }, false)
+assert(scrollToBottomCount == 0, 'OnMessageAdded must NOT ScrollToBottom when user is scrolled up')
+
+currentScrollOffset = 7
+OldKraken.GuildChat:OnMessageAdded({ a = 'Nox', m = 'pruned while scrolled up', t = 1700000001 }, true)
+assert(scrollToBottomCount == 0 and restoredScrollOffset == 7, 'Pruned renderMessages must restore previous scroll offset when scrolled up')
+
+isAtBottom = true
+currentScrollOffset = 0
+OldKraken.GuildChat:OnMessageAdded({ a = 'Nox', m = 'while at bottom', t = 1700000002 }, false)
+assert(scrollToBottomCount == 1, 'OnMessageAdded must ScrollToBottom when user is at bottom')
+
+-- Repeat click on an open ItemRefTooltip link closes the tooltip
+local itemRefShown = false
+local hidePanelCalls = 0
+ItemRefTooltip = {
+    IsShown = function() return itemRefShown end,
+    Hide = function() itemRefShown = false end,
+}
+HideUIPanel = function(frame)
+    if frame == ItemRefTooltip then
+        hidePanelCalls = hidePanelCalls + 1
+        itemRefShown = false
+    end
+end
+SetItemRef = function() itemRefShown = true end
+
+feed._scripts.OnHyperlinkClick(feed, 'item:12345', '[Sword]', 'LeftButton')
+assert(itemRefShown == true, 'First click on item link must open ItemRefTooltip')
+feed._scripts.OnHyperlinkClick(feed, 'item:12345', '[Sword]', 'LeftButton')
+assert(itemRefShown == false and hidePanelCalls == 1, 'Repeat click on same open item link must close ItemRefTooltip')
+feed._scripts.OnHyperlinkClick(feed, 'item:67890', '[Shield]', 'LeftButton')
+assert(itemRefShown == true, 'Click on different item link must open ItemRefTooltip')
+ItemRefTooltip = nil
+HideUIPanel = nil
+SetItemRef = nil
+
 -- ChatLayoutSwitcher hooks both searchBox and compose on page creation
 local hookedBoxes = {}
 OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }
