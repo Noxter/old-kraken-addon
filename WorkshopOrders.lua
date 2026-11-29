@@ -968,7 +968,7 @@ refresh=function()
             else row.progress:Hide() end
             if o.owner==identity and o.status~='done' and o.status~='cancelled' then
                 row.cancel:ClearAllPoints()
-                row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,window.embedded and -150 or (o.status=='open' and -109 or -104))
+                row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,window.embedded and -140 or (o.status=='open' and -109 or -104))
                 row.cancel:SetHeight(window.embedded and 24 or (o.status=='open' and 19 or 24)); row.cancel:Show()
             else row.cancel:Hide() end
             if OldKraken.UIStyle.ApplySelection then
@@ -1008,9 +1008,13 @@ refresh=function()
         local rewardLine=rewardCopper(o)>0 and (T('|cff9ba9bcВинагорода:|r |cffffd35a')..formatReward(o)..'|r\n') or ''
         window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
         local choosing=o.owner==identity and o.status=='open'
-        local detailsHeight=window.embedded and (choosing and 225 or 360) or (choosing and 110 or 215)
-        window.detailsScroll:SetSize(350,detailsHeight)
+        local detailsHeight=window.embedded and (choosing and 196 or 338) or (choosing and 110 or 215)
+        window.detailsScroll:SetSize(window.embedded and 356 or 350,detailsHeight)
         window.detailsContent:SetHeight(math.max(detailsHeight,window.details:GetStringHeight()+8))
+        if window.lastDetailsKey~=selected then
+            window.lastDetailsKey=selected
+            if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end
+        end
         local isOwner=o.owner==identity
         window.offer:SetShown(not isOwner and o.status=='open' and o.deadline>=GetServerTime() and not o.candidates[identity] and not pending and canCraft(o))
         window.withdraw:SetShown(not isOwner and not pending and ((o.status=='open' and o.candidates[identity]) or (o.status=='assigned' and o.worker==identity)))
@@ -1054,7 +1058,8 @@ refresh=function()
             window.candidateContent:SetHeight(math.max(96,#names*48)); window.candidateTitle:Show(); window.candidateScroll:Show()
         else window.candidateTitle:Hide(); window.candidateScroll:Hide() end
     else
-        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(350,window.embedded and 360 or 215); window.detailsContent:SetHeight(window.embedded and 360 or 215); window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
+        window.lastDetailsKey=nil
+        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 356 or 350,window.embedded and 338 or 215); window.detailsContent:SetHeight(window.embedded and 338 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
     end
 end
 local function createWindow(parent)
@@ -1137,11 +1142,11 @@ local function createWindow(parent)
             card.statePill.label:SetWidth(120)
             card.statePill.label:SetJustifyH('CENTER')
         end
-        card.offer=button(card,T('Запропонувати допомогу'),8,embedded and -150 or -104,203,function(self)
+        card.offer=button(card,T('Запропонувати допомогу'),8,embedded and -140 or -104,203,function(self)
             local k=self:GetParent().entryKey
             if not k or not intent(k,'offer') then showError() end
         end)
-        card.progress=button(card,T('Передав'),8,embedded and -150 or -104,203,function(self)
+        card.progress=button(card,T('Передав'),8,embedded and -140 or -104,203,function(self)
             local k=self:GetParent().entryKey; local o=k and get(k)
             if not o then showError(); return end
             if o.owner==identity and o.status=='delivered' then
@@ -1150,11 +1155,11 @@ local function createWindow(parent)
                 confirmCardAction(k,'delivered')
             else showError() end
         end)
-        card.withdraw=button(card,T('Відмовитися'),112,embedded and -150 or -104,99,function(self)
+        card.withdraw=button(card,T('Відмовитися'),112,embedded and -140 or -104,99,function(self)
             local k=self:GetParent().entryKey
             confirmCardAction(k,'withdraw')
         end)
-        card.cancel=button(card,T('Скасувати'),112,embedded and -150 or -104,99,function(self)
+        card.cancel=button(card,T('Скасувати'),112,embedded and -140 or -104,99,function(self)
             local k=self:GetParent().entryKey
             confirmCardAction(k,'cancel')
         end)
@@ -1173,7 +1178,7 @@ local function createWindow(parent)
                 UIDropDownMenu_AddButton(item,level)
             end
         end,'MENU')
-        card.choose=button(card,T('Обрати'),8,embedded and -150 or -109,99,function(self)
+        card.choose=button(card,T('Обрати'),8,embedded and -140 or -109,99,function(self)
             local parent=self:GetParent(); parent.menu.orderKey=parent.entryKey
             if not parent.menu.orderKey then return end
             ToggleDropDownMenu(1,nil,parent.menu,self,0,0)
