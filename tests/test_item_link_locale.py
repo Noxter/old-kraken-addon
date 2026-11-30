@@ -697,122 +697,6 @@ lua_no_timer.execute(
     '''
 )
 
-# 19: Held message buffering until GET_ITEM_INFO_RECEIVED + HELD_TTL timeout + failedHold negative cache
-lua_held = make_client(
-    '''
-    delivered = {}
-    scheduledTimers = {}
-    C_Timer = {
-        After = function(delay, fn)
-            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
-        end,
-    }
-    ChatFrame1 = {
-        MessageEventHandler = function(self, event, msg, sender, ...)
-            local filter = registered[event]
-            local drop, newMsg = filter(self, event, msg, sender, ...)
-            if not drop then
-                delivered[#delivered + 1] = { event = event, msg = newMsg or msg, sender = sender }
-            end
-        end,
-    }
-    '''
-)
-lua_held.execute(
-    '''
-    local filter = registered['CHAT_MSG_GUILD']
-    local ruMsg = 'WTS |Hitem:44001:0:0:0:0:0:0:0|h[Синий меч]|h'
-
-    -- Uncached item on ChatFrame1 is held (returns true, not delivered yet)
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', ruMsg, 'Vasya')
-    assert(#delivered == 0, 'uncached item message must be held until item info arrives')
-
-    -- Item resolves via GET_ITEM_INFO_RECEIVED -> replayed with localized name
-    itemNames[44001] = 'Blue Sword'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 44001, true)
-    assert(#delivered == 1)
-    assert(delivered[1].msg == 'WTS |Hitem:44001:0:0:0:0:0:0:0|h[Blue Sword]|h')
-    assert(delivered[1].sender == 'Vasya')
-
-    -- Unresolvable item (e.g. custom ID 217265) times out after HELD_TTL (1.5s) and replays as-is
-    local badMsg = 'LF |Hitem:217265:0:0:0:0:0:0:0|h[Unknown]|h'
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', badMsg, 'Petya')
-    assert(#delivered == 1)
-    nowTime = nowTime + 2
-    for i = #scheduledTimers, 1, -1 do
-        local t = table.remove(scheduledTimers, i)
-        t.fn()
-    end
-    assert(#delivered == 2 and delivered[2].msg == badMsg)
-
-    -- Subsequent message with same timed-out ID is NOT held again and does not re-request within NEGATIVE_TTL
-    local reqBefore = requestCalls
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', badMsg, 'Petya')
-    assert(#delivered == 3 and requestCalls == reqBefore)
-
-    -- Two uncached IDs in one message: waits for both before replaying once
-    local twoMsg = 'Trade |Hitem:55001:0:0:0:0:0:0:0|h[A]|h for |Hitem:55002:0:0:0:0:0:0:0|h[B]|h'
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', twoMsg, 'Katya')
-    assert(#delivered == 3)
-    itemNames[55001] = 'Alpha'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55001, true)
-    assert(#delivered == 3, 'must still wait for second uncached ID')
-    itemNames[55002] = 'Beta'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55002, true)
-    assert(#delivered == 4 and delivered[4].msg == 'Trade |Hitem:55001:0:0:0:0:0:0:0|h[Alpha]|h for |Hitem:55002:0:0:0:0:0:0:0|h[Beta]|h')
-
-    -- Duplicate GET_ITEM_INFO_RECEIVED does not replay again
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55002, true)
-    assert(#delivered == 4)
-
-    -- Two uncached IDs: one fails (success=false), other succeeds -> replays with resolved one localized
-    local mixMsg = 'Mix |Hitem:55003:0:0:0:0:0:0:0|h[FailOne]|h and |Hitem:55004:0:0:0:0:0:0:0|h[GoodOne]|h'
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', mixMsg, 'Oleh')
-    assert(#delivered == 4)
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55003, false)
-    assert(#delivered == 4)
-    itemNames[55004] = 'ResolvedOne'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55004, true)
-    assert(#delivered == 5 and delivered[5].msg == 'Mix |Hitem:55003:0:0:0:0:0:0:0|h[FailOne]|h and |Hitem:55004:0:0:0:0:0:0:0|h[ResolvedOne]|h')
-
-    -- Disabling localizeItemLinks while a message is held still delivers it via timeout/flush
-    local disMsg = 'Hold |Hitem:55005:0:0:0:0:0:0:0|h[Orig]|h'
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', disMsg, 'Ira')
-    assert(#delivered == 5)
-    OldKraken.DB.settings.localizeItemLinks = false
-    nowTime = nowTime + 2
-    for i = #scheduledTimers, 1, -1 do
-        local t = table.remove(scheduledTimers, i)
-        t.fn()
-    end
-    assert(#delivered == 6 and delivered[6].msg == disMsg)
-    OldKraken.DB.settings.localizeItemLinks = true
-
-    -- MAX_HELD = 100 cap: 100 held, 101st passes through immediately, all 100 flush once on resolve
-    local baseDelivered = #delivered
-    for i = 1, 100 do
-        ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', 'Batch |Hitem:55006:0:0:0:0:0:0:0|h[BatchItem]|h #' .. i, 'User')
-    end
-    assert(#delivered == baseDelivered, 'first 100 messages must be held')
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', 'Batch |Hitem:55006:0:0:0:0:0:0:0|h[BatchItem]|h #101', 'User')
-    assert(#delivered == baseDelivered + 1, '101st message when heldQueue is full must pass through')
-    itemNames[55006] = 'BatchLocalized'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55006, true)
-    assert(#delivered == baseDelivered + 101, 'all 100 held messages must replay once')
-    -- Unrelated failed event for 55009 while 55008 is held must NOT negatively cache 55009
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', 'Wait |Hitem:55008:0:0:0:0:0:0:0|h[W8]|h', 'Nina')
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55009, false)
-    local reqBeforeUnrelated = requestCalls
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', 'Wait |Hitem:55009:0:0:0:0:0:0:0|h[W9]|h', 'Nina')
-    assert(requestCalls == reqBeforeUnrelated + 1, 'unrelated failure must not block RequestLoadItemDataByID for 55009')
-    itemNames[55008] = 'Wait8'
-    itemNames[55009] = 'Wait9'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55008, true)
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 55009, true)
-    assert(#delivered == baseDelivered + 103)
-    '''
-)
-
 # 20: Missing C_Timer.After never holds message on ChatFrame1
 lua_held_no_timer = make_client(
     '''
@@ -877,43 +761,6 @@ lua_tm.execute(
     '''
 )
 
-# 22: If MessageEventHandler replay fails once, holdDisabled prevents dropping subsequent uncached messages
-lua_fail_replay = make_client(
-    '''
-    delivered = {}
-    scheduledTimers = {}
-    C_Timer = {
-        After = function(delay, fn)
-            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
-        end,
-    }
-    ChatFrame1 = {
-        MessageEventHandler = function(self, event, msg, sender, ...)
-            local filter = registered[event]
-            local drop, newMsg = filter(self, event, msg, sender, ...)
-            if drop then return end
-            if sender == 'ReplayCrash' then
-                error('attempt to index local discordInfo (a nil value)')
-            end
-            delivered[#delivered + 1] = { msg = newMsg or msg, sender = sender }
-        end,
-    }
-    '''
-)
-lua_fail_replay.execute(
-    '''
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66001:0:0:0:0:0:0:0|h[First]|h', 'ReplayCrash')
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66001:0:0:0:0:0:0:0|h[QueuedOk]|h', 'QueuedUser')
-    assert(#delivered == 0)
-    itemNames[66001] = 'Erste'
-    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 66001, true)
-    assert(#delivered == 1 and delivered[1].sender == 'QueuedUser', 'ready batch still replays remaining queued entries after first replay error')
-    -- Subsequent uncached message must not be held after replay failure
-    ChatFrame1:MessageEventHandler('CHAT_MSG_GUILD', '|Hitem:66002:0:0:0:0:0:0:0|h[Second]|h', 'SafeUser')
-    assert(#delivered == 2 and delivered[2].sender == 'SafeUser', 'holdDisabled must let subsequent messages pass through')
-    '''
-)
-
 # 23: Real WoW Forever 1.60.1 TransformMessages signature: passes (message, r, g, b, ...) and expects (newMessage, r, g, b, ...)
 lua_tm_str = make_client(
     '''
@@ -956,5 +803,145 @@ lua_tm_str.execute(
     assert(delivered[1].r == 0.67 and delivered[1].g == 0.67 and delivered[1].b == 1.0 and delivered[1].extra == 'party', 'TransformMessages must preserve all extra return arguments')
     '''
 )
+
+# Model the 243 public API: AddModifier always creates a new wrapper; display
+# runs on a copy, and invalidation renders the unchanged backing message again.
+CHATTY_SETUP = '''
+wrappers, backing, display, invalidations = {}, {}, {}, {}
+Chattynator = { API = {} }
+function Chattynator.API.AddModifier(fn)
+    local wrapper = function(data)
+        local ok = pcall(fn, data)
+        if not ok then error('modifier would have been removed') end
+    end
+    wrappers[#wrappers + 1] = wrapper
+end
+local function copyTable(data)
+    local copy = {}
+    for k, v in pairs(data) do copy[k] = type(v) == 'table' and copyTable(v) or v end
+    return copy
+end
+function render(id)
+    local copy = copyTable(backing[id])
+    for _, wrapper in ipairs(wrappers) do wrapper(copy) end
+    display[id] = copy
+end
+function Chattynator.API.InvalidateMessage(id)
+    assert(type(id) == 'string')
+    invalidations[#invalidations + 1] = id
+    if backing[id] then render(id) end
+end
+'''
+
+lua_chatty = make_client(CHATTY_SETUP)
+lua_chatty.execute('''
+assert(#wrappers == 1)
+eventHandler(nil, 'PLAYER_LOGIN')
+eventHandler(nil, 'ADDON_LOADED', 'Chattynator')
+assert(#wrappers == 1, 'repeated registration must not add wrappers')
+local first = '|Hitem:401:0:0:0:0:0:0:0|h[One]|h'
+local second = '|Hitem:402:0:0:0:0:0:0:0|h[Two]|h'
+local original = first .. ' ' .. second
+local called = 0
+local frame = { MessageEventHandler = function() called = called + 1 end }
+local drop = registered.CHAT_MSG_GUILD(frame, 'CHAT_MSG_GUILD', original, 'Alice')
+assert(drop == false and called == 0, 'initial event must pass without replay')
+backing.l1 = { id = 'l1', text = original, type = 'GUILD', event = 'CHAT_MSG_GUILD',
+    player = 'Alice', channel = 'Guild', extra = 47,
+    typeInfo = { type = 'GUILD', event = 'CHAT_MSG_GUILD', player = { name = 'Alice' }, channel = 'Guild' } }
+render('l1')
+render('l1') -- same message/item associations must be deduplicated
+assert(display.l1.text == original and #invalidations == 0)
+itemNames[401] = 'Один'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 401, true)
+assert(#invalidations == 1 and invalidations[1] == 'l1')
+assert(display.l1.text == '|Hitem:401:0:0:0:0:0:0:0|h[Один]|h ' .. second)
+assert(backing.l1.text == original)
+assert(display.l1.type == 'GUILD' and display.l1.event == 'CHAT_MSG_GUILD')
+assert(display.l1.id == 'l1' and display.l1.player == 'Alice' and display.l1.channel == 'Guild' and display.l1.extra == 47)
+assert(display.l1.typeInfo.type == 'GUILD' and display.l1.typeInfo.event == 'CHAT_MSG_GUILD')
+assert(display.l1.typeInfo.player.name == 'Alice' and display.l1.typeInfo.channel == 'Guild')
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 401, true)
+assert(#invalidations == 1)
+itemNames[402] = 'Два'
+eventHandler(nil, 'ITEM_DATA_LOAD_RESULT', 402, true)
+assert(#invalidations == 2 and invalidations[2] == 'l1')
+assert(display.l1.text:find('[Один]', 1, true) and display.l1.text:find('[Два]', 1, true))
+assert(backing.l1.text == original and called == 0)
+
+backing.fail = { id = 'fail', text = '|Hitem:403:0:0:0:0:0:0:0|h[Fail]|h' }
+render('fail')
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 403, false)
+itemNames[403] = 'Пізніше'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 403, true)
+assert(#invalidations == 2, 'failed associations must be removed')
+
+backing.off = { id = 'off', text = '|Hitem:404:0:0:0:0:0:0:0|h[Off]|h' }
+render('off')
+OldKraken.DB.settings.localizeItemLinks = false
+render('off')
+itemNames[404] = 'Вимкнено'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 404, true)
+assert(display.off.text == backing.off.text and #invalidations == 2)
+
+OldKraken.DB.settings.localizeItemLinks = true
+backing.secret = { id = 'secret', text = '|Hitem:405:0:0:0:0:0:0:0|h[Secret]|h' }
+secretValues[backing.secret.text] = true
+render('secret')
+function issecretvalue() error('unavailable') end
+render('secret')
+assert(#wrappers == 1 and #invalidations == 2)
+''')
+
+lua_chatty_limits = make_client(CHATTY_SETUP)
+lua_chatty_limits.execute('''
+local text = '|Hitem:501:0:0:0:0:0:0:0|h[One]|h'
+for i = 1, 201 do
+    local id = 'l' .. i
+    backing[id] = { id = id, text = text }
+    render(id)
+end
+backing.l1 = nil -- simulate eviction from Chattynator
+itemNames[501] = 'Один'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 501, true)
+assert(#invalidations == 200, 'association cap must be enforced')
+
+nowTime = 200
+backing.old = { id = 'old', text = '|Hitem:502:0:0:0:0:0:0:0|h[Old]|h' }
+render('old')
+nowTime = 321
+itemNames[502] = 'Новий'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 502, true)
+assert(#invalidations == 200, 'expired associations must not be invalidated')
+''')
+
+lua_chatty_late = make_client('Chattynator = nil')
+lua_chatty_late.execute(CHATTY_SETUP + '''
+eventHandler(nil, 'ADDON_LOADED', 'Chattynator')
+eventHandler(nil, 'PLAYER_LOGIN')
+assert(#wrappers == 1, 'late API must register exactly once')
+local before = getInfoCalls
+backing.plain = { id = 'plain', text = 'ordinary text' }
+render('plain')
+assert(getInfoCalls == before and #invalidations == 0)
+''')
+
+lua_chatty_errors = make_client(CHATTY_SETUP + '''
+local add = Chattynator.API.AddModifier
+Chattynator.API.AddModifier = function(fn) add(fn); error('after registration') end
+''')
+lua_chatty_errors.execute('''
+eventHandler(nil, 'PLAYER_LOGIN')
+assert(#wrappers == 1, 'a failing registration must not install twice')
+backing.msg = { id = 'msg', text = '|Hitem:701:0:0:0:0:0:0:0|h[One]|h' }
+render('msg')
+Chattynator.API.InvalidateMessage = function() error('API unavailable') end
+itemNames[701] = 'Один'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 701, true)
+assert(#wrappers == 1)
+inaccessibleValues.msg = true
+render('msg')
+assert(#wrappers == 1)
+''')
 
 print('ItemLinkLocale checks passed')

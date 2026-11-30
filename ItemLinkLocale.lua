@@ -8,9 +8,10 @@ local MAX_PENDING = 200
 local PENDING_TTL = 30
 local MAX_LATE = 200
 local LATE_TTL = 120
-local MAX_HELD = 100
-local HELD_TTL = 1.5
-local NEGATIVE_TTL = 30
+-- Bound message/item associations like the existing late-item queue; old and
+-- evicted Chattynator messages cannot retain entries beyond this window.
+local MAX_CHAT_WAITS = 200
+local CHAT_WAIT_TTL = 120
 
 local cache = {}
 local cacheOrder = {}
@@ -37,11 +38,9 @@ local lateCount = 0
 local lateSeq = 0
 local lateTimer = false
 
-local heldQueue = {}
-local heldTimer = false
-local replaying = false
-local holdDisabled = false
-local failedHold = {}
+local chatWaits = {} -- item ID -> { [message ID] = timestamp }
+local chatWaitCount = 0
+local modifierRegistered = false
 
 local CHAT_EVENTS = {
     'CHAT_MSG_GUILD',
@@ -73,10 +72,15 @@ local function now()
 end
 
 local function isAccessibleString(value)
-    if type(value) ~= 'string' then return false end
-    if type(issecretvalue) == 'function' and issecretvalue(value) then return false end
-    if type(canaccessvalue) == 'function' and not canaccessvalue(value) then return false end
-    return true
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return false end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return false end
+    end
+    return type(value) == 'string'
 end
 
 local function isEnabled()
@@ -280,11 +284,6 @@ local function resolveItemName(id, noRequest)
     if ok and isAccessibleString(name) and name ~= '' then
         return name
     end
-    local failExp = failedHold[id]
-    if failExp ~= nil then
-        if failExp >= now() then return nil end
-        failedHold[id] = nil
-    end
     if not noRequest and requestItemLoad(id) then
         markLate(id)
     end
@@ -393,157 +392,104 @@ local function scheduleFix()
     C_Timer.After(0.25, fixShown)
 end
 
-local function collectHoldIds(unresolved, currentTime)
-    if type(unresolved) ~= 'table' then return nil end
-    local holdIds = nil
+local function clearChatWaits()
+    chatWaits = {}
+    chatWaitCount = 0
+end
+
+local function purgeChatWaits(currentTime)
+    for id, messages in pairs(chatWaits) do
+        for messageID, timestamp in pairs(messages) do
+            if currentTime >= timestamp and currentTime - timestamp >= CHAT_WAIT_TTL then
+                messages[messageID] = nil
+                chatWaitCount = chatWaitCount - 1
+            end
+        end
+        if next(messages) == nil then chatWaits[id] = nil end
+    end
+end
+
+local function addChatWaits(messageID, unresolved)
+    if not isAccessibleString(messageID) or messageID == '' or type(unresolved) ~= 'table' then return end
+    local currentTime = now()
+    purgeChatWaits(currentTime)
     for id in pairs(unresolved) do
-        local exp = failedHold[id]
-        if exp ~= nil and exp < currentTime then
-            failedHold[id] = nil
-            exp = nil
-        end
-        if exp == nil then
-            holdIds = holdIds or {}
-            holdIds[id] = true
-        end
-    end
-    return holdIds
-end
-
-local function replayHeldEntry(entry)
-    if type(entry) ~= 'table' or type(entry.chatFrame) ~= 'table'
-        or type(entry.chatFrame.MessageEventHandler) ~= 'function' then
-        return
-    end
-    replaying = true
-    local ok = pcall(entry.chatFrame.MessageEventHandler, entry.chatFrame, entry.event, unpack(entry.args, 1, entry.argCount))
-    replaying = false
-    if not ok then
-        holdDisabled = true
-    end
-end
-
-local scheduleHeldTimeout
-
-local function flushExpiredHeld()
-    heldTimer = false
-    if #heldQueue == 0 then return end
-    local currentTime = now()
-    for id, exp in pairs(failedHold) do
-        if exp < currentTime then failedHold[id] = nil end
-    end
-    local ready = {}
-    local kept = {}
-    for _, entry in ipairs(heldQueue) do
-        if entry.expires <= currentTime then
-            for id in pairs(entry.pendingIds) do
-                local name = cache[id] or resolveItemName(id, true)
-                if name then
-                    cachePut(id, name)
-                else
-                    failedHold[id] = currentTime + NEGATIVE_TTL
-                end
+        local messages = chatWaits[id]
+        if not messages or not messages[messageID] then
+            -- Dropping new associations at capacity is safe: display stays original.
+            if chatWaitCount >= MAX_CHAT_WAITS then return end
+            if not messages then
+                messages = {}
+                chatWaits[id] = messages
             end
-            ready[#ready + 1] = entry
-        else
-            kept[#kept + 1] = entry
+            messages[messageID] = currentTime
+            chatWaitCount = chatWaitCount + 1
         end
-    end
-    heldQueue = kept
-    for _, entry in ipairs(ready) do
-        replayHeldEntry(entry)
-    end
-    if #heldQueue > 0 then
-        scheduleHeldTimeout()
     end
 end
 
-scheduleHeldTimeout = function()
-    if heldTimer or #heldQueue == 0 then return end
-    if type(C_Timer) ~= 'table' or type(C_Timer.After) ~= 'function' then return end
-    heldTimer = true
-    C_Timer.After(0.25, flushExpiredHeld)
-end
-
-local function flushHeldByItem(id, success)
-    if #heldQueue == 0 then return end
-    local hasWaiter = false
-    for _, entry in ipairs(heldQueue) do
-        if entry.pendingIds[id] then
-            hasWaiter = true
-            break
+local function pruneChatMessage(messageID, unresolved)
+    for id, messages in pairs(chatWaits) do
+        if messages[messageID] ~= nil and (not unresolved or not unresolved[id]) then
+            messages[messageID] = nil
+            chatWaitCount = chatWaitCount - 1
+            if next(messages) == nil then chatWaits[id] = nil end
         end
     end
-    if not hasWaiter then return end
-    local currentTime = now()
-    local resolvedName = nil
+end
+
+local function chattyModifierImpl(data)
+    if not isEnabled() then clearChatWaits(); return end
+    if type(data) ~= 'table' then return end
+    local text, id = data.text, data.id
+    if not isAccessibleString(text) or not isAccessibleString(id) or id == '' then return end
+    if not text:find('|Hitem:', 1, true) then return end
+    local localized, unresolved = Module:LocalizeMessage(text)
+    pruneChatMessage(id, unresolved)
+    addChatWaits(id, unresolved)
+    if localized then data.text = localized end
+end
+
+local function chattyModifier(data)
+    -- Chattynator removes modifiers that raise errors, so fail closed here.
+    pcall(chattyModifierImpl, data)
+end
+
+local function registerChattyModifier()
+    if modifierRegistered then return end
+    local api = type(Chattynator) == 'table' and Chattynator.API
+    if type(api) ~= 'table' or type(api.AddModifier) ~= 'function'
+        or type(api.InvalidateMessage) ~= 'function' then return end
+    -- Even a throwing registration may have installed a wrapper: never retry it.
+    modifierRegistered = true
+    pcall(api.AddModifier, chattyModifier)
+end
+
+local function invalidateChatWaits(id, success)
+    purgeChatWaits(now())
+    local messages = chatWaits[id]
+    if not messages then return end
     if success ~= false then
-        resolvedName = cache[id] or resolveItemName(id, true)
-        if resolvedName then cachePut(id, resolvedName) end
-    else
-        failedHold[id] = currentTime + NEGATIVE_TTL
+        local name = cache[id] or resolveItemName(id, true)
+        if not name then return end
+        cachePut(id, name)
     end
-    local ready = {}
-    local kept = {}
-    for _, entry in ipairs(heldQueue) do
-        if entry.pendingIds[id] then
-            if success == false or resolvedName then
-                entry.pendingIds[id] = nil
-            end
+    chatWaits[id] = nil
+    local api = type(Chattynator) == 'table' and Chattynator.API
+    -- Release the entire batch before invalidation, which may render immediately.
+    for _ in pairs(messages) do chatWaitCount = chatWaitCount - 1 end
+    for messageID in pairs(messages) do
+        if success ~= false and type(api) == 'table' and type(api.InvalidateMessage) == 'function' then
+            pcall(api.InvalidateMessage, messageID)
         end
-        if next(entry.pendingIds) == nil then
-            ready[#ready + 1] = entry
-        else
-            kept[#kept + 1] = entry
-        end
-    end
-    heldQueue = kept
-    for _, entry in ipairs(ready) do
-        replayHeldEntry(entry)
     end
 end
 
 local function filterChat(chatFrame, event, message, ...)
-    if replaying then
-        if not isEnabled() or not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then
-            return false
-        end
-        local localized = Module:LocalizeMessage(message, true)
-        if localized then
-            return false, localized, ...
-        end
-        return false
-    end
-    if not isEnabled() then return false end
-    if not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then
-        return false
-    end
-    local localized, unresolved = Module:LocalizeMessage(message)
-    local currentTime = now()
-    local holdIds = collectHoldIds(unresolved, currentTime)
-    local canHold = not holdDisabled
-        and type(chatFrame) == 'table'
-        and type(chatFrame.MessageEventHandler) == 'function'
-        and type(chatFrame.TransformMessages) ~= 'function'
-        and #heldQueue < MAX_HELD
-        and type(C_Timer) == 'table' and type(C_Timer.After) == 'function'
-    if holdIds and canHold then
-        local args = { message, ... }
-        local argCount = select('#', message, ...)
-        heldQueue[#heldQueue + 1] = {
-            chatFrame = chatFrame,
-            event = event,
-            args = args,
-            argCount = argCount,
-            pendingIds = holdIds,
-            expires = currentTime + HELD_TTL,
-        }
-        scheduleHeldTimeout()
-        return true
-    end
-    if localized then
-        return false, localized, ...
-    end
+    if not isEnabled() then clearChatWaits(); return false end
+    if not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then return false end
+    local localized = Module:LocalizeMessage(message)
+    if localized then return false, localized, ... end
     return false
 end
 
@@ -568,18 +514,23 @@ local function registerFilter()
 end
 
 registerFilter()
+registerChattyModifier()
 
 local frame = CreateFrame('Frame')
 frame:RegisterEvent('PLAYER_LOGIN')
+pcall(frame.RegisterEvent, frame, 'ADDON_LOADED')
 pcall(frame.RegisterEvent, frame, 'GET_ITEM_INFO_RECEIVED')
 pcall(frame.RegisterEvent, frame, 'ITEM_DATA_LOAD_RESULT')
 frame:SetScript('OnEvent', function(_, event, id, success)
-    if event == 'PLAYER_LOGIN' then
+    if event == 'PLAYER_LOGIN' or event == 'ADDON_LOADED' then
         registerFilter()
+        registerChattyModifier()
     elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
         clearPending(id)
         if isEnabled() then
-            flushHeldByItem(id, success)
+            invalidateChatWaits(id, success)
+        else
+            clearChatWaits()
         end
         if success == false then
             clearLate(id)
