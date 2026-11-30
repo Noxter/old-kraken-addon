@@ -27,8 +27,14 @@ local function serverTime()
 end
 
 local function isUsableString(value)
-    if (type(issecretvalue) == 'function' and issecretvalue(value))
-        or (type(canaccessvalue) == 'function' and not canaccessvalue(value)) then return false end
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return false end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return false end
+    end
     return type(value) == 'string' and value ~= ''
 end
 

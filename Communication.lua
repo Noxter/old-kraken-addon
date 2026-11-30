@@ -54,8 +54,15 @@ local function EnsurePresenceGuild(self)
     end
 end
 local function Secret(value)
-    if type(issecretvalue) == 'function' and issecretvalue(value) then return true end
-    return type(canaccessvalue) == 'function' and not canaccessvalue(value)
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return true end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return true end
+    end
+    return false
 end
 local function ValidSpecID(value)
     return not Secret(value) and type(value) == 'number' and value >= 1 and value <= 9999999 and math.floor(value) == value

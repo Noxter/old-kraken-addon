@@ -688,4 +688,39 @@ string.gsub = function(s, ...) if s == secretPattern then error('inaccessible pa
 assert(c:OnSystemMessage("No player named 'Rainira Moonveil' is currently playing.") == false)
 ''')
 
+# The secret-value predicates can reject tainted calls themselves; fail closed on that too.
+scenario('''
+ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+c.GetRosterVersion = function(_, name) if name == 'Rainira Moonveil' then return '0.5.9-alpha.1' end end
+assert(c:SendProtocol('WRPAGE', string.rep('x', 200), 'Rainira Moonveil'))
+c:Pump()
+local queueBefore = #c.queue
+function issecretvalue(v) error('issecretvalue rejected secret value') end
+assert(c:OnSystemMessage("No player named 'Rainira Moonveil' is currently playing.") == false)
+assert(#c.queue == queueBefore, 'throwing issecretvalue must fail closed')
+assert(c:SendProtocol('ANNOUNCE', 'payload'))
+local packet = c.queue[#c.queue].message
+c:Pump()
+local receivedBefore = c.stats.received
+c:OnAddonMessage(c.PREFIX, packet, 'GUILD', 'Alice')
+assert(c.stats.received == receivedBefore, 'throwing issecretvalue must block addon messages')
+''')
+
+scenario('''
+ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+c.GetRosterVersion = function(_, name) if name == 'Rainira Moonveil' then return '0.5.9-alpha.1' end end
+assert(c:SendProtocol('WRPAGE', string.rep('x', 200), 'Rainira Moonveil'))
+c:Pump()
+local queueBefore = #c.queue
+function canaccessvalue(v) error('canaccessvalue rejected secret value') end
+assert(c:OnSystemMessage("No player named 'Rainira Moonveil' is currently playing.") == false)
+assert(#c.queue == queueBefore, 'throwing canaccessvalue must fail closed')
+assert(c:SendProtocol('ANNOUNCE', 'payload'))
+local packet = c.queue[#c.queue].message
+c:Pump()
+local receivedBefore = c.stats.received
+c:OnAddonMessage(c.PREFIX, packet, 'GUILD', 'Alice')
+assert(c.stats.received == receivedBefore, 'throwing canaccessvalue must block addon messages')
+''')
+
 print('Transport reliability regression checks passed')

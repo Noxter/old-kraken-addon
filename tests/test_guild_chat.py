@@ -616,6 +616,18 @@ end
 assert(OldKraken.GuildChat:RecordMessage(secretText, 'Noxter-Forever', nil, 1700000000) == false)
 assert(OldKraken.GuildChat:RecordMessage('normal text', secretSenderByAccess, nil, 1700000000) == false)
 canaccessvalue = nil
+
+-- Secret-value predicates may reject tainted calls themselves; fail closed on that too.
+local throwingText = 'THROWING_GUILD_TEXT'
+local throwingSender = 'THROWING_GUILD_SENDER'
+function issecretvalue(value) error('issecretvalue rejected secret value') end
+assert(OldKraken.GuildChat:RecordMessage(throwingText, 'Noxter-Forever', nil, 1700000000) == false)
+assert(OldKraken.GuildChat:RecordMessage('normal text', throwingSender, nil, 1700000000) == false)
+issecretvalue = nil
+function canaccessvalue(value) error('canaccessvalue rejected secret value') end
+assert(OldKraken.GuildChat:RecordMessage(throwingText, 'Noxter-Forever', nil, 1700000000) == false)
+assert(OldKraken.GuildChat:RecordMessage('normal text', throwingSender, nil, 1700000000) == false)
+canaccessvalue = nil
 assert(select(2, OldKraken.GuildChat:GetEntries()) == entriesBefore, 'secret values must not be recorded')
 ''')
 
