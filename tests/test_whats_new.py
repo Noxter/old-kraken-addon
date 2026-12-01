@@ -188,7 +188,7 @@ lua.execute('''
             desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
             enTitle = 'Main & Alts',
             enDesc = 'Link account characters in settings, share automatically in guild, and view cards in profiles.',
-            tab = 'roster',
+            tab = 'settings',
         },
         {
             title = 'Асистенти подій',
@@ -202,7 +202,6 @@ lua.execute('''
             desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
             enTitle = 'Edit & Reannounce',
             enDesc = 'Update event time, format, or notes while keeping signups, plus a reannounce button.',
-            tab = 'events',
         },
         {
             title = 'UBRS і чат гільдії',
@@ -216,7 +215,6 @@ lua.execute('''
             desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
             enTitle = 'Item Link Translation',
             enDesc = 'Item name translation setting works reliably with chat history and Chattynator.',
-            tab = 'settings',
         },
         {
             title = 'Швидша синхронізація',
@@ -296,8 +294,8 @@ lua.execute('''
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
     markSeenCalls = 0
     local firstPage = click(openButtons[1])
-    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Roster page')
-    assert(historyShowCalls == 0, 'roster card must not invoke GuildRosterHistory:Show()')
+    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Settings page')
+    assert(historyShowCalls == 0, 'settings card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
     assert(raiseCalls == 1, 'UIHub must be raised above the overview')
     assertOverviewSuspended()
