@@ -116,6 +116,9 @@ function methods:Enable() self.enabled = true end
 function methods:Disable() self.enabled = false end
 function methods:SetEnabled(v) self.enabled = not not v end
 function methods:IsEnabled() return self.enabled ~= false end
+function UIDropDownMenu_DisableDropDown(f) if f then f.isDisabled = 1 end end
+function UIDropDownMenu_EnableDropDown(f) if f then f.isDisabled = nil end end
+function UIDropDownMenu_IsEnabled(f) return not f.isDisabled end
 function methods:GetFrameLevel() return 1 end
 function methods:GetStringHeight() return 18 end
 function methods:GetParent() return self.parent end
@@ -400,7 +403,7 @@ def test_owner_online_offline_and_ui_restrictions():
         assert(w:OpenEditDescription(_key) == true)
         assert(w.creationMode == true and w.submit:GetText() == 'Зберегти опис')
         assert(not w.title:IsEnabled() and not w.size:IsEnabled() and not w.dateButton:IsEnabled())
-        assert(not w.hourMenu:IsEnabled() and not w.minuteMenu:IsEnabled())
+        assert(not UIDropDownMenu_IsEnabled(w.hourMenu) and not UIDropDownMenu_IsEnabled(w.minuteMenu))
     """)
 
     # Owner goes offline -> GUILD_ROSTER_UPDATE

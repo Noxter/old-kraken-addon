@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`) у `0.5.8-alpha.2+` використовується `'WHISPER'`, якщо підтверджена версія адресата `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`) і він не є поточним персонажем; для старіших клієнтів, невідомих версій або `self` зберігається фолбек у `'GUILD'`. На прийомі `'WHISPER'` приймає лише `GF2^` із `UNICAST_KINDS` від відправників, які вже мають підтверджену `GUILD`-присутність у поточній гільдії (`HasRosterAddon(sender)`). Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`) у `0.5.8-alpha.2+` використовується `'WHISPER'`, якщо підтверджена версія адресата `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`) і він не є поточним персонажем; для `WRGET`/`WRPAGE` на старіших клієнтах, невідомих версіях або `self` зберігається фолбек у `'GUILD'`, тоді як адресований `GRALT` без `'WHISPER'` відкидається (без фолбеку в `'GUILD'`). На прийомі `'WHISPER'` приймає лише `GF2^` із `UNICAST_KINDS` від відправників, які вже мають підтверджену `GUILD`-присутність у поточній гільдії (`HasRosterAddon(sender)`). Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **38 типів.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **40 типів.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -74,6 +74,8 @@
 - **Workshop (рецепти)**: `WRQUERY` → `{token,query}`; `WRBATCH` → `{sender,token,rows…}` (maxFields 98); `WRRESULT` → 8 полів; `WRLEARN`/`WRFORGET` → 6 полів.
 - **Workshop (синк)**: `WRQ` → `""`; `WRIDX` → `{target,owner,rev,count}`; `WRGET` → `{provider,owner,rev}`; `WRPAGE` → `{target,owner,rev,part,total,rows…}` (maxFields 117).
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
+
+- **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
 
 ### Кодек
 
@@ -185,7 +187,7 @@
 ### UIHub
 
 - `UIHub:RegisterPage(key, title, shortcut, create)` — реєстрація **на file scope**, порядок = порядок TOC.
-- Сторінки: `roster` (`GuildRoster.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
+- Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
 - Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
 - Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
 
@@ -235,7 +237,7 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 1. `OldKraken.Communication:HandleCommand(command)` — `comm status`, `comm test`, `comm traffic [reset]`. Повертає `true` → вихід.
 2. `OldKraken.GroupFinderAPI:HandleCommand(command)` — лише `group api`.
 3. `OldKraken:HandlePerfCommand(command)` — `perf [on|off|reset|report]`.
-4. Локальні підкоманди: `recipes`, `orders`, `workshop`|`craft`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`.
+4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`.
 5. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
 
 **Немає help-виводу.** Невідома команда тихо відкриває ростер. Якщо додаєш підкоманду — вписуй її **перед** фолбеком `else` і пам'ятай, що `Communication` перевіряється першим (не називай підкоманду `comm …`, якщо не хочеш перехоплення).
@@ -269,7 +271,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **66 файлів** `tests/test_*.py`.
+- **77 файлів** `tests/test_*.py`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.

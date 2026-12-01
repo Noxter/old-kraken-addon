@@ -974,13 +974,13 @@ local function CreateRosterWindow(parent)
         altsPrev:SetScript('OnClick', function()
             if panel.altsPage and panel.altsPage > 1 and panel.member then
                 panel.altsPage = panel.altsPage - 1
-                populateProfilePanel(panel, panel.member)
+                RenderMemberProfile(panel.member)
             end
         end)
         altsNext:SetScript('OnClick', function()
             if panel.member then
                 panel.altsPage = (panel.altsPage or 1) + 1
-                populateProfilePanel(panel, panel.member)
+                RenderMemberProfile(panel.member)
             end
         end)
 
@@ -1874,7 +1874,7 @@ if type(OldKraken.On)=='function' then
     OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('GUILD_ROSTER_ALTS_UPDATED',function()
         if rosterFrame and rosterFrame.profilePanel and rosterFrame.profilePanel.IsVisible and rosterFrame.profilePanel:IsVisible() and rosterFrame.profilePanel.member then
-            populateProfilePanel(rosterFrame.profilePanel, rosterFrame.profilePanel.member)
+            RenderMemberProfile(rosterFrame.profilePanel.member)
         end
     end)
 end

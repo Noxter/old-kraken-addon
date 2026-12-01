@@ -111,6 +111,7 @@ def setup_env(lang='ukUA', workshop_loaded=True, in_guild=True):
             function f:Hide() self.shown = false end
             function f:SetShown(v) self.shown = v == true end
             function f:IsShown() return self.shown end
+            function f:IsVisible() return self.shown end
             function f:SetVerticalScroll(v) self.vscroll = v end
             function f:GetVerticalScroll() return self.vscroll end
             function f:SetHighlightTexture() end
@@ -411,6 +412,57 @@ lua_real_comm.execute('''
     local p = rf.profilePanel
     assert(p:IsShown(), 'profile panel must open')
     assert(p.addonText.text:find('0.5.5-alpha.1', 1, true), 'self profile must show local addon version, got: ' .. tostring(p.addonText.text))
+''')
+
+# Regression: alts pagination (< / >) and GUILD_ROSTER_ALTS_UPDATED while profile is open
+lua_alts_ui = setup_env('ukUA', workshop_loaded=True, in_guild=True)
+lua_alts_ui.execute('''
+    local currentGroup = {
+        main = 'Alice Tester',
+        members = {
+            'Alice Tester', 'Member 1', 'Member 2', 'Member 3',
+            'Member 4', 'Member 5', 'Member 6', 'Member 7',
+        },
+    }
+    OldKraken.GuildRosterAlts = {
+        GetMemberGroup = function(_, name)
+            if name == 'Alice Tester' then return currentGroup end
+            return nil
+        end,
+    }
+    local Roster = OldKraken.GuildRoster
+    Roster:Show()
+    local rf, aliceRow
+    for _, f in ipairs(frames) do
+        if f.profilePanel then rf = f end
+        if f.professions and f.member and f.member.name == 'Alice Tester' then aliceRow = f end
+    end
+    assert(aliceRow, 'Alice Tester row must exist')
+    aliceRow.scripts.OnClick(aliceRow, 'LeftButton')
+    local p = rf.profilePanel
+    assert(p:IsShown() and p:IsVisible(), 'profile panel must be visible')
+    assert(p.altsPage == 1, 'initial alts page must be 1')
+    assert(p.altRows[1]:IsShown() and p.altRows[6]:IsShown(), 'page 1 must show 6 alt cards')
+    assert(p.altRows[1].targetMember and p.altRows[1].targetMember.name == 'Alice Tester')
+
+    -- Forward pagination (>)
+    p.altsNext.scripts.OnClick(p.altsNext)
+    assert(p.altsPage == 2, 'altsNext must advance to page 2')
+    assert(p.altRows[1]:IsShown() and p.altRows[2]:IsShown(), 'page 2 must show 2 remaining alt cards')
+    assert(not p.altRows[3]:IsShown(), 'unused card slots must hide on page 2')
+    assert(p.altRows[1].targetMember and p.altRows[1].targetMember.name == 'Member 6', 'page 2 first card must be Member 6')
+
+    -- Backward pagination (<)
+    p.altsPrev.scripts.OnClick(p.altsPrev)
+    assert(p.altsPage == 1, 'altsPrev must return to page 1')
+    assert(p.altRows[1]:IsShown() and p.altRows[6]:IsShown(), 'page 1 must restore 6 alt cards')
+    assert(p.altRows[1].targetMember and p.altRows[1].targetMember.name == 'Alice Tester', 'page 1 first card must be Alice Tester')
+
+    -- Live GUILD_ROSTER_ALTS_UPDATED while profile is open
+    currentGroup.main = 'Member 1'
+    OldKraken:Fire('GUILD_ROSTER_ALTS_UPDATED')
+    assert(p.altSummaryText.text:find('Member 1', 1, true),
+        'GUILD_ROSTER_ALTS_UPDATED must re-render open profile, got: ' .. tostring(p.altSummaryText.text))
 ''')
 
 print('Inline player profile checks passed')

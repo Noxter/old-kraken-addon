@@ -2400,8 +2400,25 @@ local function createWindow(parent)
             if f.size.SetEnabled then f.size:SetEnabled(flag) end
             if f.size.EnableMouse then f.size:EnableMouse(flag) end
         end
-        for _, btn in ipairs({f.dateButton, f.hourMenu, f.minuteMenu, f.sizeMinus, f.sizePlus, f.noLocationButton}) do
+        for _, btn in ipairs({f.dateButton, f.sizeMinus, f.sizePlus, f.noLocationButton}) do
             if btn and btn.SetEnabled then btn:SetEnabled(flag) end
+        end
+        for _, menu in ipairs({f.hourMenu, f.minuteMenu}) do
+            if menu then
+                if flag then
+                    if type(UIDropDownMenu_EnableDropDown) == 'function' then
+                        UIDropDownMenu_EnableDropDown(menu)
+                    elseif menu.SetEnabled then
+                        menu:SetEnabled(true)
+                    end
+                else
+                    if type(UIDropDownMenu_DisableDropDown) == 'function' then
+                        UIDropDownMenu_DisableDropDown(menu)
+                    elseif menu.SetEnabled then
+                        menu:SetEnabled(false)
+                    end
+                end
+            end
         end
         for _, chip in pairs(f.kindChips or {}) do
             if chip and chip.SetEnabled then chip:SetEnabled(flag) end
