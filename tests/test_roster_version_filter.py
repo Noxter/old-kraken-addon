@@ -6,6 +6,7 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 
 setup = """
 OldKraken = {
+    version = '0.5.11-alpha.1',
     DB = {settings = {roster = {search='', status='all', class='ALL', sort='name', ascending=true}}},
     UIStyle = {
         Colors = {brandGold={0.88,0.69,0.32,1}, mutedText={0.63,0.67,0.73}, divider={0.20,0.23,0.29,0.85}, zebra={1,1,1,0.035}, success={0.41,0.86,0.55,1}, warning={1,0.76,0.42,1}, info={0.40,0.70,1,1}, neutral={0.63,0.67,0.73,1}},
@@ -141,4 +142,10 @@ assert(menuItems[4].value == 'ver:0.5.10', 'got ' .. tostring(menuItems[4].value
 assert(menuItems[5].value == 'ver:0.5.9', 'got ' .. tostring(menuItems[5].value))
 assert(menuItems[6].value == 'ver:dev-build', 'got ' .. tostring(menuItems[6].value))
 assert(menuItems[7].value == 'ver:0.5.2x', 'got ' .. tostring(menuItems[7].value))
+
+-- Release build (non-alpha) must hide version filter entries
+OldKraken.version = '0.5.11'
+menuItems = {}
+OldKrakenRosterAddonFilter.initialize(nil, 1)
+assert(#menuItems == 3, 'Expected only 3 base items in non-alpha build, got ' .. tostring(#menuItems))
 """)

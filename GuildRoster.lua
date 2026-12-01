@@ -69,11 +69,16 @@ local function GetAddonVersion(name)
     return comm and comm.GetRosterVersion and comm:GetRosterVersion(name) or nil
 end
 
+local function IsAlphaVersionFilterEnabled()
+    local v = OldKraken and OldKraken.version
+    return type(v) == 'string' and v:lower():find('alpha', 1, true) ~= nil
+end
+
 local function AddonFilterLabel(value)
     if ADDON_LABELS[value] then
         return T(ADDON_LABELS[value])
     end
-    if type(value) == 'string' and value:sub(1, 4) == 'ver:' then
+    if IsAlphaVersionFilterEnabled() and type(value) == 'string' and value:sub(1, 4) == 'ver:' then
         return T('Версія: ') .. value:sub(5)
     end
     return T(ADDON_LABELS.all)
@@ -321,7 +326,7 @@ local function MatchesFilters(member)
 
     if addonFilter ~= 'all' then
         if addonFilter:sub(1, 4) == 'ver:' then
-            if GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
+            if IsAlphaVersionFilterEnabled() and GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
         else
             local installed = HasAddon(member.name)
             if addonFilter == 'yes' and not installed then return false end
@@ -625,14 +630,16 @@ local function CreateRosterWindow(parent)
             info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, label); Roster:Render() end
             UIDropDownMenu_AddButton(info, level)
         end
-        for _, entry in ipairs(CollectAddonVersions()) do
-            local value = 'ver:' .. entry.version
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = string.format('%s (%d)', entry.version, entry.count)
-            info.value = value
-            info.checked = addonFilter == value
-            info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
-            UIDropDownMenu_AddButton(info, level)
+        if IsAlphaVersionFilterEnabled() then
+            for _, entry in ipairs(CollectAddonVersions()) do
+                local value = 'ver:' .. entry.version
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = string.format('%s (%d)', entry.version, entry.count)
+                info.value = value
+                info.checked = addonFilter == value
+                info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
+                UIDropDownMenu_AddButton(info, level)
+            end
         end
     end)
     UIDropDownMenu_SetText(filter, AddonFilterLabel(addonFilter)); frame.addonFilter = filter
@@ -1224,7 +1231,7 @@ local function ActiveFilterDescription()
         parts[#parts + 1] = T("аддон: є")
     elseif addonFilter == "unknown" then
         parts[#parts + 1] = T("аддон: не виявлено")
-    elseif type(addonFilter) == "string" and addonFilter:sub(1, 4) == "ver:" then
+    elseif IsAlphaVersionFilterEnabled() and type(addonFilter) == "string" and addonFilter:sub(1, 4) == "ver:" then
         parts[#parts + 1] = T("версія: ") .. addonFilter:sub(5)
     end
     if #parts == 0 then
