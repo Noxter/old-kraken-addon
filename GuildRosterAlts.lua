@@ -53,7 +53,13 @@ end
 
 local function currentPlayerName()
     if type(UnitName) ~= 'function' then return nil end
-    return stripRealm(UnitName('player'))
+    local first, second = UnitName('player')
+    if type(first) ~= 'string' or first == '' then return nil end
+    local realm = type(GetRealmName) == 'function' and GetRealmName() or nil
+    if type(second) == 'string' and second ~= '' and second ~= realm then
+        return stripRealm(first .. ' ' .. second)
+    end
+    return stripRealm(first)
 end
 
 local function nowServerTime()
@@ -620,19 +626,48 @@ if OldKraken.Communication and type(OldKraken.Communication.RegisterHandler) == 
     OldKraken.Communication:RegisterHandler('GRALTQ', handleAltQuery)
 end
 
+local syncRetriesByScope = {}
+local MAX_SYNC_RETRIES = 6
+local retryPending = false
+
 local function runInitialSync()
+    retryPending = false
     if not OldKraken.DB then return end
     local changed = Alts:RecordLocalCharacter()
     local scopeKey = currentScopeKey()
     if not scopeKey then return end
-    Alts:BroadcastOwnAlts(changed)
-    if not queriedScopes[scopeKey] then
-        local comm = OldKraken.Communication
-        if comm and type(comm.SendProtocol) == 'function' and (type(comm.queue) ~= 'table' or #comm.queue <= 8) then
-            if comm:SendProtocol('GRALTQ', '') then
-                queriedScopes[scopeKey] = true
+    local comm = OldKraken.Communication
+    local queueBusy = comm and type(comm.queue) == 'table' and #comm.queue > 8
+    local sentBroadcast = Alts:BroadcastOwnAlts(changed)
+    local needQuery = not queriedScopes[scopeKey]
+    if needQuery and comm and type(comm.SendProtocol) == 'function' and not queueBusy then
+        if comm:SendProtocol('GRALTQ', '') then
+            queriedScopes[scopeKey] = true
+            needQuery = false
+        end
+    end
+    local needBroadcast = false
+    if not sentBroadcast then
+        local bucket = ensureScopeBucket(false)
+        local own = bucket and bucket.own
+        if type(own) == 'table' and isValidCharName(own.main) then
+            local last = lastBroadcastByScope[scopeKey]
+            local ownEpoch = math.max(1, tonumber(own.epoch) or 1)
+            local ownSeq = math.max(1, tonumber(own.seq) or 1)
+            needBroadcast = (not last or last.epoch ~= ownEpoch or last.seq ~= ownSeq)
+        end
+    end
+    if needBroadcast or needQuery then
+        local retries = syncRetriesByScope[scopeKey] or 0
+        if retries < MAX_SYNC_RETRIES and not retryPending then
+            if type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+                syncRetriesByScope[scopeKey] = retries + 1
+                retryPending = true
+                C_Timer.After(4, runInitialSync)
             end
         end
+    else
+        syncRetriesByScope[scopeKey] = 0
     end
 end
 

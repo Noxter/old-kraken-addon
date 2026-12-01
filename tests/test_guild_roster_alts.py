@@ -22,6 +22,7 @@ function OldKraken:PrintError() end
 function OldKraken.Translate(s) return s end
 
 local currentPlayer = 'AltLow'
+local currentSurname = nil
 local currentLevel = 25
 local currentClass = 'MAGE'
 local currentGuild = 'OldKrakenGuild'
@@ -39,7 +40,7 @@ function CreateFrame()
     return f
 end
 
-function UnitName(u) if u == 'player' then return currentPlayer, 'Forever' end end
+function UnitName(u) if u == 'player' then return currentPlayer, currentSurname end end
 function UnitLevel(u) if u == 'player' then return currentLevel end end
 function UnitClass(u) if u == 'player' then return 'Mage', currentClass end end
 function GetGuildInfo(u) if u == 'player' then return currentGuild end end
@@ -64,8 +65,9 @@ C_ChatInfo = {
     end,
 }
 
-function _setPlayer(name, lvl, cls)
+function _setPlayer(name, lvl, cls, surname)
     currentPlayer = name
+    currentSurname = surname
     currentLevel = lvl
     currentClass = cls
 end
@@ -427,6 +429,175 @@ assert(b2.groups['BoundaryMain'] ~= nil)
 comm2:OnAddonMessage('OLDKRKN', _wireFromClient1, 'GUILD', 'MainHigh-Forever')
 assert(b2.groups['MainHigh'] ~= nil and b2.groups['BoundaryMain'] == nil,
     'independent receiver with 60s slower clock must accept SetMain broadcast after boundary epoch and remove old group')
+''')
+
+lua.execute('''
+-- 13. WoW Forever two-part character names (same first name, different surname) must not collide
+function OldKraken.Database:GetRealmScope() return 'Forever' end
+function GetGuildInfo() return 'HokGuild' end
+local alts = OldKraken.GuildRosterAlts
+_setPlayer('Hok', 23, 'SHAMAN', 'Moon')
+alts:RecordLocalCharacter()
+_setPlayer('Hok', 56, 'WARLOCK', 'Mon')
+alts:RecordLocalCharacter()
+local hokGroup = alts:GetMemberGroup('Hok Moon')
+assert(hokGroup and hokGroup.main == 'Hok Mon' and #hokGroup.members >= 2,
+    'two-part names sharing first name (Hok Mon / Hok Moon) must stay distinct')
+local hasMoon, hasMon = false, false
+for i = 1, #hokGroup.members do
+    if hokGroup.members[i] == 'Hok Moon' then hasMoon = true end
+    if hokGroup.members[i] == 'Hok Mon' then hasMon = true end
+end
+assert(hasMoon and hasMon, 'both Hok Mon and Hok Moon must appear in group')
+
+-- Remote GRALT from full name 'Hok Mon-Forever' is accepted on receiver, while 'Hok-Forever' cannot spoof it
+local comm = OldKraken.Communication
+local hex = function(s) return (s:gsub('.', function(c) return string.format('%02X', string.byte(c)) end)) end
+local ep = GetServerTime() + 10
+local validWire = 'GF2^GRALT^1700000000-3-1^1^1^' .. hex(string.format('Hok Mon^%d^1^Hok Mon,Hok Moon', ep))
+local spoofWire = 'GF2^GRALT^1700000000-3-2^1^1^' .. hex(string.format('Hok Mon^%d^2^Hok Mon,Hok', ep))
+-- Deliver into lua2 (independent receiver in Forever\001OldKrakenGuild)
+_G._hokValidWire = validWire
+_G._hokSpoofWire = spoofWire
+''')
+
+lua2.globals()._hokValidWire = lua.globals()._hokValidWire
+lua2.globals()._hokSpoofWire = lua.globals()._hokSpoofWire
+lua2.execute('''
+local comm2 = OldKraken.Communication
+local alts2 = OldKraken.GuildRosterAlts
+comm2:OnAddonMessage('OLDKRKN', _hokValidWire, 'GUILD', 'Hok Mon-Forever')
+local rg = alts2:GetMemberGroup('Hok Moon')
+assert(rg and rg.main == 'Hok Mon' and #rg.members == 2, 'receiver must accept GRALT from full name Hok Mon')
+comm2:OnAddonMessage('OLDKRKN', _hokSpoofWire, 'GUILD', 'Hok-Forever')
+rg = alts2:GetMemberGroup('Hok')
+assert(rg == nil, 'unverified short-name sender Hok must not spoof into Hok Mon group')
+''')
+
+# 14. Startup retry: backpressure recovery, newer version after prior broadcast, max 6 retries, and scope isolation
+lua3 = LuaRuntime(unpack_returned_tuples=True)
+lua3.execute('''
+OldKraken = { name = 'OldKraken', version = '0.5.11-alpha.1', _events = {} }
+function OldKraken:On(ev, fn)
+    self._events[ev] = self._events[ev] or {}
+    table.insert(self._events[ev], fn)
+end
+function OldKraken:Fire(ev, ...)
+    for _, fn in ipairs(self._events[ev] or {}) do fn(...) end
+end
+function OldKraken:Print() end
+function OldKraken:PrintError() end
+function OldKraken.Translate(s) return s end
+
+local frames = {}
+function CreateFrame()
+    local f = { _scripts = {}, _events = {} }
+    function f:RegisterEvent(e) self._events[e] = true end
+    function f:SetScript(name, fn) self._scripts[name] = fn end
+    function f:SetPoint() end
+    function f:SetSize() end
+    function f:Hide() end
+    function f:Show() end
+    table.insert(frames, f)
+    return f
+end
+
+local pName, pLvl, pCls, gName, tNow = 'RetryMain', 40, 'MAGE', 'RetryGuildA', 1000
+function UnitName(u) if u == 'player' then return pName, nil end end
+function UnitLevel() return pLvl end
+function UnitClass() return 'Mage', pCls end
+function GetGuildInfo() return gName end
+function IsInGuild() return true end
+function GetNumGuildMembers() return 1 end
+function GetGuildRosterInfo() return pName .. '-Forever', nil, nil, pLvl, nil, nil, nil, nil, true, nil, pCls end
+function GetRealmName() return '' end
+function GetNormalizedRealmName() return '' end
+function GetCVar() return '' end
+function GetTime() return tNow end
+function GetServerTime() return 1700000000 + tNow end
+function time() return 1700000000 + tNow end
+
+local timers = {}
+C_Timer = { After = function(d, fn) table.insert(timers, { d = d, fn = fn }) end }
+local sent3 = {}
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = function() return true end,
+    SendAddonMessage = function(p, m, ch, tg)
+        table.insert(sent3, { channel = ch, msg = m })
+        return true
+    end,
+}
+
+function _setRPlayer(n, l, c, g) pName, pLvl, pCls, gName = n, l, c, g end
+function _advanceRTime(s) tNow = tNow + s end
+function _getTimers() return timers end
+function _clearTimers() timers = {} end
+function _getFrames() return frames end
+function _getSent3() return sent3 end
+function _clearSent3() sent3 = {} end
+''')
+lua3.execute((root / 'Database.lua').read_text(encoding='utf-8'))
+lua3.execute("function OldKraken.Database:GetRealmScope() return 'Forever' end")
+lua3.execute((root / 'Communication.lua').read_text(encoding='utf-8'))
+lua3.execute((root / 'GuildRosterAlts.lua').read_text(encoding='utf-8'))
+lua3.execute('''
+OldKrakenDB = {}
+OldKraken.Database.Initialize()
+local comm3 = OldKraken.Communication
+local alts3 = OldKraken.GuildRosterAlts
+comm3.ready = true
+comm3.presenceGuild = 'RetryGuildA'
+
+-- Busy queue (> 8) defers initial broadcast & query and schedules retry
+for i = 1, 9 do comm3.queue[i] = { message = 'busy' } end
+assert(alts3:Connect())
+assert(#_getTimers() == 1)
+_getTimers()[1].fn() -- initial 2s Connect timer runs while queue is busy -> schedules 4s retry
+assert(#_getTimers() == 2 and _getTimers()[2].d == 4, 'busy queue must schedule 4s retry')
+
+-- Clear queue -> retry sends GRALT and GRALTQ, and schedules no further retries
+comm3.queue = {}
+_advanceRTime(5)
+_getTimers()[2].fn()
+assert(#_getTimers() == 2, 'successful sync must not schedule extra retries')
+assert(#comm3.queue == 2, 'GRALT and GRALTQ must both enqueue once queue clears')
+
+-- Prior broadcast succeeded, now newer version (new alt) fails due to backpressure -> MUST schedule retry
+comm3.queue = {}
+for i = 1, 9 do comm3.queue[i] = { message = 'busy' } end
+_setRPlayer('RetryAlt', 20, 'ROGUE', 'RetryGuildA')
+_advanceRTime(5)
+local altEventFrame = _getFrames()[#_getFrames()]
+altEventFrame._scripts.OnEvent(altEventFrame, 'GUILD_ROSTER_UPDATE')
+assert(#_getTimers() == 3 and _getTimers()[3].d == 4,
+    'newer own version after prior successful broadcast must still schedule retry on backpressure')
+comm3.queue = {}
+_advanceRTime(5)
+_getTimers()[3].fn()
+assert(#comm3.queue == 1, 'retry must send updated GRALT for newer version')
+
+-- Exhaust MAX_SYNC_RETRIES (6) in RetryGuildA, then verify RetryGuildB still gets its own retries
+comm3.queue = {}
+for i = 1, 9 do comm3.queue[i] = { message = 'busy' } end
+_setRPlayer('RetryAlt2', 30, 'PRIEST', 'RetryGuildA')
+local beforeExhaust = #_getTimers()
+altEventFrame._scripts.OnEvent(altEventFrame, 'GUILD_ROSTER_UPDATE')
+for r = 1, 6 do
+    assert(#_getTimers() == beforeExhaust + r, 'retry #' .. r .. ' should be scheduled')
+    _getTimers()[#_getTimers()].fn()
+end
+assert(#_getTimers() == beforeExhaust + 6, 'must stop scheduling after MAX_SYNC_RETRIES=6')
+
+-- Switch to RetryGuildB -> independent retry counter works
+_setRPlayer('RetryMain', 40, 'MAGE', 'RetryGuildB')
+comm3.presenceGuild = 'RetryGuildB'
+local beforeB = #_getTimers()
+altEventFrame._scripts.OnEvent(altEventFrame, 'GUILD_ROSTER_UPDATE')
+assert(#_getTimers() == beforeB + 1, 'new scopeKey must have its own retry budget')
+comm3.queue = {}
+_advanceRTime(5)
+_getTimers()[#_getTimers()].fn()
+assert(#comm3.queue == 2, 'RetryGuildB sync must succeed once queue clears')
 ''')
 
 print('GuildRosterAlts checks passed')
