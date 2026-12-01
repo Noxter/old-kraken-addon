@@ -80,8 +80,15 @@ local function isItemCached(id)
     return isUsableString(name)
 end
 
+local function isItemLinkLocalizationEnabled()
+    local db = OldKraken and OldKraken.DB
+    local settings = type(db) == 'table' and db.settings
+    return type(settings) == 'table' and settings.localizeItemLinks == true
+end
+
 local function localizeLinks(text, trackPending)
     if not isUsableString(text) then return '' end
+    if not isItemLinkLocalizationEnabled() then return text end
     local loc = OldKraken.ItemLinkLocale
     if loc and type(loc.LocalizeMessage) == 'function' and string.find(text, '|Hitem:', 1, true) then
         local out, unresolved = loc:LocalizeMessage(text, true)
@@ -888,6 +895,18 @@ OldKraken:On('INITIALIZED', function()
         end
     end
     pageState.dirty = true
+end)
+
+OldKraken:On('ITEM_LINK_LOCALE_SETTING', function()
+    if not isItemLinkLocalizationEnabled() then
+        pendingItemIds = nil
+        itemRefreshPending = false
+    end
+    if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
+        renderMessages()
+    else
+        pageState.dirty = true
+    end
 end)
 
 if OldKraken.UIHub and OldKraken.UIHub.RegisterPage then

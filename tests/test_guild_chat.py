@@ -593,6 +593,88 @@ GetItemInfo = nil
 C_Item = nil
 OldKraken.ItemLinkLocale = nil
 
+-- localizeItemLinks setting: toggle ON -> OFF -> ON, hidden dirty, and pendingItemIds cleanup
+local localizeCalls = 0
+local item19030Cached = false
+local item19031Cached = false
+GetItemInfo = function(id)
+    if id == 19030 and item19030Cached then return 'Localized 19030' end
+    if id == 19031 and item19031Cached then return 'Localized 19031' end
+    return nil
+end
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, msg, noReq)
+        localizeCalls = localizeCalls + 1
+        assert(noReq == true, 'GuildChat must pass noRequest=true')
+        local out = msg
+        out = string.gsub(out, '%[Оніксія%]', '[Onyxia]')
+        if item19030Cached then out = string.gsub(out, '%[Orig 19030%]', '[Localized 19030]') end
+        if item19031Cached then out = string.gsub(out, '%[Orig 19031%]', '[Localized 19031]') end
+        if out ~= msg then return out end
+        return nil
+    end
+}
+_G._setGuild('Old Kraken')
+chat:ClearHistory()
+OldKraken.DB.settings.localizeItemLinks = true
+page:Show()
+chat:RecordMessage('Лінк |cffa335ee|Hitem:12345|h[Оніксія]|h|r тест', 'Veles-Forever', 'Player-2', 1700000000)
+page._scripts.OnShow(page)
+assert(string.find(feed._messages[#feed._messages], '[Onyxia]', 1, true) ~= nil, '1. enabled: feed must localize item link')
+
+-- 2 & 3. Toggle ON -> OFF immediately updates visible page and preserves original in display, search, export
+local callsBeforeOff = localizeCalls
+local clearBeforeOff = feed._clearCount
+OldKraken.DB.settings.localizeItemLinks = false
+OldKraken:Fire('ITEM_LINK_LOCALE_SETTING')
+assert(feed._clearCount == clearBeforeOff + 1, '3a. ON->OFF on visible page must re-render immediately')
+assert(string.find(feed._messages[#feed._messages], '[Оніксія]', 1, true) ~= nil, '2a. disabled: feed must show original item name')
+assert(localizeCalls == callsBeforeOff, '2b. disabled: LocalizeMessage must not be called on render')
+local disOrigSearch = chat:GetEntries('оніксія')
+local disLocSearch = chat:GetEntries('onyxia')
+assert(#disOrigSearch == 1 and #disLocSearch == 0, '2c. disabled: search must match original name only')
+assert(string.find(chat:FormatPlainText(disOrigSearch), '[Оніксія]', 1, true) ~= nil, '2d. disabled: plain export must use original name')
+assert(localizeCalls == callsBeforeOff, '2e. disabled: LocalizeMessage must not be called on search/export')
+
+-- Toggle OFF -> ON immediately updates visible page
+local clearBeforeOn = feed._clearCount
+OldKraken.DB.settings.localizeItemLinks = true
+OldKraken:Fire('ITEM_LINK_LOCALE_SETTING')
+assert(feed._clearCount == clearBeforeOn + 1, '3b. OFF->ON on visible page must re-render immediately')
+assert(string.find(feed._messages[#feed._messages], '[Onyxia]', 1, true) ~= nil, '3c. OFF->ON must restore localized name in feed')
+
+-- 4. Toggle while hidden sets dirty without premature render
+page:Hide()
+local clearWhileHidden = feed._clearCount
+OldKraken.DB.settings.localizeItemLinks = false
+OldKraken:Fire('ITEM_LINK_LOCALE_SETTING')
+assert(feed._clearCount == clearWhileHidden, '4a. hidden page must not re-render on ITEM_LINK_LOCALE_SETTING')
+page:Show()
+page._scripts.OnShow(page)
+assert(feed._clearCount == clearWhileHidden + 1, '4b. OnShow after hidden toggle must re-render dirty page')
+assert(string.find(feed._messages[#feed._messages], '[Оніксія]', 1, true) ~= nil, '4c. OnShow after hidden OFF toggle must show original name')
+
+-- 5. Disabling clears stale pendingItemIds and stops tracking new ones
+OldKraken.DB.settings.localizeItemLinks = true
+OldKraken:Fire('ITEM_LINK_LOCALE_SETTING')
+chat:RecordMessage('Pending |cffa335ee|Hitem:19030|h[Orig 19030]|h|r', 'Veles-Forever', 'Player-2', 1700000001)
+OldKraken.DB.settings.localizeItemLinks = false
+OldKraken:Fire('ITEM_LINK_LOCALE_SETTING')
+item19030Cached = true
+local clearBeforeStale = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19030)
+assert(feed._clearCount == clearBeforeStale, '5a. stale pendingItemIds must be cleared when localization is disabled')
+
+chat:RecordMessage('Disabled pending |cffa335ee|Hitem:19031|h[Orig 19031]|h|r', 'Veles-Forever', 'Player-2', 1700000002)
+item19031Cached = true
+local clearBeforeDisabledItem = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19031)
+assert(feed._clearCount == clearBeforeDisabledItem, '5b. disabled localization must not track new pendingItemIds')
+
+GetItemInfo = nil
+OldKraken.ItemLinkLocale = nil
+OldKraken.DB.settings.localizeItemLinks = true
+
 -- ChatLayoutSwitcher hooks both searchBox and compose on page creation
 local hookedBoxes = {}
 OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }
