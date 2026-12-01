@@ -69,6 +69,15 @@ def client(name, embedded=False):
         function methods:Hide() self.shown=false end
         function methods:SetShown(v) self.shown=v end
         function methods:IsShown() return self.shown end
+        function methods:IsVisible()
+            local cur = self
+            while type(cur) == 'table' do
+                if cur == self and not cur.shown then return false end
+                if cur ~= self and cur.shown == false then return false end
+                cur = cur.parent
+            end
+            return true
+        end
         function methods:GetStringHeight() return 10 end
         function methods:CreateFontString() return CreateFrame() end
         function methods:CreateTexture() return CreateFrame() end
@@ -407,7 +416,7 @@ def test_embedded_orders():
         local order; for _,entry in pairs(orders) do order=entry end
         assert(order and order.item=='Embedded potion' and order.status=='open')
         OldKraken.WorkshopOrders:Show(order.id)
-        assert(workshop.ordersView.details.text:find('Embedded potion'))
+        assert((workshop.ordersView.detailTitle and workshop.ordersView.detailTitle.text:find('Embedded potion')) or workshop.ordersView.details.text:find('Embedded potion'))
         assert(not OldKrakenWorkshopOrdersFrame, 'opening an order escaped the Hub')
     ''')
     print('Embedded workshop order checks passed')
@@ -466,6 +475,13 @@ def test_open_create_form_preferred_profession_and_back():
     lua = client('Alice', embedded=True)
     tick(lua)
     lua.execute('''
+        OldKraken.UIStyle.PanelFrame = OldKraken.UIStyle.PanelFrame or function(parent) return CreateFrame('Frame', nil, parent) end
+        OldKraken.UIStyle.Chip = OldKraken.UIStyle.Chip or function(parent, label)
+            local b = CreateFrame('Button', nil, parent)
+            b:SetText(label or '')
+            function b:SetActive(v) self.active = v end
+            return b
+        end
         local hub = OldKraken.UIHub:ShowPage('workshop')
         OldKraken.Workshop:Show('orders')
         local ordersWin = OldKraken.UIHub.pages.workshop.frame.ordersView
@@ -485,6 +501,102 @@ def test_open_create_form_preferred_profession_and_back():
     ''')
 
 
+def test_create_order_preview_crafters_update_isolation():
+    lua = client('Alice', embedded=True)
+    tick(lua)
+    lua.execute('''
+        OldKraken.UIStyle.PanelFrame = OldKraken.UIStyle.PanelFrame or function(parent) return CreateFrame('Frame', nil, parent) end
+        OldKraken.UIStyle.Chip = OldKraken.UIStyle.Chip or function(parent, label)
+            local b = CreateFrame('Button', nil, parent)
+            b:SetText(label or '')
+            function b:SetActive(v) self.active = v end
+            return b
+        end
+        local hub = OldKraken.UIHub:ShowPage('workshop')
+        OldKraken.Workshop:Show('orders')
+        local ordersWin = OldKraken.UIHub.pages.workshop.frame.ordersView
+        OldKraken.WorkshopOrders:OpenCreateForm(171)
+        local form = ordersWin.orderForm
+
+        local findCalls = 0
+        local mockMasters = {{name='Bob', seen=100}, {name='Carol', seen=100}}
+        OldKraken.WorkshopRecipes.FindMasters = function(self, itemID, recipeID)
+            findCalls = findCalls + 1
+            local out = {}
+            for _, m in ipairs(mockMasters) do out[#out + 1] = m end
+            return out
+        end
+        OldKraken.WorkshopRecipes.Choose = function(self, cb)
+            cb({item=9101, recipe=7101, profession=171, name='Mana Potion', product='Mana Potion'}, 'Bob')
+        end
+        C_TradeSkillUI = C_TradeSkillUI or {}
+        local origGetRecipeSchematic = C_TradeSkillUI.GetRecipeSchematic
+        C_TradeSkillUI.GetRecipeSchematic = function(rid)
+            if rid == 7101 then
+                return {quantityMin=1, reagentSlotSchematics={{quantityRequired=2, reagents={{itemID=2001}}}}}
+            end
+            return origGetRecipeSchematic and origGetRecipeSchematic(rid) or nil
+        end
+        local carolOnline = false
+        OldKraken.WorkshopRecipes.GetRosterPresentation = function()
+            return {Bob=true, Carol=carolOnline, Dan=true}, {}
+        end
+        _G.__setCarolOnline = function(v) carolOnline = v end
+
+        findCalls = 0
+        form.item.scripts.OnClick(form.item)
+        assert(findCalls == 1, 'choosing a recipe should query FindMasters once, got ' .. tostring(findCalls))
+        assert(form.previewCrafters.text:find('2', 1, true), 'expected 2 crafters in preview')
+        assert(form.previewCrafters.text:find('1 онлайн', 1, true), 'expected 1 online crafter in preview')
+        assert(form.previewReagentRows[1]:IsShown() and form.previewReagentRows[1].text.text:find('×2', 1, true), 'expected reagent x2')
+
+        form.quantity:SetText('3')
+        form.resChips[2].scripts.OnClick(form.resChips[2])
+        form.dlChips[2].scripts.OnClick(form.dlChips[2])
+        form.note:SetText('pls craft')
+        assert(findCalls == 1, 'editing qty/resources/deadline/note must not re-run FindMasters, got ' .. tostring(findCalls))
+        assert(form.previewItemTitle.text:find('×3', 1, true), 'expected quantity x3 in preview title')
+        assert(form.previewReagentRows[1].text.text:find('×6', 1, true), 'expected scaled reagent x6')
+        assert(form.previewNote.text:find('pls craft', 1, true), 'expected note in preview')
+
+        mockMasters[#mockMasters + 1] = {name='Dan', seen=101}
+        OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
+        assert(findCalls == 2, 'WORKSHOP_INDEX_CHANGED should refresh crafters while createForm is shown')
+        assert(form.previewCrafters.text:find('3', 1, true), 'expected 3 crafters after index change')
+
+        if _G.__setCarolOnline then _G.__setCarolOnline(true) end
+        for _, frame in ipairs(frames) do
+            if frame.scripts and frame.scripts.OnEvent and frame.events and frame.events.GUILD_ROSTER_UPDATE then
+                frame.scripts.OnEvent(frame, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        assert(findCalls == 3, 'GUILD_ROSTER_UPDATE should refresh crafters while createForm is shown')
+        assert(form.previewCrafters.text:find('3 онлайн', 1, true), 'expected 3 online crafters after roster update')
+
+        OldKraken.Workshop:Show('orders')
+        assert(ordersWin:IsShown() and not ordersWin.createForm:IsShown(), 'orders list should be shown and createForm hidden')
+        OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
+        for _, frame in ipairs(frames) do
+            if frame.scripts and frame.scripts.OnEvent and frame.events and frame.events.GUILD_ROSTER_UPDATE then
+                frame.scripts.OnEvent(frame, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        assert(findCalls == 3, 'hidden createForm must not call FindMasters when orders list is shown, got ' .. tostring(findCalls))
+
+        OldKraken.WorkshopOrders:OpenCreateForm(171)
+        assert(ordersWin.createForm:IsVisible(), 'createForm should be visible after OpenCreateForm')
+        ordersWin.createForm:GetParent():Hide()
+        assert(ordersWin.createForm:IsShown() and not ordersWin.createForm:IsVisible(), 'createForm should stay locally shown but not visible when parent is hidden')
+        OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
+        for _, frame in ipairs(frames) do
+            if frame.scripts and frame.scripts.OnEvent and frame.events and frame.events.GUILD_ROSTER_UPDATE then
+                frame.scripts.OnEvent(frame, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        assert(findCalls == 3, 'createForm under hidden parent must not call FindMasters, got ' .. tostring(findCalls))
+    ''')
+
+
 if __name__ == '__main__':
     test_orders()
     test_relayed_actions_cannot_impersonate_worker()
@@ -494,4 +606,5 @@ if __name__ == '__main__':
     test_order_relay_and_owner_authority()
     test_bop_filter_reloads_after_item_data()
     test_open_create_form_preferred_profession_and_back()
+    test_create_order_preview_crafters_update_isolation()
     print('Workshop order checks passed')

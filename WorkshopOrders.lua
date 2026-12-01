@@ -17,6 +17,7 @@ local deadlineNames={[3600]='1 година',[21600]='6 годин',[86400]='Д�
 local professionIcons={[171]=136240,[164]=136241,[165]=136247,[197]=136249,[202]=136243,[333]=136244}
 local statusColors={open={0.35,0.88,0.53},assigned={0.40,0.72,1},delivered={1,0.78,0.30},done={0.35,0.88,0.53},cancelled={1,0.42,0.38},expired={1,0.58,0.25}}
 local CARDS_PER_PAGE=4
+local EMBEDDED_ROWS_PER_PAGE=6
 local active,identity,profile,scope,own,observed,intents=false,nil,nil,nil,{}, {}, {}
 local dirty,relayDirty,relaySeen,sequence,nextSync,lastQueries,nextDisplay={}, {}, {},0,0,{},0
 local requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
@@ -648,9 +649,24 @@ end)
 
 local listener=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE'}) do pcall(listener.RegisterEvent,listener,event) end
+local function isFrameVisible(f)
+    if type(f) ~= 'table' then return false end
+    if type(f.IsVisible) == 'function' then return f:IsVisible() end
+    if type(f.IsShown) == 'function' then return f:IsShown() end
+    return false
+end
+local function refreshCraftersPreview()
+    if window and window.orderForm and type(window.orderForm.UpdateOrderCraftersPreview) == 'function'
+        and isFrameVisible(window.createForm) then
+        window.orderForm.UpdateOrderCraftersPreview()
+    end
+end
 listener:SetScript('OnEvent',function(_,event)
     connect()
-    if event=='GUILD_ROSTER_UPDATE' and refresh and window and window:IsShown() then refresh() end
+    if event=='GUILD_ROSTER_UPDATE' then
+        if refresh and window and window:IsShown() then refresh() end
+        refreshCraftersPreview()
+    end
 end)
 local function pumpRelay(scheduled,entries,kind,validation,encodeEntry)
     if #comm.queue>8 then return end
@@ -861,24 +877,62 @@ local function onlineLabel(name,online)
     if recipes and type(recipes.FormatOnlineStatus)=='function' then return recipes:FormatOnlineStatus(name,online) end
     return T('|cff999999невідомо|r')
 end
+local function showOrderItemTooltip(owner, o, anchor)
+    if not o or not GameTooltip then return end
+    GameTooltip:SetOwner(owner, anchor or 'ANCHOR_RIGHT')
+    local shown = false
+    if (o.itemID or 0) > 0 then
+        if type(GameTooltip.SetItemByID) == 'function' then shown = pcall(GameTooltip.SetItemByID, GameTooltip, o.itemID) end
+        if not shown and type(GameTooltip.SetHyperlink) == 'function' then shown = pcall(GameTooltip.SetHyperlink, GameTooltip, 'item:' .. o.itemID) end
+    elseif (o.recipeID or 0) > 0 then
+        if type(GameTooltip.SetSpellByID) == 'function' then shown = pcall(GameTooltip.SetSpellByID, GameTooltip, o.recipeID) end
+        if not shown and type(GameTooltip.SetHyperlink) == 'function' then shown = pcall(GameTooltip.SetHyperlink, GameTooltip, 'spell:' .. o.recipeID) end
+    end
+    if not shown then GameTooltip:SetText(displayOrderItem(o)) end
+    GameTooltip:Show()
+end
 refresh=function()
     if not window or not window:IsShown() then return end
     local online,classes=rosterPresentation()
     local list={}; local seen={}
+    local viewCounts={all=0, available=0, mine=0, work=0}
     for _,source in ipairs({own,observed}) do for k,o in pairs(source) do
         local status=displayStatus(o)
-        local available=view=='available' and o.owner~=identity and status=='open' and not o.candidates[identity] and not intents[k]
-            and canCraft(o)
-        if o.status~='deleted' and not seen[k] and (view=='all' or (view=='mine' and o.owner==identity) or (view=='work' and (o.worker==identity or o.candidates[identity])) or (view=='available' and available))
-            and (statusFilter=='all' or statusFilter==status) and (professionFilter==0 or professionFilter==o.profession)
-            and (searchQuery=='' or lower(displayOrderItem(o)):find(searchQuery,1,true) or lower(o.item):find(searchQuery,1,true) or lower(o.owner):find(searchQuery,1,true)) then
-            seen[k]=true; list[#list+1]={key=k,order=o}
+        local isAvail=o.owner~=identity and status=='open' and not o.candidates[identity] and not intents[k] and canCraft(o)
+        local isMine=o.owner==identity
+        local isWork=o.worker==identity or o.candidates[identity]
+        local available=view=='available' and isAvail
+        if o.status~='deleted' and not seen[k] then
+            seen[k]=true
+            viewCounts.all=viewCounts.all+1
+            if isAvail then viewCounts.available=viewCounts.available+1 end
+            if isMine then viewCounts.mine=viewCounts.mine+1 end
+            if isWork then viewCounts.work=viewCounts.work+1 end
+            if (view=='all' or (view=='mine' and isMine) or (view=='work' and isWork) or (view=='available' and available))
+                and (statusFilter=='all' or statusFilter==status) and (professionFilter==0 or professionFilter==o.profession)
+                and (searchQuery=='' or lower(displayOrderItem(o)):find(searchQuery,1,true) or lower(o.item):find(searchQuery,1,true) or lower(o.owner):find(searchQuery,1,true)) then
+                list[#list+1]={key=k,order=o}
+            end
         end
     end end
+    if type(window.viewChips)=='table' then
+        for _,chip in ipairs(window.viewChips) do
+            if chip.SetActive then chip:SetActive(view==chip.viewKey) end
+            chip:SetText(chip.baseLabel..' ('..tostring(viewCounts[chip.viewKey] or 0)..')')
+        end
+    end
     table.sort(list,function(a,b) if a.order.created~=b.order.created then return a.order.created>b.order.created end return a.key<b.key end)
-    if selected and not seen[selected] then selected=nil end
-    offset=math.max(0,math.min(offset,math.max(0,math.ceil(#list/CARDS_PER_PAGE)-1)))
-    window.page:SetText((offset+1)..' / '..math.max(1,math.ceil(#list/CARDS_PER_PAGE)))
+    local selectedVisible=false
+    for _,entry in ipairs(list) do if entry.key==selected then selectedVisible=true; break end end
+    if selected and not selectedVisible then selected=nil end
+    local perPage=window.embedded and EMBEDDED_ROWS_PER_PAGE or CARDS_PER_PAGE
+    if window.embedded then
+        offset=math.max(0,math.min(offset,math.max(0,#list-perPage)))
+        window.page:SetText((#list==0 and '0' or (offset+1)..'–'..math.min(#list,offset+perPage))..' / '..#list)
+    else
+        offset=math.max(0,math.min(offset,math.max(0,math.ceil(#list/perPage)-1)))
+        window.page:SetText((offset+1)..' / '..math.max(1,math.ceil(#list/perPage)))
+    end
     window.empty:SetShown(#list==0)
     local alertsOn = OldKraken.DB.settings.workshopOrderAlerts ~= false
     if window.alerts.SetActive then window.alerts:SetActive(alertsOn) end
@@ -886,69 +940,87 @@ refresh=function()
     window.alerts:SetText(alertsOn and T('Нові: увімк.') or T('Нові: вимк.'))
     local pillKinds = {open='success', assigned='warning', delivered='info', done='success', cancelled='neutral', expired='danger'}
     for i,row in ipairs(orderRows) do
-        local entry=list[offset*CARDS_PER_PAGE+i]
+        local entry=list[(window.embedded and offset or offset*perPage)+i]
         if entry then
             local o=entry.order; row.entryKey=entry.key
             row.delete:SetShown(o.owner==identity)
             if row.delete.SetAlpha then row.delete:SetAlpha(0) end
             local stateKey=displayStatus(o)
             row.order=o; row.icon:SetTexture(orderIcon(o))
-            row.title:SetText(displayOrderItem(o))
-            row.meta:SetText(professionNames[o.profession]..' · '..playerLabel(o.owner,classes))
-            row.reward:SetText(o.quantity..T(' шт.')..(rewardCopper(o)>0 and (' · '..formatReward(o)) or '')..T(' · до ')..date('%d.%m %H:%M',o.deadline))
             local statusText=stateKey=='expired' and (o.status=='assigned' and T('У роботі · прострочено') or T('Термін минув')) or statusNames[stateKey]
             if view=='available' and (o.itemID or 0)==0 and (o.recipeID or 0)==0 then statusText=statusText..T(' · лише професія') end
-            if type(row.statePill)=='table' and row.statePill.SetKind then
-                row.statePill:SetKind(pillKinds[stateKey] or 'neutral')
-                row.statePill.label:SetText(statusText)
-                row.state:Hide()
+            if window.embedded then
+                row.title:SetText(displayOrderItem(o)..' ×'..o.quantity)
+                row.meta:SetText(professionNames[o.profession]..' · '..playerLabel(o.owner,classes)..(rewardCopper(o)>0 and (' · '..formatReward(o)) or '')..T(' · до ')..date('%d.%m %H:%M',o.deadline))
+                row.reward:Hide()
+                if type(row.craftDot)=='table' then row.craftDot:SetShown(o.owner~=identity and stateKey=='open' and canCraft(o)) end
+                if type(row.statePill)=='table' and row.statePill.SetKind then
+                    row.statePill:SetKind(pillKinds[stateKey] or 'neutral')
+                    row.statePill.label:SetText(statusText)
+                    row.state:Hide()
+                else
+                    row.state:SetText(statusText)
+                    row.state:SetTextColor(unpack(statusColors[stateKey] or statusColors.expired))
+                    row.state:Show()
+                end
+                row.withdraw:Hide(); row.offer:Hide(); row.applicants:Hide(); row.choose:Hide(); row.progress:Hide(); row.cancel:Hide()
             else
-                row.state:SetText(statusText)
-                row.state:SetTextColor(unpack(statusColors[stateKey] or statusColors.expired))
-                row.state:Show()
+                row.title:SetText(displayOrderItem(o))
+                row.meta:SetText(professionNames[o.profession]..' · '..playerLabel(o.owner,classes))
+                row.reward:SetText(o.quantity..T(' шт.')..(rewardCopper(o)>0 and (' · '..formatReward(o)) or '')..T(' · до ')..date('%d.%m %H:%M',o.deadline))
+                row.reward:Show()
+                if type(row.statePill)=='table' and row.statePill.SetKind then
+                    row.statePill:SetKind(pillKinds[stateKey] or 'neutral')
+                    row.statePill.label:SetText(statusText)
+                    row.state:Hide()
+                else
+                    row.state:SetText(statusText)
+                    row.state:SetTextColor(unpack(statusColors[stateKey] or statusColors.expired))
+                    row.state:Show()
+                end
+                local canWithdraw=o.owner~=identity and not intents[entry.key]
+                    and ((o.status=='open' and o.candidates[identity]) or (o.status=='assigned' and o.worker==identity))
+                row.withdraw:SetShown(canWithdraw and true or false)
+                if o.owner~=identity and stateKey=='open' and canCraft(o) then
+                    row.offer:Show()
+                    row.offer:SetWidth(canWithdraw and 99 or 203)
+                    if intents[entry.key] then row.offer:SetText(T('Очікується відповідь')); row.offer:Disable()
+                    elseif o.candidates[identity] then row.offer:SetText(T('Відгук є')); row.offer:Disable()
+                    else row.offer:SetText(T('Запропонувати допомогу')); row.offer:Enable() end
+                else row.offer:Hide() end
+                if o.owner==identity and o.status=='open' then
+                    local applicants={}; for name in pairs(o.candidates) do applicants[#applicants+1]=name end; table.sort(applicants)
+                    row.applicants:SetText(#applicants>0 and (T('|cffffc36bВідгук:|r ')..playerLabel(applicants[1],classes)..(#applicants>1 and (' +'..(#applicants-1)) or '')) or T('Відгуків ще немає'))
+                    row.applicants:Show()
+                    if #applicants>0 then
+                        row.choose:SetText(stateKey=='expired' and T('Термін минув') or (T('Обрати (')..#applicants..')'))
+                        if stateKey=='expired' then row.choose:Disable() else row.choose:Enable() end
+                        row.choose:Show()
+                    else row.choose:Hide() end
+                elseif o.worker then
+                    row.applicants:SetText(T('|cff9ba9bcМайстер:|r ')..playerLabel(o.worker,classes))
+                    row.applicants:Show(); row.choose:Hide()
+                else row.applicants:Hide(); row.choose:Hide() end
+                if o.worker==identity and o.owner~=identity and o.status=='assigned' and OldKraken.Workshop and OldKraken.Workshop:HasProfession(o.profession) then
+                    row.progress:SetText(intents[entry.key] and T('Очікується відповідь') or T('Передав'))
+                    row.progress:SetWidth(canWithdraw and 99 or 203)
+                    if intents[entry.key] then row.progress:Disable() else row.progress:Enable() end
+                    row.progress:Show()
+                elseif o.owner==identity and o.status=='delivered' then
+                    row.progress:SetWidth(99); row.progress:SetText(T('Отримано')); row.progress:Enable(); row.progress:Show()
+                else row.progress:Hide() end
+                if o.owner==identity and o.status~='done' and o.status~='cancelled' then
+                    row.cancel:ClearAllPoints()
+                    row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,o.status=='open' and -109 or -104)
+                    row.cancel:SetHeight(o.status=='open' and 19 or 24); row.cancel:Show()
+                else row.cancel:Hide() end
             end
-            local canWithdraw=o.owner~=identity and not intents[entry.key]
-                and ((o.status=='open' and o.candidates[identity]) or (o.status=='assigned' and o.worker==identity))
-            row.withdraw:SetShown(canWithdraw and true or false)
-            if o.owner~=identity and stateKey=='open' and canCraft(o) then
-                row.offer:Show()
-                row.offer:SetWidth(canWithdraw and 99 or 203)
-                if intents[entry.key] then row.offer:SetText(T('Очікується відповідь')); row.offer:Disable()
-                elseif o.candidates[identity] then row.offer:SetText(T('Відгук є')); row.offer:Disable()
-                else row.offer:SetText(T('Запропонувати допомогу')); row.offer:Enable() end
-            else row.offer:Hide() end
-            if o.owner==identity and o.status=='open' then
-                local applicants={}; for name in pairs(o.candidates) do applicants[#applicants+1]=name end; table.sort(applicants)
-                row.applicants:SetText(#applicants>0 and (T('|cffffc36bВідгук:|r ')..playerLabel(applicants[1],classes)..(#applicants>1 and (' +'..(#applicants-1)) or '')) or T('Відгуків ще немає'))
-                row.applicants:Show()
-                if #applicants>0 then
-                    row.choose:SetText(stateKey=='expired' and T('Термін минув') or (T('Обрати (')..#applicants..')'))
-                    if stateKey=='expired' then row.choose:Disable() else row.choose:Enable() end
-                    row.choose:Show()
-                else row.choose:Hide() end
-            elseif o.worker then
-                row.applicants:SetText(T('|cff9ba9bcМайстер:|r ')..playerLabel(o.worker,classes))
-                row.applicants:Show(); row.choose:Hide()
-            else row.applicants:Hide(); row.choose:Hide() end
-            if o.worker==identity and o.owner~=identity and o.status=='assigned' and OldKraken.Workshop and OldKraken.Workshop:HasProfession(o.profession) then
-                row.progress:SetText(intents[entry.key] and T('Очікується відповідь') or T('Передав'))
-                row.progress:SetWidth(canWithdraw and 99 or 203)
-                if intents[entry.key] then row.progress:Disable() else row.progress:Enable() end
-                row.progress:Show()
-            elseif o.owner==identity and o.status=='delivered' then
-                row.progress:SetWidth(99); row.progress:SetText(T('Отримано')); row.progress:Enable(); row.progress:Show()
-            else row.progress:Hide() end
-            if o.owner==identity and o.status~='done' and o.status~='cancelled' then
-                row.cancel:ClearAllPoints()
-                row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,window.embedded and -140 or (o.status=='open' and -109 or -104))
-                row.cancel:SetHeight(window.embedded and 24 or (o.status=='open' and 19 or 24)); row.cancel:Show()
-            else row.cancel:Hide() end
             if OldKraken.UIStyle.ApplySelection then
                 OldKraken.UIStyle.ApplySelection(row, selected==entry.key)
                 row:UnlockHighlight()
             elseif selected==entry.key then row:LockHighlight() else row:UnlockHighlight() end
             row:Show()
-        else row.entryKey=nil; row.order=nil; row.delete:Hide(); row:UnlockHighlight(); row:Hide() end
+        else row.entryKey=nil; row.order=nil; row.delete:Hide(); if type(row.craftDot)=='table' then row.craftDot:Hide() end; row:UnlockHighlight(); row:Hide() end
     end
     for _,row in ipairs(window.candidates) do row:Hide() end
     local o=selected and get(selected)
@@ -978,10 +1050,24 @@ refresh=function()
         local deadlineColor=statusKey=='expired' and '|cffff7770' or '|cffffffff'
         local note=o.note~='' and (T('\n\n|cff9ba9bcКоментар:|r ')..o.note) or ''
         local rewardLine=rewardCopper(o)>0 and (T('|cff9ba9bcВинагорода:|r |cffffd35a')..formatReward(o)..'|r\n') or ''
-        window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
+        if window.embedded and type(window.detailIcon)=='table' and type(window.detailTitle)=='table' and type(window.detailSubtitle)=='table' then
+            window.detailIcon:SetTexture(orderIcon(o))
+            window.detailIcon:Show()
+            window.detailTitle:ClearAllPoints()
+            window.detailTitle:SetPoint('TOPLEFT', window, 'TOPLEFT', 558, -194)
+            window.detailTitle:SetPoint('RIGHT', window.detailPanel, 'RIGHT', -16, 0)
+            window.detailTitle:SetText(displayOrderItem(o)..' ×'..o.quantity)
+            window.detailSubtitle:SetText('|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState)
+            window.detailSubtitle:Show()
+            if type(window.detailDivider)=='table' then window.detailDivider:Show() end
+            if type(window.detailItemHover)=='table' then window.detailItemHover:Show() end
+            window.details:SetText(T('|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
+        else
+            window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
+        end
         local choosing=o.owner==identity and o.status=='open'
-        local detailsHeight=window.embedded and (choosing and 196 or 338) or (choosing and 110 or 215)
-        window.detailsScroll:SetSize(window.embedded and 356 or 350,detailsHeight)
+        local detailsHeight=window.embedded and (choosing and 172 or 302) or (choosing and 110 or 215)
+        window.detailsScroll:SetSize(window.embedded and 366 or 350,detailsHeight)
         window.detailsContent:SetHeight(math.max(detailsHeight,window.details:GetStringHeight()+8))
         if window.lastDetailsKey~=selected then
             window.lastDetailsKey=selected
@@ -1031,7 +1117,17 @@ refresh=function()
         else window.candidateTitle:Hide(); window.candidateScroll:Hide() end
     else
         window.lastDetailsKey=nil
-        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 356 or 350,window.embedded and 338 or 215); window.detailsContent:SetHeight(window.embedded and 338 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
+        if window.embedded and type(window.detailIcon)=='table' and type(window.detailTitle)=='table' and type(window.detailSubtitle)=='table' then
+            window.detailIcon:Hide()
+            window.detailTitle:ClearAllPoints()
+            window.detailTitle:SetPoint('TOPLEFT', window, 'TOPLEFT', 514, -194)
+            window.detailTitle:SetPoint('RIGHT', window.detailPanel, 'RIGHT', -16, 0)
+            window.detailTitle:SetText(T('Деталі замовлення'))
+            window.detailSubtitle:Hide()
+            if type(window.detailDivider)=='table' then window.detailDivider:Hide() end
+            if type(window.detailItemHover)=='table' then window.detailItemHover:Hide() end
+        end
+        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 366 or 350,window.embedded and 302 or 215); window.detailsContent:SetHeight(window.embedded and 302 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
     end
 end
 local function createWindow(parent)
@@ -1053,42 +1149,98 @@ local function createWindow(parent)
     local colors = OldKraken.UIStyle.Colors or {}
     if embedded and OldKraken.UIStyle.PanelFrame then
         f.filterPanel = OldKraken.UIStyle.PanelFrame(f, 'buttonEdge')
-        f.filterPanel:SetSize(900, 52)
-        f.filterPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -98)
+        f.filterPanel:SetSize(900, 74)
+        f.filterPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -96)
         f.detailPanel = OldKraken.UIStyle.PanelFrame(f, 'buttonEdge')
-        f.detailPanel:SetSize(402, 444)
-        f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 498, -162)
+        f.detailPanel:SetSize(402, 428)
+        f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 498, -178)
     end
     local views={all=T('Усі замовлення'),available=T('Доступні мені'),mine=T('Мої замовлення'),work=T('Моя робота')}
-    dropdown(f,'OldKrakenOrdersView',embedded and 10 or 18,embedded and -107 or y(-42),embedded and 158 or 190,{'all','available','mine','work'},views,function() return view end,function(v) view=v; offset=0; refresh() end,{rounded=true})
+    if embedded and OldKraken.UIStyle.Chip then
+        f.viewChips = {}
+        local chipDefs = {
+            {key='all', label=T('Усі'), width=86},
+            {key='available', label=T('Доступні мені'), width=142},
+            {key='mine', label=T('Мої'), width=86},
+            {key='work', label=T('Моя робота'), width=124},
+        }
+        local cx = 10
+        for _, def in ipairs(chipDefs) do
+            local chip = OldKraken.UIStyle.Chip(f, def.label, {width=def.width, height=26, fontSize=11, rounded=true, center=true, selStyle=true, active=(view==def.key)})
+            chip:SetPoint('TOPLEFT', f, 'TOPLEFT', cx, -103)
+            chip.viewKey = def.key
+            chip.baseLabel = def.label
+            chip:SetScript('OnClick', function() view = def.key; offset = 0; refresh() end)
+            f.viewChips[#f.viewChips + 1] = chip
+            cx = cx + def.width + 6
+        end
+    else
+        dropdown(f,'OldKrakenOrdersView',embedded and 10 or 18,embedded and -103 or y(-42),embedded and 158 or 190,{'all','available','mine','work'},views,function() return view end,function(v) view=v; offset=0; refresh() end,{rounded=true})
+    end
     local statusLabels={all=T('Усі стани'),open=T('Шукає майстра'),assigned=T('У роботі'),delivered=T('Передано'),done=T('Виконано'),cancelled=T('Скасовано'),expired=T('Термін минув')}
-    dropdown(f,'OldKrakenOrdersStatus',embedded and 174 or 500,embedded and -107 or y(-42),embedded and 126 or 165,{'all','open','assigned','delivered','done','cancelled','expired'},statusLabels,function() return statusFilter end,function(v) statusFilter=v; offset=0; refresh() end,{rounded=true})
     local professionLabels={[0]=T('Усі професії')}; local filterIDs={0}
     for _,id in ipairs(professionIDs) do professionLabels[id]=professionNames[id]; filterIDs[#filterIDs+1]=id end
-    dropdown(f,'OldKrakenOrdersFilterProfession',embedded and 306 or 675,embedded and -107 or y(-42),embedded and 142 or 185,filterIDs,professionLabels,function() return professionFilter end,function(v) professionFilter=v; offset=0; refresh() end,{rounded=true})
+    dropdown(f,'OldKrakenOrdersFilterProfession',embedded and 458 or 675,embedded and -136 or y(-42),embedded and 212 or 185,filterIDs,professionLabels,function() return professionFilter end,function(v) professionFilter=v; offset=0; refresh() end,{rounded=true})
+    dropdown(f,'OldKrakenOrdersStatus',embedded and 678 or 500,embedded and -136 or y(-42),embedded and 212 or 165,{'all','open','assigned','delivered','done','cancelled','expired'},statusLabels,function() return statusFilter end,function(v) statusFilter=v; offset=0; refresh() end,{rounded=true})
     if embedded and OldKraken.UIStyle.Chip then
-        f.alerts = OldKraken.UIStyle.Chip(f, T('Нові: увімк.'), {dot = 'success', width = 126, height = 34, rounded = true})
-        f.alerts:SetPoint('TOPLEFT', f, 'TOPLEFT', 658, -107)
+        f.alerts = OldKraken.UIStyle.Chip(f, T('Нові: увімк.'), {dot = 'success', width = 126, height = 26, fontSize = 11, rounded = true})
+        f.alerts:SetPoint('TOPLEFT', f, 'TOPLEFT', 658, -103)
         f.alerts:SetScript('OnClick', function() local s=OldKraken.DB.settings; s.workshopOrderAlerts=s.workshopOrderAlerts==false; OldKraken:Fire('WORKSHOP_ALERT_SETTING') end)
     else
         f.alerts=button(f,T('Нові: увімк.'),235,y(-42),145,function() local s=OldKraken.DB.settings; s.workshopOrderAlerts=s.workshopOrderAlerts==false; OldKraken:Fire('WORKSHOP_ALERT_SETTING') end,nil,{rounded=true,height=34})
     end
-    button(f,T('Оновити'),embedded and 792 or 390,embedded and -107 or y(-42),embedded and 98 or 100,function() nextSync=0; chatInfo(T('Old Kraken: запит замовлень поставлено в чергу.')) end,nil,{rounded=true,height=34})
-    f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 16 or 25,embedded and -180 or y(-88)); f.empty:SetWidth(430); f.empty:SetJustifyH('LEFT'); f.empty:SetText(T('Замовлень не знайдено. Змініть фільтри або створіть замовлення.'))
+    button(f,T('Оновити'),embedded and 792 or 390,embedded and -103 or y(-42),embedded and 98 or 100,function() nextSync=0; chatInfo(T('Old Kraken: запит замовлень поставлено в чергу.')) end,nil,{rounded=true,height=embedded and 26 or 34})
+    f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 16 or 25,embedded and -196 or y(-88)); f.empty:SetWidth(430); f.empty:SetJustifyH('LEFT'); f.empty:SetText(T('Замовлень не знайдено. Змініть фільтри або створіть замовлення.'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.empty, 13) end
     if colors.mutedText then f.empty:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     f.orderRows=orderRows
-    for i=1,CARDS_PER_PAGE do
+    local function scrollList(_, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        offset = offset - (delta > 0 and 1 or -1)
+        refresh()
+    end
+    if embedded then
+        f.listScrollArea = CreateFrame('Frame', nil, f)
+        f.listScrollArea:SetSize(486, 348)
+        f.listScrollArea:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -178)
+        if type(f.listScrollArea.EnableMouseWheel) == 'function' then f.listScrollArea:EnableMouseWheel(true) end
+        f.listScrollArea:SetScript('OnMouseWheel', scrollList)
+    end
+    local rowCount = embedded and EMBEDDED_ROWS_PER_PAGE or CARDS_PER_PAGE
+    for i=1,rowCount do
         local col=(i-1)%2; local line=math.floor((i-1)/2)
-        local card=button(f,'',embedded and (col*244) or (18+col*229),embedded and (-162-line*182) or y(-80-line*142),embedded and 236 or 219,function(self) if self.entryKey then selected=self.entryKey; refresh() end end)
-        card:SetHeight(embedded and 172 or 134)
-        card.icon=card:CreateTexture(nil,'ARTWORK'); card.icon:SetPoint('TOPLEFT',card,'TOPLEFT',10,-10); card.icon:SetSize(34,34)
+        local card=button(f,'',embedded and 0 or (18+col*229),embedded and (-178-(i-1)*58) or y(-80-line*142),embedded and 486 or 219,function(self) if self.entryKey then selected=self.entryKey; refresh() end end)
+        card:SetHeight(embedded and 54 or 134)
+        if embedded then
+            if type(card.EnableMouseWheel) == 'function' then card:EnableMouseWheel(true) end
+            card:SetScript('OnMouseWheel', scrollList)
+        end
+        card.icon=card:CreateTexture(nil,'ARTWORK'); card.icon:SetPoint('TOPLEFT',card,'TOPLEFT',10,embedded and -11 or -10); card.icon:SetSize(embedded and 32 or 34,embedded and 32 or 34)
+        if embedded then
+            card.iconHover = CreateFrame('Button', nil, card)
+            card.iconHover:SetSize(36, 36)
+            card.iconHover:SetPoint('TOPLEFT', card, 'TOPLEFT', 8, -9)
+            if type(card.iconHover.EnableMouseWheel) == 'function' then card.iconHover:EnableMouseWheel(true) end
+            card.iconHover:SetScript('OnMouseWheel', scrollList)
+            card.iconHover:SetScript('OnClick', function() if card.entryKey then selected = card.entryKey; refresh() end end)
+            card.iconHover:SetScript('OnEnter', function(self)
+                if card.delete and card.delete:IsShown() and card.delete.SetAlpha then card.delete:SetAlpha(1) end
+                if card.order then showOrderItemTooltip(self, card.order, 'ANCHOR_LEFT') end
+            end)
+            card.iconHover:SetScript('OnLeave', function()
+                if card.delete and card.delete.SetAlpha then card.delete:SetAlpha(0) end
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+        end
         local function label(template,y)
             local text=card:CreateFontString(nil,'OVERLAY',template); text:SetPoint('TOPLEFT',card,'TOPLEFT',50,y); text:SetPoint('RIGHT',card,'RIGHT',-8,0); text:SetJustifyH('LEFT'); text:SetWordWrap(false); return text
         end
         card.title=label('GameFontNormal',-8); card.meta=label('GameFontHighlightSmall',embedded and -30 or -25)
-        card.title:ClearAllPoints(); card.title:SetPoint('TOPLEFT',card,'TOPLEFT',50,-8); card.title:SetPoint('RIGHT',card,'RIGHT',-30,0)
-        card.delete=CreateFrame('Button',nil,card); card.delete:SetSize(24,24); card.delete:SetPoint('TOPRIGHT',card,'TOPRIGHT',-5,-5)
+        card.title:ClearAllPoints(); card.title:SetPoint('TOPLEFT',card,'TOPLEFT',50,embedded and -9 or -8); card.title:SetPoint('RIGHT',card,'RIGHT',embedded and -158 or -30,0)
+        if embedded then
+            card.meta:ClearAllPoints(); card.meta:SetPoint('TOPLEFT',card,'TOPLEFT',50,-30); card.meta:SetPoint('RIGHT',card,'RIGHT',-158,0)
+        end
+        card.delete=CreateFrame('Button',nil,card); card.delete:SetSize(24,24); card.delete:SetPoint('TOPRIGHT',card,'TOPRIGHT',embedded and -6 or -5,embedded and -15 or -5)
         local delGlyph = card.delete:CreateTexture(nil,'ARTWORK')
         delGlyph:SetTexture('Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\IconTrash.tga')
         delGlyph:SetSize(15,15); delGlyph:SetPoint('CENTER',card.delete,'CENTER',0,0)
@@ -1109,10 +1261,26 @@ local function createWindow(parent)
         card.reward=label('GameFontHighlight',embedded and -54 or -42); card.state=label('GameFontNormal',embedded and -78 or -59)
         readableFont(card.reward,12); readableFont(card.state,12)
         if OldKraken.UIStyle.PillBadge then
-            card.statePill = OldKraken.UIStyle.PillBadge(card, T('Відкрито'), 'success', {width = 136, height = 24, fontSize = 11, bold = true, rounded = true})
-            card.statePill:SetPoint('TOPLEFT', card, 'TOPLEFT', 10, embedded and -76 or -59)
-            card.statePill.label:SetWidth(120)
+            card.statePill = OldKraken.UIStyle.PillBadge(card, T('Відкрито'), 'success', {width = embedded and 108 or 136, height = 24, fontSize = 11, bold = true, rounded = true})
+            if embedded then
+                card.statePill:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -34, -15)
+                card.statePill.label:SetWidth(96)
+            else
+                card.statePill:SetPoint('TOPLEFT', card, 'TOPLEFT', 10, -59)
+                card.statePill.label:SetWidth(120)
+            end
             card.statePill.label:SetJustifyH('CENTER')
+        end
+        if embedded then
+            card.craftDot = card:CreateTexture(nil, 'OVERLAY')
+            card.craftDot:SetSize(8, 8)
+            if card.statePill then
+                card.craftDot:SetPoint('RIGHT', card.statePill, 'LEFT', -6, 0)
+            else
+                card.craftDot:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -148, -23)
+            end
+            card.craftDot:SetColorTexture(0.41, 0.86, 0.55, 1)
+            card.craftDot:Hide()
         end
         card.offer=button(card,T('Запропонувати допомогу'),8,embedded and -140 or -104,203,function(self)
             local k=self:GetParent().entryKey
@@ -1186,38 +1354,93 @@ local function createWindow(parent)
         end)
         orderRows[i]=card
     end
-    local prevPage=button(f,'‹',embedded and 159 or 18,embedded and -534 or y(-368),44,function() offset=offset-1; refresh() end,nil,{rounded=true,height=28})
+    local pageStep = embedded and EMBEDDED_ROWS_PER_PAGE or 1
+    local prevPage=button(f,'‹',embedded and 159 or 18,embedded and -534 or y(-368),44,function() offset=offset-pageStep; refresh() end,nil,{rounded=true,height=28})
     f.page=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
     if embedded then f.page:SetPoint('CENTER',prevPage,'RIGHT',37,0); f.page:SetJustifyH('CENTER')
     else f.page:SetPoint('TOPLEFT',f,'TOPLEFT',75,y(-374)) end
-    button(f,'›',embedded and 277 or 130,embedded and -534 or y(-368),44,function() offset=offset+1; refresh() end,nil,{rounded=true,height=28})
+    button(f,'›',embedded and 277 or 130,embedded and -534 or y(-368),44,function() offset=offset+pageStep; refresh() end,nil,{rounded=true,height=28})
     local searchLabel=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); searchLabel:SetPoint('TOPLEFT',f,'TOPLEFT',205,y(-375)); searchLabel:SetText(T('Пошук'))
     if embedded then searchLabel:Hide() end
     local search=CreateFrame('EditBox',nil,f,'InputBoxTemplate'); OldKraken.UIStyle.Input(search)
-    search:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 456 or 265,embedded and -107 or y(-370)); search:SetSize(embedded and 194 or 195,embedded and 34 or 22); search:SetAutoFocus(false)
-    if embedded then search:SetTextInsets(8,8,0,0) end
+    search:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 10 or 265,embedded and -135 or y(-370)); search:SetSize(embedded and 440 or 195,embedded and 34 or 22); search:SetAutoFocus(false)
+    if embedded then search:SetTextInsets(8,26,0,0) end
+    local searchClear=CreateFrame('Button',nil,search)
+    searchClear:SetSize(22,22); searchClear:SetPoint('RIGHT',search,'RIGHT',-4,0)
+    searchClear.label=searchClear:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+    searchClear.label:SetPoint('CENTER',searchClear,'CENTER',0,0); searchClear.label:SetText('×')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(searchClear.label, 14, true) end
+    if colors.mutedText then searchClear.label:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    searchClear:SetScript('OnEnter',function(self) self.label:SetTextColor(1,1,1) end)
+    searchClear:SetScript('OnLeave',function(self) if colors.mutedText then self.label:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end end)
+    searchClear:SetScript('OnClick',function() search:SetText(''); search:ClearFocus() end)
+    searchClear:Hide()
     local searchHint=search:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
     searchHint:SetPoint('LEFT',search,'LEFT',10,0); searchHint:SetText(T('Пошук замовлення'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(searchHint, 13) end
     if colors.mutedText then searchHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     searchHint:SetShown(embedded)
+    search:SetScript('OnEditFocusGained',function() searchHint:Hide() end)
+    search:SetScript('OnEditFocusLost',function(self) searchHint:SetShown(embedded and (self:GetText() or '') == '') end)
     search:SetScript('OnTextChanged',function(self)
         local txt = self:GetText() or ''
-        searchHint:SetShown(embedded and txt == '')
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        searchClear:SetShown(embedded and txt ~= '')
+        searchHint:SetShown(embedded and not focused and txt == '')
         searchQuery=lower(txt); offset=0; refresh()
     end)
     search:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
     local detailHost = type(f.detailPanel)=='table' and f.detailPanel or f
-    local detailsHeader=detailHost:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); detailsHeader:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 516 or 495,embedded and -178 or y(-80)); detailsHeader:SetText(T('Деталі замовлення'))
-    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(detailsHeader, 15, true) end
-    if colors.brandGold then detailsHeader:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
-    local detailsScroll=CreateFrame('ScrollFrame','OldKrakenOrderDetailsScroll',f,'UIPanelScrollFrameTemplate'); detailsScroll:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 516 or 495,embedded and -206 or y(-105)); detailsScroll:SetSize(embedded and 356 or 350,embedded and 196 or 110); f.detailsScroll=detailsScroll
+    if embedded then
+        f.detailIcon = detailHost:CreateTexture(nil, 'ARTWORK')
+        f.detailIcon:SetSize(36, 36)
+        f.detailIcon:SetPoint('TOPLEFT', f, 'TOPLEFT', 514, -194)
+        f.detailIcon:Hide()
+
+        f.detailTitle = detailHost:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+        f.detailTitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -194)
+        f.detailTitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -16, 0)
+        f.detailTitle:SetJustifyH('LEFT')
+        f.detailTitle:SetWordWrap(false)
+        f.detailTitle:SetText(T('Деталі замовлення'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.detailTitle, 15, true) end
+        if colors.brandGold then f.detailTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+
+        f.detailSubtitle = detailHost:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        f.detailSubtitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -216)
+        f.detailSubtitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -16, 0)
+        f.detailSubtitle:SetJustifyH('LEFT')
+        f.detailSubtitle:SetWordWrap(false)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.detailSubtitle, 12) end
+        f.detailSubtitle:Hide()
+
+        f.detailDivider = detailHost:CreateTexture(nil, 'ARTWORK')
+        f.detailDivider:SetSize(370, 1)
+        f.detailDivider:SetPoint('TOPLEFT', f, 'TOPLEFT', 514, -238)
+        f.detailDivider:SetColorTexture(0.18, 0.22, 0.30, 0.9)
+        f.detailDivider:Hide()
+
+        f.detailItemHover = CreateFrame('Frame', nil, detailHost)
+        f.detailItemHover:SetSize(370, 38)
+        f.detailItemHover:SetPoint('TOPLEFT', f, 'TOPLEFT', 514, -194)
+        f.detailItemHover:EnableMouse(true)
+        f.detailItemHover:SetScript('OnEnter', function(self)
+            local o = selected and get(selected)
+            if o then showOrderItemTooltip(self, o, 'ANCHOR_RIGHT') end
+        end)
+        f.detailItemHover:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    else
+        local detailsHeader=detailHost:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); detailsHeader:SetPoint('TOPLEFT',f,'TOPLEFT',495,y(-80)); detailsHeader:SetText(T('Деталі замовлення'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(detailsHeader, 15, true) end
+        if colors.brandGold then detailsHeader:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+    end
+    local detailsScroll=CreateFrame('ScrollFrame','OldKrakenOrderDetailsScroll',f,'UIPanelScrollFrameTemplate'); detailsScroll:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 514 or 495,embedded and -246 or y(-105)); detailsScroll:SetSize(embedded and 366 or 350,embedded and 302 or 110); f.detailsScroll=detailsScroll
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(detailsScroll) end
-    f.detailsContent=CreateFrame('Frame',nil,detailsScroll); f.detailsContent:SetSize(embedded and 344 or 340,embedded and 196 or 110); detailsScroll:SetScrollChild(f.detailsContent)
-    f.details=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.details:SetPoint('TOPLEFT'); f.details:SetWidth(embedded and 344 or 340); f.details:SetJustifyH('LEFT'); f.details:SetJustifyV('TOP')
+    f.detailsContent=CreateFrame('Frame',nil,detailsScroll); f.detailsContent:SetSize(embedded and 354 or 340,embedded and 302 or 110); detailsScroll:SetScrollChild(f.detailsContent)
+    f.details=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.details:SetPoint('TOPLEFT'); f.details:SetWidth(embedded and 354 or 340); f.details:SetJustifyH('LEFT'); f.details:SetJustifyV('TOP')
     readableFont(f.details,14,3)
-    f.candidateTitle=detailHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); f.candidateTitle:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 516 or 495,embedded and -414 or y(-225))
-    f.candidateScroll=CreateFrame('ScrollFrame','OldKrakenOrdersCandidatesScroll',f,'UIPanelScrollFrameTemplate'); f.candidateScroll:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 516 or 495,embedded and -434 or y(-244)); f.candidateScroll:SetSize(embedded and 356 or 350,embedded and 110 or 96)
+    f.candidateTitle=detailHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); f.candidateTitle:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 514 or 495,embedded and -424 or y(-225))
+    f.candidateScroll=CreateFrame('ScrollFrame','OldKrakenOrdersCandidatesScroll',f,'UIPanelScrollFrameTemplate'); f.candidateScroll:SetPoint('TOPLEFT',f,'TOPLEFT',embedded and 514 or 495,embedded and -444 or y(-244)); f.candidateScroll:SetSize(embedded and 366 or 350,embedded and 104 or 96)
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.candidateScroll) end
     f.candidateContent=CreateFrame('Frame',nil,f.candidateScroll); f.candidateContent:SetSize(330,96); f.candidateScroll:SetScrollChild(f.candidateContent); f.candidates={}
     local previousScroll=f.candidateScroll:GetScript('OnVerticalScroll')
@@ -1232,7 +1455,7 @@ local function createWindow(parent)
     f.delivered=button(f,T('Передав'),actX+128,actY,100,function() if not selected or not intent(selected,'delivered') then showError() end end,'primary',{rounded=true,height=34})
     f.finish=button(f,T('Отримано'),actX,actY,110,function() if not selected or not ownerAction(selected,'finish') then showError() end end,'primary',{rounded=true,height=34})
     f.cancel=button(f,T('Скасувати'),actX+118,actY,110,function() if not selected or not ownerAction(selected,'cancel') then showError() end end,'danger',{rounded=true,height=34})
-    f.reopen=button(f,T('Перевідкрити'),actX,actY,120,function() confirmCardAction(selected,'reopen') end,'primary',{rounded=true,height=34})
+    f.reopen=button(f,T('Перевідкрити'),actX,actY,112,function() confirmCardAction(selected,'reopen') end,'primary',{rounded=true,height=34})
     f.masters=button(f,T('Майстри'),embedded and 778 or 735,actY,106,function()
         local o=selected and get(selected)
         if o and OldKraken.WorkshopRecipes then OldKraken.WorkshopRecipes:ShowMasters(o.itemID or 0,o.recipeID or 0) end
@@ -1243,7 +1466,7 @@ local function createWindow(parent)
         form:SetSize(900,480); form:SetPoint('TOPLEFT',parent,'TOPLEFT',0,-98); form:EnableMouse(true)
         if OldKraken.UIStyle.PanelFrame then
             form.panel = OldKraken.UIStyle.PanelFrame(form, 'buttonEdge')
-            form.panel:SetSize(900, 300)
+            form.panel:SetSize(900, 388)
             form.panel:SetPoint('TOPLEFT', form, 'TOPLEFT', 0, 0)
         end
         f.createForm=form
@@ -1260,7 +1483,9 @@ local function createWindow(parent)
         OldKraken.WorkshopRecipes:Choose(function(r,owner)
             if not nameOK(owner) or owner==identity or not professionNames[r.profession] then return end
             profession=r.profession; UIDropDownMenu_SetText(professionMenu,professionNames[profession])
-            local label=orderItemName(r.item) or recipeOutputItemName(r.recipe) or (r.product~='' and r.product or r.name)
+            local itemLabel=orderItemName(r.item)
+            if itemLabel==T('Завантаження назви…') then itemLabel=nil end
+            local label=itemLabel or recipeOutputItemName(r.recipe) or (r.product~='' and r.product or r.name)
             form.item:SetText(label); chosenRecipe={item=r.item,recipe=r.recipe,owner=owner}
             if type(form.UpdateItemIcon)=='function' then form.UpdateItemIcon() end
             saveDraft()
@@ -1269,39 +1494,321 @@ local function createWindow(parent)
     local recipeLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); recipeLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 20 or 18,formY(-420,-48)); recipeLabel:SetText(T('Рецепт'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(recipeLabel, 12) end
     if colors.mutedText then recipeLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
-    form.item=button(formHost,recipePlaceholder(),embedded and 20 or 18,formY(-438,-68),embedded and 700 or 300,chooseRecipe,nil,{rounded=true,height=34})
+    form.item=button(formHost,recipePlaceholder(),embedded and 20 or 18,formY(-438,-68),embedded and 380 or 300,chooseRecipe,nil,{rounded=true,height=34})
     form.itemIcon=form.item:CreateTexture(nil,'ARTWORK')
     form.itemIcon:SetSize(22,22); form.itemIcon:SetPoint('LEFT',form.item,'LEFT',10,0); form.itemIcon:Hide()
+    if embedded then
+        form.changeRecipeBtn = button(formHost, T('Змінити'), 408, -68, 92, chooseRecipe, nil, {rounded=true, height=34})
+        form.item:SetScript('OnEnter', function(self)
+            if chosenRecipe then showOrderItemTooltip(self, {itemID=chosenRecipe.item or 0, recipeID=chosenRecipe.recipe or 0, item=self:GetText()}, 'ANCHOR_RIGHT') end
+        end)
+        form.item:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    end
     form.UpdateItemIcon=function()
         local fs=type(form.item.GetFontString)=='function' and form.item:GetFontString()
         if chosenRecipe then
+            if embedded and type(form.changeRecipeBtn)=='table' then form.item:SetWidth(380); form.changeRecipeBtn:Show() end
             form.itemIcon:SetTexture(orderIcon({itemID=chosenRecipe.item or 0,profession=profession}))
             form.itemIcon:Show()
             if type(fs)=='table' then fs:ClearAllPoints(); fs:SetPoint('LEFT',form.item,'LEFT',38,0); fs:SetPoint('RIGHT',form.item,'RIGHT',-12,0); fs:SetJustifyH('LEFT') end
         else
+            if embedded and type(form.changeRecipeBtn)=='table' then form.item:SetWidth(480); form.changeRecipeBtn:Hide() end
             form.itemIcon:Hide()
             if type(fs)=='table' then fs:ClearAllPoints(); fs:SetPoint('CENTER',form.item,'CENTER',0,0); fs:SetJustifyH('CENTER') end
         end
+        if type(form.UpdateOrderCraftersPreview)=='function' then form.UpdateOrderCraftersPreview() end
+        if type(form.UpdateOrderPreview)=='function' then form.UpdateOrderPreview() end
     end
-    form.quantity=input(formHost,T('Кількість'),embedded and 740 or 335,formY(-420,-48),embedded and 140 or 65,'1',{height=34})
-    form.note=input(formHost,T('Коментар'),embedded and 20 or 18,formY(-475,-120),embedded and 500 or 360,'',{height=34})
-    for _,field in ipairs({form.quantity,form.note}) do field:SetScript('OnTextChanged',saveDraft) end
+    if embedded then
+        local qtyLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); qtyLabel:SetPoint('TOPLEFT',form,'TOPLEFT',20,-116); qtyLabel:SetText(T('Кількість'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(qtyLabel, 12) end
+        if colors.mutedText then qtyLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+        local function setQty(n)
+            local clamped = math.max(1, math.min(200, n))
+            form.quantity:SetText(tostring(clamped))
+        end
+        button(formHost, '−', 20, -134, 30, function() setQty((tonumber(form.quantity:GetText()) or 1) - 1) end, nil, {rounded=true, height=32})
+        form.quantity=CreateFrame('EditBox',nil,formHost,'InputBoxTemplate'); OldKraken.UIStyle.Input(form.quantity)
+        form.quantity:SetPoint('TOPLEFT',form,'TOPLEFT',54,-134); form.quantity:SetSize(48,32); form.quantity:SetAutoFocus(false); form.quantity:SetText('1'); if type(form.quantity.SetJustifyH)=='function' then form.quantity:SetJustifyH('CENTER') end
+        button(formHost, '+', 106, -134, 30, function() setQty((tonumber(form.quantity:GetText()) or 1) + 1) end, nil, {rounded=true, height=32})
+        local q5 = button(formHost, '×5', 152, -134, 40, function() setQty(5) end, nil, {rounded=true, height=32})
+        local q10 = button(formHost, '×10', 198, -134, 44, function() setQty(10) end, nil, {rounded=true, height=32})
+        if colors.mutedText then
+            local fs5 = type(q5.GetFontString)=='function' and q5:GetFontString()
+            local fs10 = type(q10.GetFontString)=='function' and q10:GetFontString()
+            if type(fs5)=='table' and fs5.SetTextColor then fs5:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+            if type(fs10)=='table' and fs10.SetTextColor then fs10:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+        end
+        form.note=input(formHost,T('Коментар'),16,-244,480,'',{height=34})
+        form.note:SetTextInsets(8,8,0,0)
+        local noteHint=form.note:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+        noteHint:SetPoint('LEFT',form.note,'LEFT',10,0); noteHint:SetText(T('Напр.: матеріали надішлю поштою або у Трейд'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(noteHint, 12) end
+        if colors.mutedText then noteHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+        form.noteHint=noteHint
+        form.note:SetScript('OnEditFocusGained',function() noteHint:Hide() end)
+        form.note:SetScript('OnEditFocusLost',function(self) noteHint:SetShown((self:GetText() or '')=='') end)
+    else
+        form.quantity=input(formHost,T('Кількість'),335,y(-420),65,'1',{height=34})
+        form.note=input(formHost,T('Коментар'),18,y(-475),360,'',{height=34})
+    end
+    for _,field in ipairs({form.quantity,form.note}) do
+        field:SetScript('OnTextChanged',function(self)
+            if self==form.note and type(form.noteHint)=='table' then
+                local focused=type(self.HasFocus)=='function' and self:HasFocus()
+                form.noteHint:SetShown(not focused and (self:GetText() or '')=='')
+            end
+            saveDraft()
+            if self==form.note then
+                if type(form.UpdateOrderNotePreview)=='function' then form.UpdateOrderNotePreview() end
+            elseif type(form.UpdateOrderPreview)=='function' then
+                form.UpdateOrderPreview()
+            end
+        end)
+    end
     local professionChoices={[0]=T('Оберіть професію')}; for id,name in pairs(professionNames) do professionChoices[id]=name end
-    professionMenu=dropdown(formHost,'OldKrakenOrderProfession',embedded and 540 or 400,formY(-492,-138),embedded and 170 or 170,professionIDs,professionChoices,function() return profession end,function(v) if profession~=v and chosenRecipe then chosenRecipe=nil; form.item:SetText(recipePlaceholder()); if type(form.UpdateItemIcon)=='function' then form.UpdateItemIcon() end end; profession=v; saveDraft() end,{rounded=true})
+    professionMenu=dropdown(formHost,'OldKrakenOrderProfession',embedded and 296 or 400,formY(-492,-134),embedded and 204 or 170,professionIDs,professionChoices,function() return profession end,function(v) if profession~=v and chosenRecipe then chosenRecipe=nil; form.item:SetText(recipePlaceholder()); if type(form.UpdateItemIcon)=='function' then form.UpdateItemIcon() end end; profession=v; saveDraft(); if type(form.UpdateOrderPreview)=='function' then form.UpdateOrderPreview() end end,{rounded=true})
     f.professionMenu=professionMenu
     f.orderForm=form
-    local profLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); profLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 540 or 400,formY(-475,-120)); profLabel:SetText(T('Професія'))
+    local profLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); profLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 296 or 400,formY(-475,-116)); profLabel:SetText(T('Професія'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(profLabel, 12) end
     if colors.mutedText then profLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     f.materialsMenu=dropdown(formHost,'OldKrakenOrderMaterials',embedded and 726 or 580,formY(-492,-138),embedded and 154 or 140,{'customer','crafter','mixed'},materialNames,function() return materials end,function(v) materials=v; saveDraft() end,{rounded=true})
-    local matLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); matLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 726 or 580,formY(-475,-120)); matLabel:SetText(T('Ресурси'))
+    local matLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); matLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 20 or 580,formY(-475,-182)); matLabel:SetText(T('Ресурси'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(matLabel, 12) end
     if colors.mutedText then matLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     f.deadlineMenu=dropdown(formHost,'OldKrakenOrderDeadline',embedded and 20 or 18,formY(-550,-212),160,{3600,21600,86400,604800},deadlineNames,function() return deadline end,function(v) deadline=v; saveDraft() end,{rounded=true})
-    local dueLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); dueLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 20 or 18,formY(-533,-194)); dueLabel:SetText(T('Термін'))
+    local dueLabel=formHost:CreateFontString(nil,'OVERLAY','GameFontNormalSmall'); dueLabel:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 270 or 18,formY(-533,-182)); dueLabel:SetText(T('Термін'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(dueLabel, 12) end
     if colors.mutedText then dueLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
-    button(formHost,T('Опублікувати'),embedded and 700 or 650,formY(-548,-212),180,function()
+    if embedded and OldKraken.UIStyle.Chip then
+        f.materialsMenu:Hide()
+        f.deadlineMenu:Hide()
+        form.resChips = {}
+        local resDefs = {
+            {key='customer', label=T(materialNames.customer), width=84},
+            {key='crafter', label=T(materialNames.crafter), width=72},
+            {key='mixed', label=T(materialNames.mixed), width=68},
+        }
+        local rx = 20
+        for _, def in ipairs(resDefs) do
+            local chip = OldKraken.UIStyle.Chip(formHost, def.label, {width=def.width, height=28, fontSize=11, rounded=true, center=true, selStyle=true, active=(materials==def.key)})
+            chip:SetPoint('TOPLEFT', form, 'TOPLEFT', rx, -200)
+            chip.resKey = def.key
+            chip:SetScript('OnClick', function() materials = def.key; saveDraft(); if type(form.UpdateOrderPreview)=='function' then form.UpdateOrderPreview() end end)
+            form.resChips[#form.resChips + 1] = chip
+            rx = rx + def.width + 4
+        end
+        form.dlChips = {}
+        local dlDefs = {
+            {key=3600, label=T('1 год'), width=50},
+            {key=21600, label=T('6 год'), width=50},
+            {key=86400, label=T('Доба'), width=52},
+            {key=604800, label=T('Тиждень'), width=66},
+        }
+        local dx = 270
+        for _, def in ipairs(dlDefs) do
+            local chip = OldKraken.UIStyle.Chip(formHost, def.label, {width=def.width, height=28, fontSize=11, rounded=true, center=true, selStyle=true, active=(deadline==def.key)})
+            chip:SetPoint('TOPLEFT', form, 'TOPLEFT', dx, -200)
+            chip.dlKey = def.key
+            chip:SetScript('OnClick', function() deadline = def.key; saveDraft(); if type(form.UpdateOrderPreview)=='function' then form.UpdateOrderPreview() end end)
+            form.dlChips[#form.dlChips + 1] = chip
+            dx = dx + def.width + 4
+        end
+    end
+    if embedded and OldKraken.UIStyle.PanelFrame then
+        form.previewPanel = OldKraken.UIStyle.PanelFrame(formHost, 'panelEdge')
+        form.previewPanel:SetSize(356, 250)
+        form.previewPanel:SetPoint('TOPLEFT', form, 'TOPLEFT', 524, -48)
+
+        local pTitle = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        pTitle:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -12)
+        pTitle:SetText(T('Попередній перегляд'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(pTitle, 13, true) end
+        if colors.brandGold then pTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+
+        form.previewCrafters = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        form.previewCrafters:SetPoint('TOPRIGHT', form.previewPanel, 'TOPRIGHT', -14, -13)
+        form.previewCrafters:SetJustifyH('RIGHT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(form.previewCrafters, 11) end
+
+        form.previewIcon = form.previewPanel:CreateTexture(nil, 'ARTWORK')
+        form.previewIcon:SetSize(36, 36)
+        form.previewIcon:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -40)
+        form.previewIcon:Hide()
+
+        form.previewItemHover = CreateFrame('Frame', nil, form.previewPanel)
+        form.previewItemHover:SetSize(328, 38)
+        form.previewItemHover:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -40)
+        form.previewItemHover:EnableMouse(true)
+        form.previewItemHover:SetScript('OnEnter', function(self)
+            if chosenRecipe then showOrderItemTooltip(self, {itemID=chosenRecipe.item or 0, recipeID=chosenRecipe.recipe or 0, item=form.item:GetText()}, 'ANCHOR_RIGHT') end
+        end)
+        form.previewItemHover:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        form.previewItemHover:Hide()
+
+        form.previewItemTitle = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        form.previewItemTitle:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 58, -42)
+        form.previewItemTitle:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+        form.previewItemTitle:SetJustifyH('LEFT')
+        form.previewItemTitle:SetWordWrap(false)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(form.previewItemTitle, 13, true) end
+
+        form.previewMeta = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        form.previewMeta:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 58, -60)
+        form.previewMeta:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+        form.previewMeta:SetJustifyH('LEFT')
+        form.previewMeta:SetWordWrap(false)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(form.previewMeta, 11) end
+        if colors.mutedText then form.previewMeta:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+
+        local pDiv = form.previewPanel:CreateTexture(nil, 'ARTWORK')
+        pDiv:SetSize(328, 1)
+        pDiv:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -86)
+        pDiv:SetColorTexture(0.18, 0.22, 0.30, 0.9)
+
+        local pReagHdr = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        pReagHdr:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -96)
+        pReagHdr:SetText(T('Необхідні реагенти'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(pReagHdr, 11) end
+        if colors.mutedText then pReagHdr:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+
+        form.previewReagents = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        form.previewReagents:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -116)
+        form.previewReagents:SetWidth(328)
+        if type(form.previewReagents.SetHeight) == 'function' then form.previewReagents:SetHeight(86) end
+        form.previewReagents:SetJustifyH('LEFT')
+        form.previewReagents:SetJustifyV('TOP')
+        form.previewReagents:SetWordWrap(true)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(form.previewReagents, 12) end
+
+        form.previewReagentRows = {}
+        for rIdx = 1, 5 do
+            local rRow = CreateFrame('Frame', nil, form.previewPanel)
+            rRow:SetSize(328, 20)
+            rRow:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -114 - (rIdx - 1) * 22)
+            rRow:EnableMouse(true)
+            rRow.text = rRow:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            rRow.text:SetAllPoints(rRow)
+            rRow.text:SetJustifyH('LEFT')
+            rRow.text:SetWordWrap(false)
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rRow.text, 12) end
+            rRow:SetScript('OnEnter', function(self)
+                if self.itemID then showOrderItemTooltip(self, {itemID=self.itemID, recipeID=0}, 'ANCHOR_RIGHT') end
+            end)
+            rRow:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+            rRow:Hide()
+            form.previewReagentRows[rIdx] = rRow
+        end
+
+        form.previewNote = form.previewPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        form.previewNote:SetPoint('BOTTOMLEFT', form.previewPanel, 'BOTTOMLEFT', 14, 14)
+        form.previewNote:SetWidth(328)
+        form.previewNote:SetJustifyH('LEFT')
+        form.previewNote:SetWordWrap(true)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(form.previewNote, 11) end
+        if colors.brandGold then form.previewNote:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+
+        form.UpdateOrderNotePreview = function()
+            local noteTxt = (form.note:GetText() or ''):match('^%s*(.-)%s*$')
+            form.previewNote:SetText(noteTxt ~= '' and (T('Коментар: ') .. noteTxt) or '')
+        end
+
+        form.UpdateOrderCraftersPreview = function()
+            if chosenRecipe then
+                local masters = OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes:FindMasters(chosenRecipe.item or 0, chosenRecipe.recipe or 0) or {}
+                local online = rosterPresentation()
+                local onCount = 0
+                for _, m in ipairs(masters) do if online[m.name] then onCount = onCount + 1 end end
+                form.previewCrafters:SetText(#masters > 0 and ('|cff69dc8c' .. #masters .. T(' майстр. · ') .. onCount .. T(' онлайн|r')) or '')
+            else
+                form.previewCrafters:SetText('')
+            end
+        end
+
+        form.UpdateOrderPreview = function()
+            for _, chip in ipairs(form.resChips or {}) do
+                if chip.SetActive then chip:SetActive(materials == chip.resKey) end
+            end
+            for _, chip in ipairs(form.dlChips or {}) do
+                if chip.SetActive then chip:SetActive(deadline == chip.dlKey) end
+            end
+            local qty = tonumber(form.quantity:GetText()) or 1
+            if qty < 1 then qty = 1 elseif qty > 200 then qty = 200 end
+            local profText = professionNames[profession] or T('Оберіть професію')
+            local matText = materialNames[materials] and T(materialNames[materials]) or ''
+            local dlText = deadlineNames[deadline] and T(deadlineNames[deadline]) or ''
+            form.previewMeta:SetText(profText .. ' · ' .. matText .. ' · ' .. dlText)
+            for _, rRow in ipairs(form.previewReagentRows or {}) do rRow.itemID = nil; rRow:Hide() end
+            if chosenRecipe then
+                form.previewIcon:SetTexture(orderIcon({itemID=chosenRecipe.item or 0, profession=profession}))
+                form.previewIcon:Show()
+                if type(form.previewItemHover)=='table' then form.previewItemHover:Show() end
+                form.previewItemTitle:ClearAllPoints()
+                form.previewItemTitle:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 58, -42)
+                form.previewItemTitle:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+                form.previewMeta:ClearAllPoints()
+                form.previewMeta:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 58, -60)
+                form.previewMeta:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+                form.previewItemTitle:SetText((form.item:GetText() or '') .. ' ×' .. tostring(qty))
+                pReagHdr:Show()
+                form.previewReagents:ClearAllPoints()
+                form.previewReagents:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -116)
+                local reqs = materialRequirements({recipeID=chosenRecipe.recipe or 0, quantity=qty})
+                if reqs then
+                    local entries = {}
+                    for id, cnt in pairs(reqs) do
+                        local lbl = OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes.ItemLabel and OldKraken.WorkshopRecipes:ItemLabel(id) or ('Item #' .. id)
+                        entries[#entries + 1] = {id = id, text = lbl .. ' |cffe0b052×' .. tostring(cnt) .. '|r'}
+                    end
+                    table.sort(entries, function(a, b) return a.text < b.text end)
+                    form.previewReagents:SetText('')
+                    local maxRows = #form.previewReagentRows
+                    for rIdx = 1, math.min(maxRows, #entries) do
+                        local rRow = form.previewReagentRows[rIdx]
+                        if rIdx == maxRows and #entries > maxRows then
+                            rRow.itemID = nil
+                            rRow.text:SetText('|cff9aa5b1+' .. tostring(#entries - maxRows + 1) .. ' ...|r')
+                        else
+                            rRow.itemID = entries[rIdx].id
+                            rRow.text:SetText(entries[rIdx].text)
+                        end
+                        rRow:Show()
+                    end
+                else
+                    form.previewReagents:SetText('|cff9aa5b1' .. T('Реагенти зʼявляться після завантаження даних рецепта у грі.') .. '|r')
+                end
+            else
+                form.previewIcon:Hide()
+                if type(form.previewItemHover)=='table' then form.previewItemHover:Hide() end
+                form.previewItemTitle:ClearAllPoints()
+                form.previewItemTitle:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -42)
+                form.previewItemTitle:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+                form.previewMeta:ClearAllPoints()
+                form.previewMeta:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -60)
+                form.previewMeta:SetPoint('RIGHT', form.previewPanel, 'RIGHT', -14, 0)
+                form.previewItemTitle:SetText(T('Оберіть рецепт для перегляду'))
+                form.previewCrafters:SetText('')
+                pReagHdr:Hide()
+                form.previewReagents:ClearAllPoints()
+                form.previewReagents:SetPoint('TOPLEFT', form.previewPanel, 'TOPLEFT', 14, -98)
+                form.previewReagents:SetText('|cff7c8799' .. T('Коли оберете рецепт, тут зʼявляться реагенти та кількість майстрів у гільдії.') .. '|r')
+            end
+            form.UpdateOrderNotePreview()
+        end
+        form.UpdateOrderCraftersPreview()
+        form.UpdateOrderPreview()
+    end
+    if embedded then
+        local footerDiv = formHost:CreateTexture(nil, 'ARTWORK')
+        footerDiv:SetSize(860, 1)
+        footerDiv:SetPoint('TOPLEFT', form, 'TOPLEFT', 20, -314)
+        footerDiv:SetColorTexture(0.18, 0.22, 0.30, 0.9)
+        button(formHost, T('Скасувати'), 586, -330, 120, function()
+            if OldKraken.Workshop then OldKraken.Workshop:Show('orders') end
+        end, nil, {rounded=true, height=38})
+    end
+    button(formHost,T('Опублікувати'),embedded and 718 or 650,formY(-548,-330),embedded and 162 or 180,function()
         if not professionNames[profession] then chatError(T('Old Kraken: оберіть професію або рецепт.')); return end
         if not chosenRecipe or form.item:GetText()==recipePlaceholder() or form.item:GetText()=='' then chatError(T('Old Kraken: оберіть рецепт для замовлення.')); return end
         if chosenRecipe and chosenRecipe.owner==identity then chatError(T('Old Kraken: для замовлення оберіть рецепт іншого майстра.')); return end
@@ -1311,7 +1818,7 @@ local function createWindow(parent)
             chatInfo(T('Old Kraken: замовлення збережено та поставлено в чергу.'))
         else showError() end
     end,'primary',{rounded=true,height=38})
-    local note=formHost:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); note:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 20 or 18,formY(-603,-264)); note:SetText(T('|cffffc36bВажливо:|r передачу реагентів і готової речі гравці виконують у грі самостійно (обмін або пошта).'))
+    local note=formHost:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); note:SetPoint('TOPLEFT',form,'TOPLEFT',embedded and 20 or 18,formY(-603,-336)); if embedded then note:SetWidth(540); note:SetJustifyH('LEFT'); note:SetWordWrap(true) end; note:SetText(T('|cffffc36bВажливо:|r передачу реагентів і готової речі гравці виконують у грі самостійно (обмін або пошта).'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(note, 13) end
     note:SetTextColor(0.95, 0.88, 0.72)
     f:HookScript('OnShow',refresh)
@@ -1400,8 +1907,8 @@ end
 function Orders:ShowCreatePanel(show)
     if window and window.createForm then window.createForm:SetShown(show) end
 end
-OldKraken:On('WORKSHOP_RECIPES_CHANGED',changed)
-OldKraken:On('WORKSHOP_INDEX_CHANGED',changed)
+OldKraken:On('WORKSHOP_RECIPES_CHANGED',function() changed(); refreshCraftersPreview() end)
+OldKraken:On('WORKSHOP_INDEX_CHANGED',function() changed(); refreshCraftersPreview() end)
 
 OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED',changed)
 OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',changed)

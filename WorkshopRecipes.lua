@@ -25,6 +25,7 @@ local selectedType, lastTypeContextKey = 'all', ''
 local typeCache, itemDataRevision, typeScanJob = {}, 0, nil
 local availableTypeCache = { rev = -1, itemRev = -1, key = '', list = {'all'}, set = {all = true} }
 local restoringView=false
+local exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
 local resultQuery
 local tabStates={}
 local recipeChanged=false
@@ -83,9 +84,18 @@ local function myName()
     if safeText(a,1,128) then return a end
 end
 local changedPending=false
+local renderDataRevision,mastersDataRevision=0,0
+local recipesCache,mastersCache=nil,nil
 local function changed(reason)
+    renderDataRevision=renderDataRevision+1
+    if reason~='itemData' and reason~='typeScan' and reason~='addCached' and reason~='search' then
+        mastersDataRevision=mastersDataRevision+1
+    end
     if OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function' then
         OldKraken:PerfRecord('wk.recipes.chg.'..(reason or 'other'), 0)
+    end
+    if tab=='masters' and not selectRecipe and (reason=='itemData' or reason=='typeScan' or reason=='addCached') then
+        return
     end
     if changedPending then
         if OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function' then
@@ -156,6 +166,7 @@ local function connect()
     if type(scope.pendingRecipes[name])~='table' then scope.pendingRecipes[name]={} end
     pendingLearned,learnAttempts,learnWarned=scope.pendingRecipes[name],{},{}
     activeQuery,sendQueue,lastIncoming,resultSet,forgetChecks,lastScanProfession=nil,{}, {}, {}, {},nil
+    recipesCache,mastersCache=nil,nil
     local removals=type(scope.pendingProfessionRemovals)=='table' and scope.pendingProfessionRemovals[name]
     if type(removals)=='table' and type(Recipes.ForgetProfession)=='function' then
         for profession in pairs(removals) do Recipes:ForgetProfession(profession,name,k) end
@@ -532,6 +543,7 @@ end
 local function addCached(query,filter,professionFilter)
     resultQuery=query
     resultSet={}
+    renderDataRevision=renderDataRevision+1
     local limit=(query=='' or query:match('^prof:%d+$')) and 5000 or 500
     local found=0
     local job={}; searchJob=job
@@ -671,7 +683,12 @@ local lastSpellsCatalogScan=-60
 local events=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE','TRADE_SKILL_SHOW','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED','TRADE_SKILL_CLOSE','NEW_RECIPE_LEARNED','SPELLS_CHANGED','SKILL_LINES_CHANGED','LEARNED_SPELL_IN_SKILL_LINE'}) do pcall(events.RegisterEvent,events,event) end
 events:SetScript('OnEvent',function(_,event,recipeID)
-    if event=='PLAYER_LOGIN' or event=='PLAYER_GUILD_UPDATE' or event=='GUILD_ROSTER_UPDATE' then connect()
+    if event=='PLAYER_LOGIN' or event=='PLAYER_GUILD_UPDATE' or event=='GUILD_ROSTER_UPDATE' then
+        if event=='GUILD_ROSTER_UPDATE' then
+            renderDataRevision=renderDataRevision+1
+            mastersDataRevision=mastersDataRevision+1
+        end
+        connect()
     elseif event=='NEW_RECIPE_LEARNED' then
         connect()
         if active and integer(recipeID,1,100000000) then
@@ -1133,7 +1150,7 @@ local function resizeInfo()
             mastersHeight=mastersHeight+(frame.detailExtraMasters:GetStringHeight() or 14)+4
         end
         local reagents=frame.embedded and (frame.detailReagents:GetStringHeight()+rowsHeight+24) or 0
-        frame.infoContent:SetHeight(math.max(frame.embedded and 262 or 110,frame.detailInfo:GetStringHeight()+mastersHeight+reagents+8))
+        frame.infoContent:SetHeight(math.max(frame.embedded and 250 or 110,frame.detailInfo:GetStringHeight()+mastersHeight+reagents+8))
     end
 end
 local function renderBody()
@@ -1143,10 +1160,12 @@ local function renderBody()
     local function hideReagentRows()
         for _,row in ipairs(frame.reagentRows or {}) do row.itemID=nil; row:Hide() end
     end
-    local filter=textFilter(frame.query:GetText())
+    local filter=exactMasterQuery or textFilter(frame.query:GetText())
+    if frame.queryClear then frame.queryClear:SetShown((frame.query:GetText() or '') ~= '') end
     if frame.queryHint then
         frame.queryHint:SetText(mastersView and T('Пошук майстра за ім’ям') or T('Пошук рецепта або предмета'))
-        frame.queryHint:SetShown((frame.query:GetText() or '') == '')
+        local focused = type(frame.query.HasFocus) == 'function' and frame.query:HasFocus()
+        frame.queryHint:SetShown(not focused and (frame.query:GetText() or '') == '')
     end
     if OldKraken.BindGuildTitle then OldKraken.BindGuildTitle(frame, professionContext and professionNames[professionContext] or T('Пошук рецептів')) end
     frame.searchLabel:SetText(selectRecipe and T('Фільтр за професією') or (mastersView and T('Пошук майстра за ім’ям') or T('Пошук рецепта або предмета')))
@@ -1159,7 +1178,7 @@ local function renderBody()
     frame.recipeTab.activeBar:SetShown(not frame.embedded and professionContext~=nil and tab=='recipes' and not selectRecipe)
     frame.masterTab.activeBar:SetShown(not frame.embedded and professionContext~=nil and tab=='masters' and not selectRecipe)
     if frame.embedded and OldKraken.Workshop then OldKraken.Workshop:UpdateTabs() end
-    if frame.embedded then frame.context:SetText(selectRecipe and T('Оберіть рецепт для замовлення') or (professionContext and professionNames[professionContext] or (mastersView and T('Усі професії') or T('Усі рецепти')))) end
+    if frame.embedded then frame.context:SetText(selectRecipe and T('Оберіть рецепт для замовлення') or (professionContext and professionNames[professionContext] or (mastersView and T('Усі професії') or (exactMasterLabel and (T('Майстри: ')..exactMasterLabel) or T('Усі рецепти'))))) end
     frame.masterRecipes:SetShown(mastersView and selectedMaster~=nil)
     frame.cancelPick:SetShown(selectRecipe~=nil)
     frame.pickProfession:SetShown(selectRecipe~=nil)
@@ -1202,43 +1221,49 @@ local function renderBody()
     end
     local perf=OldKraken.perfEnabled and type(debugprofilestop)=='function' and type(OldKraken.PerfRecord)=='function'
     if mastersView then
-        local tCollect=perf and debugprofilestop() or nil
-        local masters={}
-        local workshop=OldKraken.Workshop
-        if workshop then
-            if type(workshop.GetAllProfessionMasters)=='function' then
-                masters=workshop:GetAllProfessionMasters(professionContext or professionNames)
-            else
-                for id in pairs(professionNames) do
-                    if not professionContext or professionContext==id then
-                        for _,entry in ipairs(workshop:GetProfessionMasters(id)) do entry.profession=id; masters[#masters+1]=entry end
+        local mKey=table.concat({tostring(mastersDataRevision),tostring(indexRevision),tostring(professionContext or ''),tostring(viewOwner or ''),tostring(mastersOnline==true),tostring(filter or '')},'\001')
+        if mastersCache and mastersCache.key==mKey then
+            list=mastersCache.list
+        else
+            local tCollect=perf and debugprofilestop() or nil
+            local masters={}
+            local workshop=OldKraken.Workshop
+            if workshop then
+                if type(workshop.GetAllProfessionMasters)=='function' then
+                    masters=workshop:GetAllProfessionMasters(professionContext or professionNames)
+                else
+                    for id in pairs(professionNames) do
+                        if not professionContext or professionContext==id then
+                            for _,entry in ipairs(workshop:GetProfessionMasters(id)) do entry.profession=id; masters[#masters+1]=entry end
+                        end
                     end
                 end
             end
+            for _,entry in ipairs(masters) do
+                if (not viewOwner or entry.name==viewOwner) and (not mastersOnline or entry.name==identity or online[entry.name]==true)
+                    and (filter=='' or lower(entry.name):find(filter,1,true)) then list[#list+1]=entry end
+            end
+            if tCollect then OldKraken:PerfRecord('wk.recipes.masters.collect', debugprofilestop() - tCollect, #masters) end
+            local tCount=perf and debugprofilestop() or nil
+            local hasRecipes={}
+            for _,entry in ipairs(list) do
+                local k=entry.name..'\001'..(entry.profession or 0)
+                if hasRecipes[k]==nil then hasRecipes[k]=countCachedMasterRecipes(entry.name,entry.profession)>0 end
+            end
+            if tCount then OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list) end
+            local tSort=perf and debugprofilestop() or nil
+            table.sort(list,function(a,b)
+                local aOnline=a.name==identity or online[a.name]==true; local bOnline=b.name==identity or online[b.name]==true
+                if aOnline~=bOnline then return aOnline end
+                local aHas=hasRecipes[a.name..'\001'..(a.profession or 0)]==true
+                local bHas=hasRecipes[b.name..'\001'..(b.profession or 0)]==true
+                if aHas~=bHas then return aHas end
+                if a.name~=b.name then return a.name<b.name end
+                return (professionNames[a.profession] or '')<(professionNames[b.profession] or '')
+            end)
+            if tSort then OldKraken:PerfRecord('wk.recipes.masters.sort', debugprofilestop() - tSort, #list) end
+            mastersCache={key=mKey,list=list}
         end
-        for _,entry in ipairs(masters) do
-            if (not viewOwner or entry.name==viewOwner) and (not mastersOnline or entry.name==identity or online[entry.name]==true)
-                and (filter=='' or lower(entry.name):find(filter,1,true)) then list[#list+1]=entry end
-        end
-        if tCollect then OldKraken:PerfRecord('wk.recipes.masters.collect', debugprofilestop() - tCollect, #masters) end
-        local tCount=perf and debugprofilestop() or nil
-        local hasRecipes={}
-        for _,entry in ipairs(list) do
-            local k=entry.name..'\001'..(entry.profession or 0)
-            if hasRecipes[k]==nil then hasRecipes[k]=countCachedMasterRecipes(entry.name,entry.profession)>0 end
-        end
-        if tCount then OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list) end
-        local tSort=perf and debugprofilestop() or nil
-        table.sort(list,function(a,b)
-            local aOnline=a.name==identity or online[a.name]==true; local bOnline=b.name==identity or online[b.name]==true
-            if aOnline~=bOnline then return aOnline end
-            local aHas=hasRecipes[a.name..'\001'..(a.profession or 0)]==true
-            local bHas=hasRecipes[b.name..'\001'..(b.profession or 0)]==true
-            if aHas~=bHas then return aHas end
-            if a.name~=b.name then return a.name<b.name end
-            return (professionNames[a.profession] or '')<(professionNames[b.profession] or '')
-        end)
-        if tSort then OldKraken:PerfRecord('wk.recipes.masters.sort', debugprofilestop() - tSort, #list) end
         offset=math.max(0,math.min(offset,math.max(0,math.ceil(#list/PAGE_SIZE)-1)))
         frame.page:SetText((offset+1)..' / '..math.max(1,math.ceil(#list/PAGE_SIZE)))
         frame.count:SetText(T('Майстрів: ')..#list..T(' · рівень і дата за останніми доступними даними'))
@@ -1264,7 +1289,13 @@ local function renderBody()
         local tDetail=perf and debugprofilestop() or nil
         frame.detailIcon:SetShown(selectedMaster~=nil); frame.order:Hide()
         hideDetailMasterRows()
-        frame.whisper:SetShown(selectedMaster~=nil and selectedMaster.name~=identity and online[selectedMaster.name]==true)
+        local showWhisper = selectedMaster~=nil and selectedMaster.name~=identity and online[selectedMaster.name]==true
+        frame.whisper:SetShown(showWhisper)
+        if frame.masterRecipes and frame.embedded then
+            frame.masterRecipes:ClearAllPoints()
+            frame.masterRecipes:SetPoint('TOPLEFT', frame, 'TOPLEFT', showWhisper and 658 or 514, -460)
+            frame.masterRecipes:SetWidth(showWhisper and 226 or 370)
+        end
         if selectedMaster then
             local _,icon=OldKraken.Workshop:ProfessionInfo(selectedMaster.profession)
             frame.detailIcon:SetTexture(icon); frame.detailTitle:SetText(playerLabel(selectedMaster.name,classes))
@@ -1283,37 +1314,45 @@ local function renderBody()
         if tDetail then OldKraken:PerfRecord('wk.recipes.masters.detail', debugprofilestop() - tDetail) end
         return
     end
-    local tFilter=perf and debugprofilestop() or nil
-    local filterScanned=0
-    local list,grouped,groupCounts={},{},{}
-    local byRecipe=not selectRecipe and not viewOwner and not (filter and (filter:find('^item:') or filter:find('^recipe:')))
-    for _,entry in pairs(resultSet) do
-        if perf then filterScanned=filterScanned+1 end
-        if validRecord(entry.record) and (not viewOwner or entry.owner==viewOwner) and (not professionContext or entry.record.profession==professionContext)
-            and (not selectRecipe or ((pickerProfession==0 or entry.record.profession==pickerProfession) and OldKraken.WorkshopOrders and OldKraken.WorkshopOrders:SupportsProfession(entry.record.profession)))
-            and not isBindOnPickup(entry.record)
-            and (not showTypeFilter or selectedType=='all' or matchesRecipeType(classifyRecipe(entry.record),selectedType))
-            and (selectRecipe or viewOwner or not mastersOnline or entry.owner==identity or online[entry.owner]==true)
-            and matchesFilter(entry.record,filter) then
-            if byRecipe then
-                local id=entry.record.recipe; local old=grouped[id]
-                groupCounts[id]=(groupCounts[id] or 0)+1
-                local other=entry.owner~=identity
-                local oldOther=old and old.owner~=identity
-                if not old or (other and not oldOther) or (other==oldOther and ((online[entry.owner] and not online[old.owner]) or ((online[entry.owner] and true or false)==(online[old.owner] and true or false) and entry.record.seen>old.record.seen))) then grouped[id]=entry end
-            else list[#list+1]=entry end
+    local byRecipe=not viewOwner and not (filter and (filter:find('^item:') or filter:find('^recipe:')))
+    local rKey=table.concat({tostring(renderDataRevision),tostring(indexRevision),tostring(viewOwner or ''),tostring(professionContext or ''),tostring(selectRecipe~=nil),tostring(pickerProfession or 0),tostring(showTypeFilter and selectedType or 'none'),tostring(mastersOnline==true),tostring(filter or '')},'\001')
+    local groupCounts
+    if recipesCache and recipesCache.key==rKey then
+        list,groupCounts,byRecipe=recipesCache.list,recipesCache.groupCounts,recipesCache.byRecipe
+    else
+        local tFilter=perf and debugprofilestop() or nil
+        local filterScanned=0
+        local grouped={}
+        groupCounts={}
+        for _,entry in pairs(resultSet) do
+            if perf then filterScanned=filterScanned+1 end
+            if validRecord(entry.record) and (not viewOwner or entry.owner==viewOwner) and (not professionContext or entry.record.profession==professionContext)
+                and (not selectRecipe or (entry.owner~=identity and (pickerProfession==0 or entry.record.profession==pickerProfession) and OldKraken.WorkshopOrders and OldKraken.WorkshopOrders:SupportsProfession(entry.record.profession)))
+                and not isBindOnPickup(entry.record)
+                and (not showTypeFilter or selectedType=='all' or matchesRecipeType(classifyRecipe(entry.record),selectedType))
+                and (selectRecipe or viewOwner or not mastersOnline or entry.owner==identity or online[entry.owner]==true)
+                and matchesFilter(entry.record,filter) then
+                if byRecipe then
+                    local id=entry.record.recipe; local old=grouped[id]
+                    groupCounts[id]=(groupCounts[id] or 0)+1
+                    local other=entry.owner~=identity
+                    local oldOther=old and old.owner~=identity
+                    if not old or (other and not oldOther) or (other==oldOther and ((online[entry.owner] and not online[old.owner]) or ((online[entry.owner] and true or false)==(online[old.owner] and true or false) and entry.record.seen>old.record.seen))) then grouped[id]=entry end
+                else list[#list+1]=entry end
+            end
         end
+        if byRecipe then for _,entry in pairs(grouped) do list[#list+1]=entry end end
+        if tFilter then OldKraken:PerfRecord('wk.recipes.render.filter', debugprofilestop() - tFilter, filterScanned) end
+        local tSort=perf and debugprofilestop() or nil
+        local sortNames={}
+        for i=1,#list do
+            local entry=list[i]
+            sortNames[entry]=displayRecipeName(entry.record)
+        end
+        table.sort(list,function(a,b) local an,bn=sortNames[a],sortNames[b]; if an~=bn then return an<bn end return a.owner<b.owner end)
+        if tSort then OldKraken:PerfRecord('wk.recipes.render.sort', debugprofilestop() - tSort, #list) end
+        recipesCache={key=rKey,list=list,groupCounts=groupCounts,byRecipe=byRecipe}
     end
-    if byRecipe then for _,entry in pairs(grouped) do list[#list+1]=entry end end
-    if tFilter then OldKraken:PerfRecord('wk.recipes.render.filter', debugprofilestop() - tFilter, filterScanned) end
-    local tSort=perf and debugprofilestop() or nil
-    local sortNames={}
-    for i=1,#list do
-        local entry=list[i]
-        sortNames[entry]=displayRecipeName(entry.record)
-    end
-    table.sort(list,function(a,b) local an,bn=sortNames[a],sortNames[b]; if an~=bn then return an<bn end return a.owner<b.owner end)
-    if tSort then OldKraken:PerfRecord('wk.recipes.render.sort', debugprofilestop() - tSort, #list) end
     offset=math.max(0,math.min(offset,math.max(0,math.ceil(#list/PAGE_SIZE)-1)))
     frame.page:SetText((offset+1)..' / '..math.max(1,math.ceil(#list/PAGE_SIZE)))
     frame.count:SetText(T('Знайдено: ')..#list..T(' · результати можуть бути застарілими або неповними'))
@@ -1383,7 +1422,7 @@ local function renderBody()
         if showOrder then
             frame.order:ClearAllPoints()
             if frame.embedded then
-                frame.order:SetPoint('TOPLEFT',frame,'TOPLEFT',showWhisper and 658 or 514,-474)
+                frame.order:SetPoint('TOPLEFT',frame,'TOPLEFT',showWhisper and 658 or 514,-460)
                 frame.order:SetWidth(showWhisper and 226 or 370)
             else
                 frame.order:SetPoint('TOPLEFT',frame,'TOPLEFT',showWhisper and 570 or 450,-410)
@@ -1507,6 +1546,7 @@ local function switchTab(nextTab)
             if master.name==name then master.profession=profession; selectedMaster=master; break end
         end
     end
+    exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
     restoringView=true; frame.query:SetText(saved.query or ''); restoringView=false
     if nextTab=='recipes' and not professionContext then addCached('',textFilter(saved.query)) end
     render()
@@ -1537,7 +1577,7 @@ local function createWindow(parent)
             f.filterPanel:SetSize(900, 52)
             f.filterPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -52)
             f.detailPanel = OldKraken.UIStyle.PanelFrame(f, 'buttonEdge')
-            f.detailPanel:SetSize(402, 398)
+            f.detailPanel:SetSize(402, 378)
             f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 498, -126)
         end
         f.context=f:CreateFontString(nil,'OVERLAY','GameFontNormal')
@@ -1552,16 +1592,39 @@ local function createWindow(parent)
         item.activeBar:SetColorTexture(unpack(OldKraken.UIStyle.Colors.brandGold))
     end
     f.query=CreateFrame('EditBox',nil,f,'InputBoxTemplate'); OldKraken.UIStyle.Input(f.query)
-    f.query:SetSize(300,34); f.query:SetPoint('TOPLEFT',f,'TOPLEFT',24,-74); f.query:SetAutoFocus(false); f.query:SetTextInsets(8,8,0,0)
+    f.query:SetSize(300,34); f.query:SetPoint('TOPLEFT',f,'TOPLEFT',24,-74); f.query:SetAutoFocus(false); f.query:SetTextInsets(8,26,0,0)
     f.query:SetText('')
+    f.queryClear=CreateFrame('Button',nil,f.query)
+    f.queryClear:SetSize(22,22); f.queryClear:SetPoint('RIGHT',f.query,'RIGHT',-4,0)
+    f.queryClear.label=f.queryClear:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+    f.queryClear.label:SetPoint('CENTER',f.queryClear,'CENTER',0,0); f.queryClear.label:SetText('×')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.queryClear.label, 14, true) end
+    if colors.mutedText then f.queryClear.label:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    f.queryClear:SetScript('OnEnter',function(self) self.label:SetTextColor(1,1,1) end)
+    f.queryClear:SetScript('OnLeave',function(self) if colors.mutedText then self.label:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end end)
+    f.queryClear:SetScript('OnClick',function()
+        exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
+        f.query:SetText(''); f.query:ClearFocus()
+    end)
+    f.queryClear:Hide()
     f.queryHint=f.query:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
     f.queryHint:SetPoint('LEFT',f.query,'LEFT',10,0); f.queryHint:SetText(T('Пошук рецепта або предмета'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.queryHint, 13) end
     if colors.mutedText then f.queryHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     f.searchLabel=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.searchLabel:SetPoint('TOPLEFT',f,'TOPLEFT',455,-49)
+    f.query:SetScript('OnEditFocusGained',function() if f.queryHint then f.queryHint:Hide() end end)
+    f.query:SetScript('OnEditFocusLost',function(self) if f.queryHint then f.queryHint:SetShown((self:GetText() or '')=='') end end)
     f.query:SetScript('OnTextChanged',function(self)
-        if f.queryHint then f.queryHint:SetShown((self:GetText() or '')=='') end
+        local txt = self:GetText() or ''
+        if f.queryClear then f.queryClear:SetShown(txt~='') end
+        if f.queryHint then
+            local focused = type(self.HasFocus)=='function' and self:HasFocus()
+            f.queryHint:SetShown(not focused and txt=='')
+        end
         if restoringView then return end
+        if exactMasterText==nil or txt~=exactMasterText then
+            exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
+        end
         selectedEntry=nil; selectedMaster=nil; offset=0
         if tab~='masters' and not professionContext then addCached('',textFilter(f.query:GetText()),selectRecipe and pickerProfession or nil) end
         render()
@@ -1569,7 +1632,7 @@ local function createWindow(parent)
     f.query:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
     local function submitSearch()
         if professionContext or tab=='masters' then offset=0; render(); f.query:ClearFocus(); return end
-        selectedEntry=nil; viewOwner=nil; if search(f.query:GetText() or '') then f.query:ClearFocus() end
+        selectedEntry=nil; viewOwner=nil; if search(exactMasterQuery or f.query:GetText() or '') then f.query:ClearFocus() end
     end
     f.query:SetScript('OnEnterPressed',submitSearch)
     f.searchButton=button(f,T('Знайти'),335,-74,105,submitSearch,'primary',{rounded=true,height=34})
@@ -1675,6 +1738,16 @@ local function createWindow(parent)
         typeToggle:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
     end
     f.count=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.count:SetPoint('TOPLEFT',f,'TOPLEFT',20,-104)
+    local function scrollList(_, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        offset = offset - (delta > 0 and 1 or -1)
+        render()
+    end
+    f.listScrollArea = CreateFrame('Frame', nil, f)
+    f.listScrollArea:SetSize(parent and 482 or 410, parent and 338 or 260)
+    f.listScrollArea:SetPoint('TOPLEFT', f, 'TOPLEFT', parent and 0 or 20, -125)
+    if type(f.listScrollArea.EnableMouseWheel) == 'function' then f.listScrollArea:EnableMouseWheel(true) end
+    f.listScrollArea:SetScript('OnMouseWheel', scrollList)
     for i=1,PAGE_SIZE do
         rows[i]=button(f,'',20,-125-(i-1)*26,410,function(self)
             f.infoScroll:SetVerticalScroll(0)
@@ -1694,6 +1767,8 @@ local function createWindow(parent)
             if tab~='masters' and self.entry and self.entry.record then showItemTooltip(self,self.entry.record.item,self.entry.record.recipe) end
         end)
         rows[i]:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+        if type(rows[i].EnableMouseWheel) == 'function' then rows[i]:EnableMouseWheel(true) end
+        rows[i]:SetScript('OnMouseWheel', scrollList)
     end
     f.detailIcon=f:CreateTexture(nil,'ARTWORK'); f.detailIcon:SetSize(46,46); f.detailIcon:SetPoint('TOPLEFT',f,'TOPLEFT',450,-128)
     f.detailTitle=f:CreateFontString(nil,'OVERLAY','GameFontNormal'); f.detailTitle:SetPoint('TOPLEFT',f,'TOPLEFT',505,-131); f.detailTitle:SetWidth(220); f.detailTitle:SetJustifyH('LEFT'); f.detailTitle:SetWordWrap(true)
@@ -1817,8 +1892,8 @@ local function createWindow(parent)
         end
         place(f.detailIcon,514,-140,46,46)
         place(f.detailTitle,572,-144); f.detailTitle:SetWidth(312)
-        place(f.infoScroll,514,-198,356,262)
-        f.infoContent:SetSize(344,262); f.detailInfo:SetWidth(344)
+        place(f.infoScroll,514,-198,356,250)
+        f.infoContent:SetSize(344,250); f.detailInfo:SetWidth(344)
         for i,row in ipairs(f.detailMasterRows) do
             row:SetWidth(344); row.label:SetWidth(338)
             row:ClearAllPoints(); row:SetPoint('TOPLEFT',f.detailInfo,'BOTTOMLEFT',0,-2-(i-1)*18)
@@ -1830,8 +1905,8 @@ local function createWindow(parent)
             row:SetParent(f.infoContent); row:SetSize(344,22); row:ClearAllPoints()
             row:SetPoint('TOPLEFT',f.detailReagents,'BOTTOMLEFT',0,-8-(i-1)*26)
         end
-        place(f.whisper,514,-474,132,34); place(f.order,658,-474,226,34)
-        place(f.masterRecipes,658,-474,226,34)
+        place(f.whisper,514,-460,132,34); place(f.order,658,-460,226,34)
+        place(f.masterRecipes,658,-460,226,34)
         place(f.previousPage,160,-480,44,28)
         f.page:ClearAllPoints(); f.page:SetPoint('CENTER',f.previousPage,'RIGHT',37,0); f.page:SetJustifyH('CENTER')
         place(f.nextPage,278,-480,44,28)
@@ -1876,7 +1951,7 @@ function Recipes:CreatePanel(parent)
     end
     return frame
 end
-function Recipes:RefreshPanel() render('refreshPanel') end
+function Recipes:RefreshPanel() recipesCache,mastersCache=nil,nil; render('refreshPanel') end
 function Recipes:IsPicking() return selectRecipe~=nil end
 function Recipes:CancelPicker() selectRecipe=nil; pickerProfession=0 end
 function Recipes:GetTab() return selectRecipe and 'recipes' or tab end
@@ -1886,6 +1961,7 @@ function Recipes:SelectTab(nextTab)
     if not OldKraken.Workshop or OldKraken.Workshop.currentView~='recipes' then
         self:Show(); if not active or not frame then return end
         addCached('')
+        exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
         restoringView=true; frame.query:SetText(''); restoringView=false
         if OldKraken.Workshop then OldKraken.Workshop:RefreshNativeProfessions() end
     end
@@ -1901,6 +1977,7 @@ end
 function Recipes:RestoreView(state)
     professionContext,temporaryProfessionContext,selectedMaster,tab,mastersOnline=state.profession,state.tempProf==true,state.master,state.tab,state.online
     selectedEntry,viewOwner,offset,resultSet,resultQuery=state.selected,state.owner,state.offset,state.results,state.resultQuery
+    renderDataRevision=renderDataRevision+1; mastersDataRevision=mastersDataRevision+1
     self:CancelPicker()
     activeQuery=state.activeQuery and GetTime()<=state.activeQuery.untilTime and state.activeQuery or nil
     if resultQuery then addCached(resultQuery) end
@@ -1915,6 +1992,7 @@ function Recipes:RestoreView(state)
             if master.name==previousName then master.profession=selectedProfession; selectedMaster=master; break end
         end
     end
+    exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
     restoringView=true; frame.query:SetText(state.query or ''); restoringView=false
     if tab=='recipes' and not professionContext then addCached('',textFilter(state.query)) end
     frame.status:SetText(state.status or ''); render()
@@ -1928,6 +2006,7 @@ local function showRecipes(self,forceNavigation)
         OldKraken.Workshop:Navigate('recipes',forceNavigation)
     elseif not frame then frame=createWindow() end
     professionContext,temporaryProfessionContext,selectedMaster,tab,viewOwner,selectRecipe,mastersOnline,selectedType=nil,false,nil,'recipes',nil,nil,false,'all'
+    exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
     restoringView=true; frame.query:SetText(''); restoringView=false
     addCached('')
     frame:Show(); render('show')
@@ -2018,6 +2097,8 @@ function Recipes:Choose(callback,profession)
     if type(callback)~='function' then return end
     self:Show(); if not active or not frame then return end
     selectRecipe=callback; selectedEntry=nil; selectedRecipeMaster=nil; viewOwner=nil; resultSet={}; resultQuery=nil; activeQuery=nil; offset=0; selectedType='all'
+    exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
+    renderDataRevision=renderDataRevision+1
     pickerProfession=professionNames[profession] and profession or 0
     restoringView=true; frame.query:SetText(''); restoringView=false
     UIDropDownMenu_SetText(frame.pickProfession,pickerProfession==0 and T('Усі професії') or professionNames[pickerProfession])
@@ -2086,7 +2167,19 @@ function Recipes:ShowMasters(itemID,recipeID)
     self:Show(true); if not active or not frame then return end
     selectRecipe=nil; selectedEntry=nil; selectedRecipeMaster=nil; viewOwner=nil
     local query=itemID>0 and ('item:'..itemID) or ('recipe:'..recipeID)
-    frame.query:SetText(query); frame.status:SetText(T('Відомі майстри; дата показує останнє зчитування рецепта.'))
+    local label
+    if itemID>0 then
+        label=type(self.ItemName)=='function' and self:ItemName(itemID) or nil
+    elseif recipeID>0 then
+        label=self:RecipeLabel(recipeID)
+        if label==(T('Рецепт #')..recipeID) then label=nil end
+    end
+    if type(label)=='string' then
+        label=label:gsub('|T.-|t%s*',''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r','')
+    end
+    exactMasterQuery=query; exactMasterLabel=label or query; exactMasterText=label or query
+    restoringView=true; frame.query:SetText(exactMasterText); restoringView=false
+    frame.status:SetText(T('Відомі майстри; дата показує останнє зчитування рецепта.'))
     search(query); frame:Raise()
 end
 OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() if tab=='masters' then changed('professions') end end)

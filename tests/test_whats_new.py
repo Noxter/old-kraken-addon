@@ -28,6 +28,7 @@ lua.execute('''
     local function makeWidget()
         local w = { shown = false, scripts = {}, children = {} }
         function w:SetSize(x, y) self.w, self.h = x, y end
+        function w:SetWidth(x) self.w = x end
         function w:SetPoint(...) self.point = {...} end
         function w:EnableMouse() end
         function w:SetMovable() end

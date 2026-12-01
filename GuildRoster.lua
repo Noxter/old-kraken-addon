@@ -1029,6 +1029,7 @@ local function CreateRosterWindow(parent)
             if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(badge, 11, true) end
             card.badge = badge
 
+            if type(card.RegisterForClicks) == 'function' then card:RegisterForClicks('LeftButtonUp') end
             card:SetScript('OnClick', function(self)
                 if self.targetMember and OpenMemberProfile then
                     OpenMemberProfile(self.targetMember)
@@ -1229,10 +1230,6 @@ RenderMemberProfile = function(member)
     end
 
     if panel.altsPanel and panel.altRows then
-        for _, card in ipairs(panel.altRows) do
-            card.targetMember = nil
-            card:Hide()
-        end
         if altGroup and #altGroup.members >= 2 then
             local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
             local gold = colors.brandGold or {0.88, 0.69, 0.32}
@@ -1259,7 +1256,8 @@ RenderMemberProfile = function(member)
                 end
             end
 
-            for i = 1, math.min(perPage, #altGroup.members - offset) do
+            local shownCount = math.min(perPage, #altGroup.members - offset)
+            for i = 1, shownCount do
                 local altName = altGroup.members[offset + i]
                 local rm = rosterLookup and rosterLookup[altName]
                 local card = panel.altRows[i]
@@ -1309,8 +1307,17 @@ RenderMemberProfile = function(member)
                 end
                 card:Show()
             end
+            for i = shownCount + 1, perPage do
+                local card = panel.altRows[i]
+                card.targetMember = nil
+                card:Hide()
+            end
             panel.altsPanel:Show()
         else
+            for _, card in ipairs(panel.altRows) do
+                card.targetMember = nil
+                card:Hide()
+            end
             panel.altsPanel:Hide()
         end
     end

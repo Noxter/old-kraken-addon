@@ -218,8 +218,8 @@ local function ensureFrame()
         cardTitle:SetTextColor(gold[1], gold[2], gold[3])
 
         local desc = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-        desc:SetPoint('TOPLEFT', icon, 'BOTTOMLEFT', 0, -10)
-        desc:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -14, 40)
+        desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 14, -52)
+        if type(desc.SetWidth) == 'function' then desc:SetWidth(cardW - 28) end
         if applyFont then applyFont(desc, 12.5) end
         if type(desc.SetJustifyH) == 'function' then desc:SetJustifyH('LEFT') end
         if type(desc.SetJustifyV) == 'function' then desc:SetJustifyV('TOP') end
