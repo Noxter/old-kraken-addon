@@ -1565,7 +1565,9 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         assert(row ~= nil and row.scripts and row.scripts.OnClick)
         row.scripts.OnClick(row)
 
-        OldKraken:Fire('WORKSHOP_SCOPE_MIGRATED', 'Realm\\001Guild')
+        OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 2002, item = 99002, profession = 164, seen = 1700000030, name = 'BS Axe', product = 'BS Axe' }
+        }, false, true)
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:RefreshPanel()
         assert(OldKraken.perfStats['wk.recipes.findMasters.stale'] == nil, 'UI render during rebuild must not call stale FindMasters')
@@ -1645,8 +1647,10 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         assert(rv.detailInfo:GetText():find('Майстри: 2', 1, true))
         assert(not rv.whisper:IsShown(), 'selectedRecipeMaster (Carol Mon) must reset after tombstone removes master')
 
-        -- 6. Guild scope migration / index reset via WORKSHOP_SCOPE_MIGRATED -> UI must not fallback-scan while index rebuilds, then recovers
-        OldKraken:Fire('WORKSHOP_SCOPE_MIGRATED', 'Realm\\001Guild')
+        -- 6. Snapshot import / index reset -> UI must not fallback-scan while index rebuilds, then recovers
+        OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 2002, item = 99002, profession = 164, seen = 1700000030, name = 'BS Axe', product = 'BS Axe' }
+        }, false, true)
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:RefreshPanel()
         assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'UI must not fallback-scan after scope migration index reset')

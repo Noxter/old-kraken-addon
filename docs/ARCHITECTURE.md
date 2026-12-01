@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`) у `0.5.8-alpha.2+` використовується `'WHISPER'`, якщо підтверджена версія адресата `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`) і він не є поточним персонажем; для старіших клієнтів, невідомих версій або `self` зберігається фолбек у `'GUILD'`. На прийомі `'WHISPER'` приймає лише `GF2^` із `UNICAST_KINDS` від відправників, які вже мають підтверджену `GUILD`-присутність у поточній гільдії (`HasRosterAddon(sender)`). Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`) у `0.5.8-alpha.2+` використовується `'WHISPER'`, якщо підтверджена версія адресата `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`) і він не є поточним персонажем; для `WRGET`/`WRPAGE` на старіших клієнтах, невідомих версіях або `self` зберігається фолбек у `'GUILD'`, тоді як адресований `GRALT` без `'WHISPER'` відкидається (без фолбеку в `'GUILD'`). На прийомі `'WHISPER'` приймає лише `GF2^` із `UNICAST_KINDS` від відправників, які вже мають підтверджену `GUILD`-присутність у поточній гільдії (`HasRosterAddon(sender)`). Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **36 типів.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **40 типів.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -69,11 +69,13 @@
 Порядок полів за модулями (payload — вивід `_pack`, якщо не вказано інше):
 
 - **Group Finder** (`GroupFinderIntegration`): `ANNOUNCE`/`UPDATE`/`SYNC`/`CANCEL`/`BUMP` → `EncodeGroup`; `JOIN` → `applicationFields`; `RESPONSE` → `{owner,id,applicant,decision,version}`; `QUERY` → `""`.
-- **Guild Events**: `CEVENT`/`CVNEW`/`CVCANCEL`/`CVSTATE` → `encode(e)` = `{id,owner,rev,when,kind,size,cancelled,title,description,n,(name,role)×n,activity,statusCodes}` (maxFields 212); `CEVRSVP` → `{owner,id,role,version[,roleCode]}`; `CEVQUERY` → `""`.
+- **Guild Events**: `CEVENT`/`CVNEW`/`CVCANCEL`/`CVSTATE` → `encode(e)` = `{id,owner,rev,when,kind,size,cancelled,title,description,n,(name,role)×n,activity,statusCodes}` (maxFields 212); `CEVRSVP` → `{owner,id,role,version[,roleCode]}`; `CEVAST` → `{eventID,assistantRev,count,name1..nameK}` (maxFields 13, ≤10 асистентів); `CEVACT` → `{owner,eventID,requestID,'desc',description}` або `{owner,eventID,requestID,'decide',targetName,status}` (maxFields 6, ≤600 B); `CEVQUERY` → `""`.
 - **Workshop (професії)**: `WKPROF` → `{timestamp,n,(id,rank,maximum)×n}` (maxFields 38); `WKRELAY` → `{owner,professionPayload}`; `WKQUERY` → `""`.
 - **Workshop (рецепти)**: `WRQUERY` → `{token,query}`; `WRBATCH` → `{sender,token,rows…}` (maxFields 98); `WRRESULT` → 8 полів; `WRLEARN`/`WRFORGET` → 6 полів.
 - **Workshop (синк)**: `WRQ` → `""`; `WRIDX` → `{target,owner,rev,count}`; `WRGET` → `{provider,owner,rev}`; `WRPAGE` → `{target,owner,rev,part,total,rows…}` (maxFields 117).
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
+
+- **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
 
 ### Кодек
 
@@ -137,7 +139,8 @@
   - Новіша **пряма** копія завжди перемагає релейну, навіть якщо в релейної вищий `rev`.
   - Спроба видати себе за прямого sender'а → `invalid_payload`.
   - `tests/test_events_relay_authority.py` запускає перевірки relay authority безпосередньо через `__main__`.
-- Зберігання: `DB.events.guildCalendarV1[key]` — `owned`, `observed`, `intents`, `sequence`, `cancelledSeen`, `relays`.
+- Зберігання: `DB.events.guildCalendarV1[key]` — `owned`, `observed`, `intents`, `sequence`, `cancelledSeen`, `relays`, `assistantSeen`.
+- Асистенти подій: власник може призначати до 10 гільдійних гравців через `CEVAST` (`assistantRev` не змінює `e.rev`, wire-формат `CEVENT` лишається незмінним). Асистент може лише редагувати опис і модерувати заявки (`accepted`/`reserve`/`rejected`) **тільки коли власник онлайн** (перевіряється через гільдійний ростер). Запит надсилається як `CEVACT` із `requestID`; власник валідує `sender`, право асистента, rate-limit (10/10с) та дедуплікацію (`assistantSeen`, TTL 86400с, ліміт 500), після чого сам застосовує зміну та публікує `CEVENT`.
 - Дедуп/anti-replay: монотонний `rev` на власника + виявлення еквівалентності повторним кодуванням і порівнянням payload; `cancelledSeen` — томбстоуни.
 - Ліміти: **≤ 100 живих подій**; prune через **172800 с**; ≤ 100 учасників, ≤ 200 записів версій; title ≤ 100, description ≤ 400; `when` — у майбутньому і ≤ 1 рік; розмір 2–40.
 - Ролі: `tank`/`healer`/`dps`/`flex`. Статуси: `pending`/`accepted`/`reserve`/`rejected`. Типи: `raid`/`dungeon`/`pvp`/`guild`.
@@ -184,7 +187,7 @@
 ### UIHub
 
 - `UIHub:RegisterPage(key, title, shortcut, create)` — реєстрація **на file scope**, порядок = порядок TOC.
-- Сторінки: `roster` (`GuildRoster.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
+- Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
 - Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
 - Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
 
@@ -209,6 +212,14 @@
 - `SetArtwork(texture, activity)`: рейди — з `Media/Raids/<Name>.tga`; решта — за fileID з fallback `7963779`. Для fileID ≥ 7000000 інший `SetTexCoord`.
 - `validActivity` у `GuildEvents` **виводиться з каталогу** — додаючи активність, онови лише каталог + (за потреби) мапінг арту.
 
+### ItemLinkLocale (`ItemLinkLocale.lua`)
+
+Локальна локалізація видимих назв предметів у чат-посиланнях `|Hitem:...|h[Назва]|h` під мову клієнта (опція `DB.settings.localizeItemLinks`, за замовчуванням `true`).
+
+- Реєструє фільтр ідемпотентно по кожній події через `ChatFrameUtil.AddMessageEventFilter` (з фолбеком на `ChatFrame_AddMessageEventFilter`) для 19 подій `CHAT_MSG_*` (включно з `CHAT_MSG_LOOT`), без затримування або повторного диспатчу повідомлень, без мережевої синхронізації та без `OnUpdate`/таймерів очікування.
+- Працює лише з локального кешу: обмежений FIFO-кеш (`MAX_CACHE = 1024`) без негативного кешування; посилання з випадковим суфіксом (`f7 ~= 0`) у межах MVP залишаються без змін. Якщо предмет не в кеші, поточне повідомлення проходить без змін, а завантаження ініціюється дедупліковано через `C_Item.RequestLoadItemDataByID` (до `MAX_PENDING = 200`, негайне звільнення при помилці `pcall`, очищення по `GET_ITEM_INFO_RECEIVED` / `ITEM_DATA_LOAD_RESULT` або ліниве витіснення за `PENDING_TTL = 30` с).
+- Пост-оновлення вже показаних рядків: некешовані ID з чат-повідомлень фіксуються в обмеженій черзі (`MAX_LATE = 200`, `LATE_TTL = 120` с). При успішній події завантаження (`success ~= false`) планується батч-оновлення (`C_Timer.After(0.25, ...)`), яке викликає `TransformMessages` для `ChatFrame1..NUM_CHAT_WINDOWS` у режимі `noRequest = true` (без повторних запитів до API). При `success == false` запис прибирається без проходу по історії.
+
 ---
 
 ## 11. Команди `/okr`
@@ -226,7 +237,7 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 1. `OldKraken.Communication:HandleCommand(command)` — `comm status`, `comm test`, `comm traffic [reset]`. Повертає `true` → вихід.
 2. `OldKraken.GroupFinderAPI:HandleCommand(command)` — лише `group api`.
 3. `OldKraken:HandlePerfCommand(command)` — `perf [on|off|reset|report]`.
-4. Локальні підкоманди: `recipes`, `orders`, `workshop`|`craft`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`.
+4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`.
 5. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
 
 **Немає help-виводу.** Невідома команда тихо відкриває ростер. Якщо додаєш підкоманду — вписуй її **перед** фолбеком `else` і пам'ятай, що `Communication` перевіряється першим (не називай підкоманду `comm …`, якщо не хочеш перехоплення).
@@ -244,8 +255,7 @@ GUILD_EVENTS_CHANGED            GUILD_EVENTS_NEW              GUILD_EVENTS_NEW_S
 GUILD_EVENTS_CANCELLED          GUILD_EVENTS_ALERT_SETTING    ROSTER_ADDON_CHANGED
 WORKSHOP_INDEX_CHANGED        WORKSHOP_ITEM_DATA_CHANGED    WORKSHOP_ORDER_NOTICE
 WORKSHOP_PROFESSIONS_CHANGED    WORKSHOP_RECIPES_CHANGED      WORKSHOP_ALERT_SETTING
-WORKSHOP_SCOPE_MIGRATED         WORKSHOP_SCOPE_DRAFT_RESTORED MINIMAP_BUTTON_SETTING
-COMMUNICATION_SEND_FAILED       INITIALIZED
+MINIMAP_BUTTON_SETTING          COMMUNICATION_SEND_FAILED     INITIALIZED
 ```
 
 Додаючи нову подію — використовуй наявний префікс модуля (`WORKSHOP_*`, `GUILD_EVENTS_*`, `GROUP_FINDER_*`) і, якщо подія змінює персистентний стан, стріляй її **після** запису в БД.
@@ -261,7 +271,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **66 файлів** `tests/test_*.py`.
+- **77 файлів** `tests/test_*.py`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.

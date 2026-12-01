@@ -27,11 +27,11 @@ Communication.pendingTransmissions = {}
 Communication.reservedReplaySlots = 0
 Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
-local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,
+local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1}
+    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
-local UNICAST_KINDS = { WRGET = true, WRPAGE = true }
+local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true }
 local PART_BYTES = 80
 local MAX_PARTS = 32
 local MAX_ASSEMBLIES = 1024
@@ -54,7 +54,15 @@ local function EnsurePresenceGuild(self)
     end
 end
 local function Secret(value)
-    return type(issecretvalue) == 'function' and issecretvalue(value)
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return true end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return true end
+    end
+    return false
 end
 local function ValidSpecID(value)
     return not Secret(value) and type(value) == 'number' and value >= 1 and value <= 9999999 and math.floor(value) == value
@@ -104,11 +112,12 @@ end
 
 local VALID_TYPES = { ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
     UPDATE = true, QUERY = true, SYNC = true, BUMP = true,
-    CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true,
+    CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true,
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
-    WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true }
+    WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
+    GRALT = true, GRALTQ = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
@@ -222,6 +231,10 @@ function Communication:SendProtocol(kind, payload, target)
     if type(guild)~='string' or guild=='' then return false,'transport unavailable' end
     if #self.queue==0 then self.pendingTransmissions={} end
     local channel, dest = resolveChannel(self, kind, target)
+    if kind == 'GRALT' and type(target) == 'string' and target ~= '' and channel ~= 'WHISPER' then
+        recordTxDrop(self, kind, 'whisper_unavailable')
+        return false, 'whisper unavailable'
+    end
     local pendingKey=guild..'\001'..kind..'\001'..channel..'\001'..(dest or '')..'\001'..payload
     local pending=self.pendingTransmissions[pendingKey]
     if pending then self.stats.deduplicated=self.stats.deduplicated+1; recordTraffic(self, kind, 'txDedup', 1); return true,pending.id end
@@ -312,6 +325,7 @@ local function Print(message)
 end
 
 local function IsOurMessagePrefix(prefix)
+    if Secret(prefix) then return false end
     return prefix == Communication.PREFIX
 end
 
@@ -464,10 +478,11 @@ local function pruneWhisperState(now)
 end
 
 local function extractNotFoundWhisperTarget(msg)
-    if type(msg) ~= 'string' or msg == '' then return nil end
+    if Secret(msg) or type(msg) ~= 'string' or msg == '' then return nil end
     if not notFoundPatternChecked then
         notFoundPatternChecked = true
-        if type(ERR_CHAT_PLAYER_NOT_FOUND_S) == 'string' and ERR_CHAT_PLAYER_NOT_FOUND_S ~= '' and ERR_CHAT_PLAYER_NOT_FOUND_S:find('%s', 1, true) then
+        if not Secret(ERR_CHAT_PLAYER_NOT_FOUND_S) and type(ERR_CHAT_PLAYER_NOT_FOUND_S) == 'string'
+            and ERR_CHAT_PLAYER_NOT_FOUND_S ~= '' and ERR_CHAT_PLAYER_NOT_FOUND_S:find('%s', 1, true) then
             local escaped = ERR_CHAT_PLAYER_NOT_FOUND_S:gsub('([%(%)%.%%%+%-%*%?%[%]%^%$])', '%%%1')
             notFoundPattern = '^' .. escaped:gsub('%%%%s', '(.-)', 1) .. '$'
         end
@@ -716,6 +731,12 @@ local function VersionParts(version)
     local major, minor, patch, suffix = version:match('^(%d+)%.(%d+)%.(%d+)(.*)$')
     if not major then return end
     suffix = suffix:match('^([^+]*)')
+    local hotfix = 0
+    local hotfixText = suffix:match('^%.(%d+)')
+    if hotfixText then
+        hotfix = tonumber(hotfixText)
+        suffix = suffix:sub(#hotfixText + 2)
+    end
     local stage, number = 3, 0
     if suffix ~= '' then
         local label, revision = suffix:match('^%-([a-z]+)%.?(%d*)$')
@@ -723,7 +744,7 @@ local function VersionParts(version)
         if not stage then return end
         number = tonumber(revision) or 0
     end
-    return {tonumber(major), tonumber(minor), tonumber(patch), stage, number}
+    return {tonumber(major), tonumber(minor), tonumber(patch), hotfix, stage, number}
 end
 function Communication:CompareVersions(left, right)
     local a, b = VersionParts(left), VersionParts(right)
@@ -753,7 +774,7 @@ function Communication:GetCompatibilityGateState()
 end
 function Communication:IsStableVersion(version)
     local parts = VersionParts(version)
-    return parts ~= nil and parts[4] == 3
+    return parts ~= nil and parts[5] == 3
 end
 function Communication:GetNewestKnownVersion()
     EnsurePresenceGuild(self)
@@ -1415,9 +1436,10 @@ local function receiveAddonMessage(self, message, sender)
 end
 
 function Communication:OnAddonMessage(prefix, message, channel, sender)
-    if not IsOurMessagePrefix(prefix) or type(message) ~= "string" then
+    if not IsOurMessagePrefix(prefix) or Secret(message) or type(message) ~= "string" then
         return
     end
+    if Secret(channel) or Secret(sender) then return end
     if channel ~= "GUILD" then
         if channel ~= "WHISPER" or message:sub(1, 4) ~= "GF2^" then return end
         local kind = message:match("^GF2%^([A-Z]+)%^")
@@ -1596,12 +1618,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == 'ADDON_LOADED' then
         local addon = ...
-        if addon == 'Blizzard_PlayerSpells' or (PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame) then InstallTalentHooks() end
+        if not Secret(addon) and (addon == 'Blizzard_PlayerSpells' or (PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame)) then InstallTalentHooks() end
     elseif event == 'ACTIVE_TALENT_GROUP_CHANGED' then
         Communication:SendLocalSpec(false)
     elseif event == 'PLAYER_SPECIALIZATION_CHANGED' then
         local unit = ...
-        if unit == 'player' then Communication:SendLocalSpec(false) end
+        if not Secret(unit) and unit == 'player' then Communication:SendLocalSpec(false) end
     elseif event == 'PLAYER_ENTERING_WORLD' then
         local isInitialLogin, isReloadingUi = ...
         if isInitialLogin == true and not isReloadingUi and OldKraken.DB and type(OldKraken.DB.settings) == 'table' then

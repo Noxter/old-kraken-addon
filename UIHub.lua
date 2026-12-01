@@ -57,11 +57,46 @@ local function updateButtons()
     end
 end
 
+local function layoutNavButtons()
+    if not Hub.frame then return end
+    local bottomPages = {}
+    for _, page in ipairs(Hub.pageOrder) do
+        if page.placement == 'bottom' then
+            bottomPages[#bottomPages + 1] = page
+        end
+    end
+    local bottomTotal = #bottomPages
+    for idx, page in ipairs(bottomPages) do
+        local btn = Hub.buttons[page.key]
+        if btn then
+            if type(btn.ClearAllPoints) == 'function' then btn:ClearAllPoints() end
+            btn:SetPoint('BOTTOMLEFT', Hub.frame, 'BOTTOMLEFT', 14, 18 + (bottomTotal - idx) * NAV_STEP)
+        end
+    end
+    if bottomTotal > 0 then
+        if not Hub.bottomDivider and type(Hub.frame.CreateTexture) == 'function' then
+            local div = Hub.frame:CreateTexture(nil, 'ARTWORK')
+            div:SetSize(164, 1)
+            div:SetColorTexture(unpack(colors.panelEdge))
+            Hub.bottomDivider = div
+        end
+        if Hub.bottomDivider then
+            if type(Hub.bottomDivider.ClearAllPoints) == 'function' then Hub.bottomDivider:ClearAllPoints() end
+            Hub.bottomDivider:SetPoint('BOTTOMLEFT', Hub.frame, 'BOTTOMLEFT', 14, 18 + bottomTotal * NAV_STEP + 6)
+            Hub.bottomDivider:Show()
+        end
+    elseif Hub.bottomDivider then
+        Hub.bottomDivider:Hide()
+    end
+end
+
 local function createPageButton(page)
     local button = CreateFrame('Button', nil, Hub.frame, 'UIPanelButtonTemplate')
     OldKraken.UIStyle.Button(button, nil, {rounded = true})
     button:SetSize(164, 39)
-    button:SetPoint('TOPLEFT', Hub.frame, 'TOPLEFT', 14, -NAV_TOP - (page.index - 1) * NAV_STEP)
+    if page.placement ~= 'bottom' then
+        button:SetPoint('TOPLEFT', Hub.frame, 'TOPLEFT', 14, -NAV_TOP - ((page.topIndex or page.index) - 1) * NAV_STEP)
+    end
     button:SetScript('OnClick', function() Hub:ShowPage(page.key) end)
 
     local base = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
@@ -107,16 +142,26 @@ local function createPageButton(page)
     button.label:SetText(T(page.title))
 
     Hub.buttons[page.key] = button
+    if page.placement == 'bottom' then layoutNavButtons() end
     updateButtons()
 end
 
-function Hub:RegisterPage(key, title, shortcut, create)
+function Hub:RegisterPage(key, title, shortcut, create, options)
     assert(type(key) == 'string' and key ~= '', 'UI page key must be a non-empty string')
     assert(type(title) == 'string' and title ~= '', 'UI page title must be a non-empty string')
     assert(type(create) == 'function', 'UI page factory must be a function')
     assert(not self.pages[key], 'UI page already registered: ' .. key)
 
-    local page = {key = key, title = title, shortcut = shortcut or '', create = create, index = #self.pageOrder + 1}
+    local placement = type(options) == 'table' and options.placement or 'top'
+    local topIndex = nil
+    if placement ~= 'bottom' then
+        topIndex = 0
+        for _, existing in ipairs(self.pageOrder) do
+            if existing.placement ~= 'bottom' then topIndex = topIndex + 1 end
+        end
+        topIndex = topIndex + 1
+    end
+    local page = {key = key, title = title, shortcut = shortcut or '', create = create, index = #self.pageOrder + 1, placement = placement, topIndex = topIndex}
     self.pages[key] = page
     self.pageOrder[#self.pageOrder + 1] = page
     if self.frame then createPageButton(page) end
@@ -473,7 +518,8 @@ local function createSettings(parent)
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors
     if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
         OldKraken.UIStyle.Panel(page, 0, -48, 560, 166)
-        OldKraken.UIStyle.Panel(page, 0, -230, 560, 276)
+        OldKraken.UIStyle.Panel(page, 0, -230, 560, 316)
+        OldKraken.UIStyle.Panel(page, 576, -48, 324, 316)
     end
 
     local label = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
@@ -540,11 +586,13 @@ local function createSettings(parent)
     local guildEventsButton = toggle(T('Події гільдії'), 286, -354, 256)
     local workshopButton = toggle(T('Замовлення Майстерні'), 18, -396, 256)
     local minimapButton = toggle(T('Кнопка на мінімапі'), 286, -396, 256)
-    local previewButton = button('', 18, -450, 256)
-    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -450, 256)
+    local itemLinksButton = toggle(T('Назви предметів у чаті'), 18, -438, 256)
+    local gameMenuButton = toggle(T('Кнопка в ігровому меню'), 286, -438, 256)
+    local previewButton = button('', 18, -490, 256)
+    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -490, 256)
 
     local versionLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -520)
+    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -562)
     versionLabel:SetWidth(524)
     versionLabel:SetJustifyH('LEFT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(versionLabel, 13) end
@@ -558,6 +606,15 @@ local function createSettings(parent)
         end
     end)
     minimapButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    itemLinksButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Назви предметів у чаті'))
+            GameTooltip:AddLine(T('Підміняє видимі назви item-посилань у чаті на мову вашого клієнта (лише з кешу клієнта, без мережевого обміну).'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    itemLinksButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     local previewKinds = {'group', 'request', 'event', 'workshop'}
     local previewLabels = {'група', 'заявка', 'подія', 'майстерня'}
     local previewIndex = 1
@@ -587,6 +644,8 @@ local function createSettings(parent)
         setToggle(guildEventsButton, T('Події гільдії'), isEventAlertsOn())
         setToggle(workshopButton, T('Замовлення Майстерні'), type(settings) ~= 'table' or settings.workshopOrderAlerts ~= false)
         setToggle(minimapButton, T('Кнопка на мінімапі'), type(settings) ~= 'table' or settings.showMinimapButton ~= false)
+        setToggle(itemLinksButton, T('Назви предметів у чаті'), type(settings) == 'table' and settings.localizeItemLinks == true)
+        setToggle(gameMenuButton, T('Кнопка в ігровому меню'), type(settings) ~= 'table' or settings.showGameMenuButton ~= false)
         previewButton:SetText(T('Тест банера: ') .. T(previewLabels[previewIndex]))
         local comm = OldKraken.Communication
         local newest, localVersion = comm and type(comm.GetNewestKnownVersion) == 'function' and comm:GetNewestKnownVersion()
@@ -636,6 +695,20 @@ local function createSettings(parent)
         if type(OldKraken.Fire) == 'function' then OldKraken:Fire('MINIMAP_BUTTON_SETTING') end
         refreshAlertButtons()
     end)
+    itemLinksButton:SetScript('OnClick', function()
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' then return end
+        settings.localizeItemLinks = not (settings.localizeItemLinks == true)
+        if type(OldKraken.Fire) == 'function' then OldKraken:Fire('ITEM_LINK_LOCALE_SETTING') end
+        refreshAlertButtons()
+    end)
+    gameMenuButton:SetScript('OnClick', function()
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' then return end
+        settings.showGameMenuButton = settings.showGameMenuButton == false
+        if type(OldKraken.Fire) == 'function' then OldKraken:Fire('GAME_MENU_BUTTON_SETTING') end
+        refreshAlertButtons()
+    end)
     previewButton:SetScript('OnClick', function()
         local kind = previewKinds[previewIndex]
         previewIndex = previewIndex % #previewKinds + 1
@@ -643,16 +716,178 @@ local function createSettings(parent)
         local finder = OldKraken.GroupFinder
         if finder and type(finder.PreviewAlert) == 'function' then finder:PreviewAlert(kind) end
     end)
+    previewButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Тест банера'))
+            GameTooltip:AddLine(T('Кожен клік по черзі показує приклад банера: група -> заявка -> подія -> майстерня.'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    previewButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     resetPositionsButton:SetScript('OnClick', function()
         local finder = OldKraken.GroupFinder
         if finder and type(finder.ResetAlertPositions) == 'function' then finder:ResetAlertPositions()
         elseif OldKraken.DB and type(OldKraken.DB.settings) == 'table' then OldKraken.DB.settings.alertPositions = {} end
     end)
+    local altsLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    altsLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -64)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsLabel, 15, true) end
+    altsLabel:SetText(T('Персонажі акаунта'))
+
+    local altsHint = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altsHint:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -88)
+    altsHint:SetWidth(288)
+    altsHint:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsHint, 12) end
+    if colors and colors.mutedText then altsHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    altsHint:SetText(T("Усі персонажі акаунта в гільдії автоматично зв'язані. Клікніть по персонажу, щоб обрати мейна:"))
+
+    local altButtons = {}
+    local altPage = 1
+    local mutedColor = colors and colors.mutedText or {0.63, 0.67, 0.73}
+    for i = 1, 6 do
+        local btn = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(btn, nil, {rounded = true})
+        btn:SetSize(288, 28)
+        btn:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -132 - (i - 1) * 34)
+        btn:SetText('')
+
+        local nameText = btn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        nameText:SetPoint('LEFT', btn, 'LEFT', 10, 0)
+        nameText:SetWidth(180)
+        nameText:SetJustifyH('LEFT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(nameText, 12, true) end
+        btn.nameText = nameText
+
+        local badgeText = btn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        badgeText:SetPoint('RIGHT', btn, 'RIGHT', -10, 0)
+        badgeText:SetJustifyH('RIGHT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(badgeText, 11, true) end
+        btn.badgeText = badgeText
+
+        btn:SetScript('OnEnter', function(self)
+            if not self.isMain then self.badgeText:SetTextColor(0.93, 0.94, 0.96) end
+        end)
+        btn:SetScript('OnLeave', function(self)
+            if not self.isMain then self.badgeText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3]) end
+        end)
+        btn:SetScript('OnClick', function(self)
+            local alts = OldKraken.GuildRosterAlts
+            if self.charName and alts and type(alts.SetMain) == 'function' then
+                alts:SetMain(self.charName)
+            end
+        end)
+
+        btn:Hide()
+        altButtons[i] = btn
+    end
+
+    local altPrev = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(altPrev, nil, {rounded = true})
+    altPrev:SetSize(24, 20)
+    altPrev:SetPoint('TOPRIGHT', page, 'TOPRIGHT', -92, -62)
+    altPrev:SetText('<')
+    altPrev:Hide()
+
+    local altPageText = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altPageText:SetPoint('LEFT', altPrev, 'RIGHT', 6, 0)
+    altPageText:SetWidth(28)
+    altPageText:SetJustifyH('CENTER')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altPageText, 11) end
+    altPageText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+    altPageText:Hide()
+
+    local altNext = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(altNext, nil, {rounded = true})
+    altNext:SetSize(24, 20)
+    altNext:SetPoint('LEFT', altPageText, 'RIGHT', 6, 0)
+    altNext:SetText('>')
+    altNext:Hide()
+
+    local altsEmpty = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altsEmpty:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -136)
+    altsEmpty:SetWidth(288)
+    altsEmpty:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsEmpty, 12) end
+    if colors and colors.mutedText then altsEmpty:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    altsEmpty:SetText(T('Немає даних'))
+    altsEmpty:Hide()
+
+    local function refreshMainDropdown()
+        local alts = OldKraken.GuildRosterAlts
+        local chars = (alts and type(alts.GetOwnCharacters) == 'function') and alts:GetOwnCharacters() or {}
+        for i = 1, #altButtons do
+            altButtons[i].charName = nil
+            altButtons[i]:Hide()
+        end
+        if #chars == 0 then
+            altsEmpty:Show()
+            altPrev:Hide()
+            altNext:Hide()
+            altPageText:Hide()
+            return
+        end
+        altsEmpty:Hide()
+        local perPage = #altButtons
+        local totalPages = math.max(1, math.ceil(#chars / perPage))
+        altPage = math.min(totalPages, math.max(1, altPage))
+        local offset = (altPage - 1) * perPage
+        local showPager = totalPages > 1
+        if type(altPrev.SetShown) == 'function' then altPrev:SetShown(showPager) end
+        if type(altNext.SetShown) == 'function' then altNext:SetShown(showPager) end
+        if type(altPageText.SetShown) == 'function' then altPageText:SetShown(showPager) end
+        if showPager then
+            altPageText:SetText(tostring(altPage) .. '/' .. tostring(totalPages))
+            if type(altPrev.SetEnabled) == 'function' then altPrev:SetEnabled(altPage > 1) end
+            if type(altNext.SetEnabled) == 'function' then altNext:SetEnabled(altPage < totalPages) end
+        end
+
+        local gold = colors and colors.brandGold or {0.88, 0.69, 0.32}
+        for i = 1, math.min(perPage, #chars - offset) do
+            local c = chars[offset + i]
+            local btn = altButtons[i]
+            btn.charName = c.name
+            btn.isMain = c.isMain
+            local lvlPrefix = (c.level and c.level > 0) and (tostring(c.level) .. ' ') or ''
+            btn.nameText:SetText(lvlPrefix .. c.name)
+            local cc = c.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[c.classFile]
+            if cc then
+                btn.nameText:SetTextColor(cc.r, cc.g, cc.b)
+            else
+                btn.nameText:SetTextColor(0.93, 0.94, 0.96)
+            end
+            btn.badgeText:SetText(c.isMain and T('Мейн') or T('Обрати мейном'))
+            if c.isMain then
+                btn.badgeText:SetTextColor(gold[1], gold[2], gold[3])
+            else
+                btn.badgeText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+            end
+            if OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
+                OldKraken.UIStyle.ApplySelection(btn, c.isMain)
+            end
+            btn:Show()
+        end
+    end
+
+    altPrev:SetScript('OnClick', function()
+        if altPage > 1 then
+            altPage = altPage - 1
+            refreshMainDropdown()
+        end
+    end)
+    altNext:SetScript('OnClick', function()
+        altPage = altPage + 1
+        refreshMainDropdown()
+    end)
+
     if type(OldKraken.On) == 'function' then
+        OldKraken:On('GUILD_ROSTER_ALTS_UPDATED', refreshMainDropdown)
         OldKraken:On('GROUP_FINDER_ALERT_SETTING', refreshAlertButtons)
         OldKraken:On('GUILD_EVENTS_ALERT_SETTING', refreshAlertButtons)
         OldKraken:On('WORKSHOP_ALERT_SETTING', refreshAlertButtons)
         OldKraken:On('MINIMAP_BUTTON_SETTING', refreshAlertButtons)
+        OldKraken:On('ITEM_LINK_LOCALE_SETTING', refreshAlertButtons)
         OldKraken:On('VERSION_STATUS_CHANGED', refreshAlertButtons)
         OldKraken:On('VERSION_SETTING_CHANGED', refreshAlertButtons)
     end
@@ -680,15 +915,89 @@ local function createSettings(parent)
         settings.language = selected
         ReloadUI()
     end)
-    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons() end)
+    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons(); refreshMainDropdown() end)
     selectLanguage(active)
     refreshSmartButton()
     refreshAlertButtons()
+    refreshMainDropdown()
+    return page
+end
+
+local function createHelp(parent)
+    local page = CreateFrame('Frame', nil, parent)
+    page:SetSize(PAGE_WIDTH, PAGE_HEIGHT)
+
+    local subtitle = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(subtitle, 13) end
+    subtitle:SetPoint('TOPLEFT', page, 'TOPLEFT', 0, -48)
+    subtitle:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3])
+    subtitle:SetText(T('Команди чату, гарячі клавіші та інформація про версію аддона'))
+
+    local cmdCard = CreateFrame('Frame', nil, page)
+    cmdCard:SetSize(438, 300)
+    cmdCard:SetPoint('TOPLEFT', page, 'TOPLEFT', 0, -76)
+    OldKraken.UIStyle.Panel(cmdCard, 0, 0, 438, 300)
+    local cmdTitle = cmdCard:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(cmdTitle, 15, true) end
+    cmdTitle:SetPoint('TOPLEFT', cmdCard, 'TOPLEFT', 18, -16)
+    cmdTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3])
+    cmdTitle:SetText(T('Команди /okr'))
+
+    local commands = {
+        '/okr — ' .. T('відкрити Ростер гільдії'),
+        '/okr chat — ' .. T('відкрити Чат гільдії'),
+        '/okr chat clear — ' .. T('очистити локальну історію чату'),
+        '/okr groups — ' .. T('відкрити Пошук групи'),
+        '/okr events — ' .. T('відкрити Івенти гільдії'),
+        '/okr workshop — ' .. T('відкрити Майстерню'),
+        '/okr new — ' .. T('відкрити вікно «Що нового»'),
+        '/okr refresh — ' .. T('оновити дані ростера'),
+    }
+    local cmdBody = cmdCard:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(cmdBody, 13) end
+    cmdBody:SetPoint('TOPLEFT', cmdTitle, 'BOTTOMLEFT', 0, -12)
+    cmdBody:SetWidth(402)
+    cmdBody:SetJustifyH('LEFT')
+    if cmdBody.SetSpacing then cmdBody:SetSpacing(5) end
+    cmdBody:SetText(table.concat(commands, '\n'))
+
+    local bindCard = CreateFrame('Frame', nil, page)
+    bindCard:SetSize(438, 300)
+    bindCard:SetPoint('TOPLEFT', page, 'TOPLEFT', 456, -76)
+    OldKraken.UIStyle.Panel(bindCard, 0, 0, 438, 300)
+    local bindTitle = bindCard:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(bindTitle, 15, true) end
+    bindTitle:SetPoint('TOPLEFT', bindCard, 'TOPLEFT', 18, -16)
+    bindTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3])
+    bindTitle:SetText(T('Гарячі клавіші та підказки'))
+
+    local bindBody = bindCard:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(bindBody, 13) end
+    bindBody:SetPoint('TOPLEFT', bindTitle, 'BOTTOMLEFT', 0, -12)
+    bindBody:SetWidth(402)
+    bindBody:SetJustifyH('LEFT')
+    if bindBody.SetSpacing then bindBody:SetSpacing(5) end
+    bindBody:SetText(
+        T('У стандартному меню «Призначення клавіш» -> Old Kraken можна задати окремі клавіші (наприклад, J) для відкриття Чату гільдії або всього вікна аддона.')
+        .. '\n\n' .. T('Ctrl + коліщатко миші над вікном — зміна масштабу (85%–140%).')
+        .. '\n\n' .. T('Версія: ') .. tostring(OldKraken.version or '')
+    )
+
+    local whatsNewBtn = CreateFrame('Button', nil, bindCard, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(whatsNewBtn, nil, {rounded = true})
+    whatsNewBtn:SetSize(190, 32)
+    whatsNewBtn:SetPoint('BOTTOMLEFT', bindCard, 'BOTTOMLEFT', 18, 18)
+    whatsNewBtn:SetText(T('Що нового'))
+    whatsNewBtn:SetScript('OnClick', function()
+        if OldKraken.WhatsNew and OldKraken.WhatsNew.Show then OldKraken.WhatsNew:Show(true) end
+    end)
+
     return page
 end
 
 if OldKraken.GetLanguage then
     OldKraken:On('INITIALIZED', function()
-        Hub:RegisterPage('settings', 'Налаштування', '05', createSettings)
+        Hub:RegisterPage('settings', 'Налаштування', '06', createSettings, {placement = 'bottom'})
+        Hub:RegisterPage('help', 'Довідка', '?', createHelp, {placement = 'bottom'})
     end)
 end

@@ -1,0 +1,12 @@
+<Bindings>
+    <Binding name="OLDKRAKEN_TOGGLE_CHAT" category="Old Kraken">
+        if OldKraken and OldKraken.GuildChat and OldKraken.GuildChat.Toggle then
+            OldKraken.GuildChat:Toggle()
+        end
+    </Binding>
+    <Binding name="OLDKRAKEN_TOGGLE_HUB" category="Old Kraken">
+        if OldKraken and OldKraken.UIHub and OldKraken.UIHub.Toggle then
+            OldKraken.UIHub:Toggle()
+        end
+    </Binding>
+</Bindings>

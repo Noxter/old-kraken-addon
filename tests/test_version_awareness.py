@@ -308,4 +308,14 @@ lua_alpha_gate.execute('''
     assert(hub.gateOverlay:IsShown(), 'Gate overlay must show for alpha threshold')
 ''')
 
+# 11. Hotfix version 0.5.10.1 is stable: older 0.5.10 is ignored, newer 0.5.11 is detected
+lua_hotfix = make_runtime('0.5.10.1')
+lua_hotfix.execute('''
+    local comm = OldKraken.Communication
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.10', 'GUILD', 'OlderStable')
+    assert(comm:GetNewestKnownVersion() == nil, '0.5.10 must not be newer than 0.5.10.1')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.11', 'GUILD', 'NewerStable')
+    assert(comm:GetNewestKnownVersion() == '0.5.11', '0.5.11 must be newer than 0.5.10.1')
+''')
+
 print('Version awareness checks passed')

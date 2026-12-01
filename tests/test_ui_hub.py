@@ -136,7 +136,7 @@ function OldKraken:On() end
 lua.execute((root / 'Workshop.lua').read_text(encoding='utf-8'))
 lua.execute('''
 local workshop = OldKraken.UIHub.pages.workshop
-assert(workshop and workshop.title == 'Майстерня' and workshop.shortcut == '04')
+assert(workshop and workshop.title == 'Майстерня' and workshop.shortcut == '05')
 assert(OldKraken.UIHub.buttons.workshop and OldKraken.UIHub.buttons.workshop.point[5] == -250)
 
 function UnitName() return 'Tester', 'Realm' end
@@ -280,6 +280,10 @@ english.execute('''
         return origBind(win, suffix, sidebar)
     end
     guildName = 'Sea Wolves'
+    hub:ShowPage('help')
+    assert(hub.contentTitle.text == 'Help')
+    assert(hub.pages.help and hub.pages.help.frame and hub.pages.help.frame:IsShown())
+    assert(hub.bottomDivider ~= nil)
     hub:ShowPage('settings')
     addonEvents.scripts.OnEvent(addonEvents, 'PLAYER_GUILD_UPDATE', 'player')
     assert(hub.contentTitle.text == 'Settings')

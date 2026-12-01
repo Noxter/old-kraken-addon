@@ -29,15 +29,22 @@ for lang, expected_lbrs, expected_ubrs in (
     lua.execute('''
         local cat = OldKraken.ActivityCatalog
         assert(cat.IsValidActivity('dungeon', 'lbrs'))
-        assert(cat.IsValidActivity('dungeon', 'ubrs'))
-        local found = {}
+        assert(cat.IsValidActivity('raid', 'ubrs'))
+        assert(cat.IsValidActivity('dungeon', 'ubrs')) -- legacy compatibility
+        local foundDungeon, foundRaid = {}, {}
         for _, entry in ipairs(cat.dungeon) do
             if entry.value == 'lbrs' or entry.value == 'ubrs' then
-                found[entry.value] = entry
+                foundDungeon[entry.value] = entry
             end
         end
-        assert(found.lbrs and found.lbrs.label == _exp_lbrs and found.lbrs.min == 55 and found.lbrs.max == 60)
-        assert(found.ubrs and found.ubrs.label == _exp_ubrs and found.ubrs.min == 58 and found.ubrs.max == 60)
+        for _, entry in ipairs(cat.raid) do
+            if entry.value == 'ubrs' then
+                foundRaid[entry.value] = entry
+            end
+        end
+        assert(foundDungeon.lbrs and foundDungeon.lbrs.label == _exp_lbrs and foundDungeon.lbrs.min == 55 and foundDungeon.lbrs.max == 60)
+        assert(not foundDungeon.ubrs, 'ubrs must be moved out of active dungeons')
+        assert(foundRaid.ubrs and foundRaid.ubrs.label == _exp_ubrs and foundRaid.ubrs.min == 58 and foundRaid.ubrs.max == 60 and foundRaid.ubrs.size == 10)
         assert(cat.IsCanonicalTitle('lbrs', _exp_lbrs))
         assert(cat.IsCanonicalTitle('ubrs', _exp_ubrs))
         assert(not cat.IsCanonicalTitle('lbrs', 'Пік Чорної гори (BRS)'))

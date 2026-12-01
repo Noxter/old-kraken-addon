@@ -33,7 +33,6 @@ local dungeons = {
     {value='dm-north', label='Забуте Місто: Північ (DM North)', min=57, max=60},
     {value='blackmaw', label='Фортеця Чорнощелепих (BMH)', min=55, max=60},
     {value='lbrs', label='Нижній пік Чорної гори (LBRS)', min=55, max=60},
-    {value='ubrs', label='Верхній пік Чорної гори (UBRS)', min=58, max=60},
     {value='scholo', label='Шоломанса (Scholo)', min=58, max=60},
     {value='strat-live', label='Стратхольм: Жива частина (Strat Live)', min=58, max=60},
     {value='strat-undead', label='Стратхольм: Нежить (Strat UD)', min=58, max=60},
@@ -44,11 +43,13 @@ local raids = {
     {value='barrowdeeps', label='Курганні глибини (BD)', min=60, max=60, size=10},
     {value='hyjalsummit', label='Вершина Гіджала (HS)', min=60, max=60, size=20},
     {value='onyxia', label='Лігво Оніксії (Ony)', min=60, max=60, size=40},
+    {value='ubrs', label='Верхній пік Чорної гори (UBRS)', min=58, max=60, size=10},
 }
 local legacyDungeons = {
     {value='sm', label='Червоний монастир (SM)', min=30, max=46},
     {value='maraudon', label='Мародон (Mara)', min=46, max=55},
     {value='dm', label='Забуте Місто (DM)', min=55, max=60},
+    {value='ubrs', label='Верхній пік Чорної гори (UBRS)', min=58, max=60},
     {value='strat', label='Стратхольм (Strat)', min=58, max=60},
 }
 OldKraken.ActivityCatalog = {dungeon=dungeons, raid=raids, legacy={dungeon=legacyDungeons, raid={}}, roleIcons={

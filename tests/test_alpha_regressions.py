@@ -256,6 +256,9 @@ def test_packaged_version_identifies_actual_commit():
         assert toc.read_bytes() == b'## Interface: 16001\r\n## Version: 0.5.4-alpha.1+g0123456789ab\r\nCore.lua\r\n'
         subprocess.run([sys.executable, str(script), str(toc), 'f' * 40], check=True)
         assert b'0.5.4-alpha.1+gffffffffffff' in toc.read_bytes()
+        toc.write_bytes(b'## Interface: 16001\r\n## Version: 0.5.10.1\r\nCore.lua\r\n')
+        subprocess.run([sys.executable, str(script), str(toc), commit], check=True)
+        assert b'## Version: 0.5.10.1+g0123456789ab\r\n' in toc.read_bytes()
         before = toc.read_bytes()
         result = subprocess.run([sys.executable, str(script), str(toc), 'bad'], capture_output=True)
         assert result.returncode != 0 and toc.read_bytes() == before

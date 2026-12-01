@@ -64,6 +64,64 @@ local function HasAddon(name)
     return comm and comm.HasRosterAddon and comm:HasRosterAddon(name)
 end
 
+local function GetAddonVersion(name)
+    local comm = OldKraken.Communication
+    return comm and comm.GetRosterVersion and comm:GetRosterVersion(name) or nil
+end
+
+local function IsAlphaVersionFilterEnabled()
+    local v = OldKraken and OldKraken.version
+    return type(v) == 'string' and v:lower():find('alpha', 1, true) ~= nil
+end
+
+local function AddonFilterLabel(value)
+    if ADDON_LABELS[value] then
+        return T(ADDON_LABELS[value])
+    end
+    if IsAlphaVersionFilterEnabled() and type(value) == 'string' and value:sub(1, 4) == 'ver:' then
+        return T('Версія: ') .. value:sub(5)
+    end
+    return T(ADDON_LABELS.all)
+end
+
+local function CollectAddonVersions()
+    local counts, list = {}, {}
+    for _, member in ipairs(rosterData) do
+        local version = GetAddonVersion(member.name)
+        if type(version) == 'string' and version ~= '' then
+            if not counts[version] then
+                counts[version] = 0
+                list[#list + 1] = version
+            end
+            counts[version] = counts[version] + 1
+        end
+    end
+    local comm = OldKraken.Communication
+    local compare = comm and comm.CompareVersions
+    local valid = {}
+    if compare then
+        for _, v in ipairs(list) do
+            valid[v] = compare(comm, v, v) == 0
+        end
+    end
+    table.sort(list, function(a, b)
+        local aValid, bValid = valid[a] == true, valid[b] == true
+        if aValid ~= bValid then
+            return aValid
+        end
+        if aValid then
+            local cmp = compare(comm, a, b)
+            if cmp == 1 or cmp == -1 then return cmp == 1 end
+        end
+        return a > b
+    end)
+    local result = {}
+    for _, version in ipairs(list) do
+        result[#result + 1] = {version = version, count = counts[version]}
+    end
+    return result
+end
+
 local copyFrame, memberMenu
 local selectedProfileName, savedScrollOffset = nil, 0
 local OpenMemberProfile, CloseMemberProfile, RenderMemberProfile
@@ -244,7 +302,7 @@ local function UpdateFilterButtonLabels()
         rosterFrame.classDropdown,
         settings.class == "ALL" and T("Клас: усі") or (T("Клас: ") .. ClassLabel(settings.class))
     )
-    UIDropDownMenu_SetText(rosterFrame.addonFilter, ADDON_LABELS[addonFilter] or ADDON_LABELS.all)
+    UIDropDownMenu_SetText(rosterFrame.addonFilter, AddonFilterLabel(addonFilter))
     if rosterFrame.searchHint then
         rosterFrame.searchHint:SetShown((settings.search or "") == "")
     end
@@ -267,9 +325,13 @@ local function MatchesFilters(member)
     end
 
     if addonFilter ~= 'all' then
-        local installed = HasAddon(member.name)
-        if addonFilter == 'yes' and not installed then return false end
-        if addonFilter == 'unknown' and installed then return false end
+        if addonFilter:sub(1, 4) == 'ver:' then
+            if IsAlphaVersionFilterEnabled() and GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
+        else
+            local installed = HasAddon(member.name)
+            if addonFilter == 'yes' and not installed then return false end
+            if addonFilter == 'unknown' and installed then return false end
+        end
     end
     return true
 end
@@ -455,6 +517,38 @@ local function CreateRosterWindow(parent)
     frame.totalChip:ClearAllPoints()
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
+    if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 28})
+        rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, -2)
+        rosterSubTab:SetActive(true)
+
+        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 28})
+        historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
+        historySubTab:SetActive(false)
+
+        local function showRosterTab()
+            if CloseMemberProfile then CloseMemberProfile() end
+            if frame.historyPanel then frame.historyPanel:Hide() end
+            rosterSubTab:SetActive(true)
+            historySubTab:SetActive(false)
+        end
+        local function showHistoryTab()
+            if CloseMemberProfile then CloseMemberProfile() end
+            if frame.historyPanel then
+                frame.historyPanel:Show()
+                OldKraken.GuildRosterHistory:RequestLog()
+                OldKraken.GuildRosterHistory:RenderUI()
+            end
+            rosterSubTab:SetActive(false)
+            historySubTab:SetActive(true)
+        end
+        frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
+        rosterSubTab:SetScript("OnClick", showRosterTab)
+        historySubTab:SetScript("OnClick", showHistoryTab)
+        frame.rosterSubTab = rosterSubTab
+        frame.historySubTab = historySubTab
+    end
+
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
     OldKraken.UIStyle.Input(searchBox, {rounded = true})
     searchBox:SetSize(248, 34)
@@ -531,15 +625,26 @@ local function CreateRosterWindow(parent)
     UIDropDownMenu_SetWidth(filter, 152)
     UIDropDownMenu_JustifyText(filter, 'LEFT')
     UIDropDownMenu_Initialize(filter, function(_, level)
-        for _, entry in ipairs({{'all', ADDON_LABELS.all}, {'yes', ADDON_LABELS.yes}, {'unknown', ADDON_LABELS.unknown}}) do
+        for _, entry in ipairs({{'all', T(ADDON_LABELS.all)}, {'yes', T(ADDON_LABELS.yes)}, {'unknown', T(ADDON_LABELS.unknown)}}) do
             local value, label = entry[1], entry[2]
             local info = UIDropDownMenu_CreateInfo()
-            info.text = label; info.checked = addonFilter == value
+            info.text = label; info.value = value; info.checked = addonFilter == value
             info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, label); Roster:Render() end
             UIDropDownMenu_AddButton(info, level)
         end
+        if IsAlphaVersionFilterEnabled() then
+            for _, entry in ipairs(CollectAddonVersions()) do
+                local value = 'ver:' .. entry.version
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = string.format('%s (%d)', entry.version, entry.count)
+                info.value = value
+                info.checked = addonFilter == value
+                info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
+                UIDropDownMenu_AddButton(info, level)
+            end
+        end
     end)
-    UIDropDownMenu_SetText(filter, ADDON_LABELS.all); frame.addonFilter = filter
+    UIDropDownMenu_SetText(filter, AddonFilterLabel(addonFilter)); frame.addonFilter = filter
 
     local resetButton = CreateFrame("Button", "OldKrakenRosterResetButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(resetButton, nil, {rounded = true})
@@ -696,6 +801,12 @@ local function CreateRosterWindow(parent)
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(addonText, 12) end
         panel.addonText = addonText
 
+        local altSummaryText = panel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        altSummaryText:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -32, -96)
+        altSummaryText:SetJustifyH('RIGHT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altSummaryText, 12) end
+        panel.altSummaryText = altSummaryText
+
         local specTitle = panel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
         specTitle:SetPoint('TOPLEFT', panel, 'TOPLEFT', 32, -188)
         specTitle:SetText(T('Спеціалізація'))
@@ -815,6 +926,119 @@ local function CreateRosterWindow(parent)
         panel.copyButton = makeActionBtn(T("Скопіювати ім'я"), 730, 140, nil, function()
             if panel.member then CopyName(panel.member.name) end
         end)
+        panel.makeMainButton = makeActionBtn(T('Зробити мейном'), 412, 160, nil, function()
+            if panel.member and OldKraken.GuildRosterAlts and type(OldKraken.GuildRosterAlts.SetMain) == 'function' then
+                OldKraken.GuildRosterAlts:SetMain(panel.member.name)
+            end
+        end)
+        panel.makeMainButton:Hide()
+
+        local altsPanel = CreateFrame('Frame', nil, panel)
+        altsPanel:SetPoint('TOPLEFT', panel, 'TOPLEFT', 14, -412)
+        altsPanel:SetSize(872, 134)
+        if OldKraken.UIStyle.Panel then
+            OldKraken.UIStyle.Panel(altsPanel, 0, 0, 872, 134)
+        end
+        local altsTitle = altsPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        altsTitle:SetPoint('TOPLEFT', altsPanel, 'TOPLEFT', 18, -12)
+        altsTitle:SetText(T('Персонажі гравця'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsTitle, 14, true) end
+        if colors.brandGold then altsTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+
+        local altsPrev = CreateFrame('Button', nil, altsPanel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(altsPrev, nil, {rounded = true})
+        altsPrev:SetSize(24, 20)
+        altsPrev:SetPoint('TOPRIGHT', altsPanel, 'TOPRIGHT', -82, -10)
+        altsPrev:SetText('<')
+        altsPrev:Hide()
+        panel.altsPrev = altsPrev
+
+        local altsPageText = altsPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        altsPageText:SetPoint('LEFT', altsPrev, 'RIGHT', 6, 0)
+        altsPageText:SetWidth(30)
+        altsPageText:SetJustifyH('CENTER')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsPageText, 11) end
+        if colors.mutedText then altsPageText:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+        altsPageText:Hide()
+        panel.altsPageText = altsPageText
+
+        local altsNext = CreateFrame('Button', nil, altsPanel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(altsNext, nil, {rounded = true})
+        altsNext:SetSize(24, 20)
+        altsNext:SetPoint('LEFT', altsPageText, 'RIGHT', 6, 0)
+        altsNext:SetText('>')
+        altsNext:Hide()
+        panel.altsNext = altsNext
+
+        panel.altsPage = 1
+        altsPrev:SetScript('OnClick', function()
+            if panel.altsPage and panel.altsPage > 1 and panel.member then
+                panel.altsPage = panel.altsPage - 1
+                RenderMemberProfile(panel.member)
+            end
+        end)
+        altsNext:SetScript('OnClick', function()
+            if panel.member then
+                panel.altsPage = (panel.altsPage or 1) + 1
+                RenderMemberProfile(panel.member)
+            end
+        end)
+
+        panel.altRows = {}
+        for i = 1, 6 do
+            local col = (i - 1) % 2
+            local rowIdx = math.floor((i - 1) / 2)
+            local x = col == 0 and 18 or 450
+            local y = -38 - rowIdx * 29
+            local card = CreateFrame('Button', nil, altsPanel)
+            card:SetSize(404, 25)
+            card:SetPoint('TOPLEFT', altsPanel, 'TOPLEFT', x, y)
+
+            local cardBg = card:CreateTexture(nil, 'BACKGROUND')
+            cardBg:SetAllPoints(card)
+            cardBg:SetColorTexture(1, 1, 1, 0.025)
+            card.bg = cardBg
+
+            local hl = card:CreateTexture(nil, 'HIGHLIGHT')
+            hl:SetAllPoints(card)
+            hl:SetColorTexture(1, 1, 1, 0.06)
+
+            local dot = card:CreateTexture(nil, 'OVERLAY')
+            dot:SetSize(9, 9)
+            dot:SetPoint('LEFT', card, 'LEFT', 8, 0)
+            card.dot = dot
+
+            local nameLabel = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            nameLabel:SetPoint('LEFT', dot, 'RIGHT', 7, 0)
+            nameLabel:SetWidth(160)
+            nameLabel:SetJustifyH('LEFT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(nameLabel, 12, true) end
+            card.nameLabel = nameLabel
+
+            local profLabel = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            profLabel:SetPoint('LEFT', nameLabel, 'RIGHT', 6, 0)
+            profLabel:SetWidth(165)
+            profLabel:SetJustifyH('LEFT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(profLabel, 11) end
+            if colors.mutedText then profLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+            card.profLabel = profLabel
+
+            local badge = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            badge:SetPoint('RIGHT', card, 'RIGHT', -6, 0)
+            badge:SetJustifyH('RIGHT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(badge, 11, true) end
+            card.badge = badge
+
+            card:SetScript('OnClick', function(self)
+                if self.targetMember and OpenMemberProfile then
+                    OpenMemberProfile(self.targetMember)
+                end
+            end)
+            card:Hide()
+            panel.altRows[i] = card
+        end
+        altsPanel:Hide()
+        panel.altsPanel = altsPanel
 
         panel:Hide()
         return panel
@@ -966,6 +1190,129 @@ RenderMemberProfile = function(member)
     if type(panel.copyButton.ClearAllPoints) == 'function' then
         panel.copyButton:ClearAllPoints()
         panel.copyButton:SetPoint('TOPLEFT', panel, 'TOPLEFT', selfMember and 222 or 730, -344)
+    end
+
+    local altsMod = OldKraken.GuildRosterAlts
+    local altGroup = nil
+    local rosterLookup = nil
+    if altsMod and type(altsMod.GetMemberGroup) == 'function' then
+        rosterLookup = {}
+        for i = 1, #rosterData do
+            local rm = rosterData[i]
+            if rm and type(rm.name) == 'string' and rm.name ~= '' then
+                local short = rm.name:match('^([^%-]+)') or rm.name
+                rosterLookup[short] = rm
+            end
+        end
+        altGroup = altsMod:GetMemberGroup(member.name, rosterLookup)
+    end
+
+    local memberShort = type(member.name) == 'string' and (member.name:match('^([^%-]+)') or member.name) or ''
+    if panel.altSummaryText then
+        if altGroup and altGroup.main then
+            local altCount = math.max(0, #altGroup.members - 1)
+            if altGroup.main == memberShort then
+                panel.altSummaryText:SetText('|cffe0b052' .. string.format(T('Мейн · %d тв.'), altCount) .. '|r')
+            else
+                panel.altSummaryText:SetText('|cff9aa5b1' .. string.format(T('Мейн: %s'), altGroup.main) .. '|r')
+            end
+        else
+            panel.altSummaryText:SetText('')
+        end
+    end
+
+    if panel.makeMainButton then
+        local showMakeMain = selfMember and altGroup and altGroup.main ~= memberShort
+        if type(panel.makeMainButton.SetShown) == 'function' then
+            panel.makeMainButton:SetShown(showMakeMain and true or false)
+        end
+    end
+
+    if panel.altsPanel and panel.altRows then
+        for _, card in ipairs(panel.altRows) do
+            card.targetMember = nil
+            card:Hide()
+        end
+        if altGroup and #altGroup.members >= 2 then
+            local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+            local gold = colors.brandGold or {0.88, 0.69, 0.32}
+            local muted = colors.mutedText or {0.63, 0.67, 0.73}
+            local perPage = #panel.altRows
+            local totalPages = math.max(1, math.ceil(#altGroup.members / perPage))
+            if panel.altsMemberName ~= member.name then
+                panel.altsMemberName = member.name
+                panel.altsPage = 1
+            end
+            local curPage = math.min(totalPages, math.max(1, panel.altsPage or 1))
+            panel.altsPage = curPage
+            local offset = (curPage - 1) * perPage
+
+            if panel.altsPrev and panel.altsNext and panel.altsPageText then
+                local showPager = totalPages > 1
+                if type(panel.altsPrev.SetShown) == 'function' then panel.altsPrev:SetShown(showPager) end
+                if type(panel.altsNext.SetShown) == 'function' then panel.altsNext:SetShown(showPager) end
+                if type(panel.altsPageText.SetShown) == 'function' then panel.altsPageText:SetShown(showPager) end
+                if showPager then
+                    panel.altsPageText:SetText(tostring(curPage) .. '/' .. tostring(totalPages))
+                    if type(panel.altsPrev.SetEnabled) == 'function' then panel.altsPrev:SetEnabled(curPage > 1) end
+                    if type(panel.altsNext.SetEnabled) == 'function' then panel.altsNext:SetEnabled(curPage < totalPages) end
+                end
+            end
+
+            for i = 1, math.min(perPage, #altGroup.members - offset) do
+                local altName = altGroup.members[offset + i]
+                local rm = rosterLookup and rosterLookup[altName]
+                local card = panel.altRows[i]
+                card.targetMember = rm
+                if rm and rm.isOnline then
+                    card.dot:SetTexture('Interface\\AddOns\\OldKraken\\Media\\StatusOnline.tga')
+                else
+                    card.dot:SetTexture('Interface\\AddOns\\OldKraken\\Media\\StatusOffline.tga')
+                end
+                local lvlText = (rm and tonumber(rm.level) and rm.level > 0) and (tostring(rm.level) .. ' ') or ''
+                card.nameLabel:SetText(lvlText .. altName)
+                local cc = rm and rm.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[rm.classFile]
+                if cc then
+                    card.nameLabel:SetTextColor(cc.r, cc.g, cc.b)
+                else
+                    card.nameLabel:SetTextColor(0.93, 0.94, 0.96)
+                end
+
+                local profText = ''
+                if workshopReady and rm then
+                    local aprofs = OldKraken.Workshop:GetMemberProfessions(rm.name)
+                    if type(aprofs) == 'table' and #aprofs > 0 then
+                        local names = {}
+                        for pIdx = 1, math.min(2, #aprofs) do
+                            local pn = OldKraken.Workshop:ProfessionInfo(aprofs[pIdx].id)
+                            if pn and pn ~= '' then names[#names + 1] = pn end
+                        end
+                        profText = table.concat(names, ', ')
+                    end
+                end
+                card.profLabel:SetText(profText)
+
+                local isMainAlt = (altName == altGroup.main)
+                card.badge:SetText(isMainAlt and T('Мейн') or T('Твінк'))
+                if isMainAlt then
+                    card.badge:SetTextColor(gold[1], gold[2], gold[3])
+                else
+                    card.badge:SetTextColor(muted[1], muted[2], muted[3])
+                end
+                if card.bg then
+                    if altName == memberShort then
+                        local sel = colors.sel or {0.102, 0.141, 0.302, 1}
+                        card.bg:SetColorTexture(sel[1], sel[2], sel[3], 0.75)
+                    else
+                        card.bg:SetColorTexture(1, 1, 1, 0.025)
+                    end
+                end
+                card:Show()
+            end
+            panel.altsPanel:Show()
+        else
+            panel.altsPanel:Hide()
+        end
     end
 end
 
@@ -1128,6 +1475,8 @@ local function ActiveFilterDescription()
         parts[#parts + 1] = T("аддон: є")
     elseif addonFilter == "unknown" then
         parts[#parts + 1] = T("аддон: не виявлено")
+    elseif IsAlphaVersionFilterEnabled() and type(addonFilter) == "string" and addonFilter:sub(1, 4) == "ver:" then
+        parts[#parts + 1] = T("версія: ") .. addonFilter:sub(5)
     end
     if #parts == 0 then
         return nil
@@ -1523,6 +1872,11 @@ eventFrame:SetScript('OnEvent', function() Roster:ScheduleRefresh(true) end)
 if type(OldKraken.On)=='function' then
     OldKraken:On('ROSTER_ADDON_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() Roster:ScheduleRefresh(false) end)
+    OldKraken:On('GUILD_ROSTER_ALTS_UPDATED',function()
+        if rosterFrame and rosterFrame.profilePanel and rosterFrame.profilePanel.IsVisible and rosterFrame.profilePanel:IsVisible() and rosterFrame.profilePanel.member then
+            RenderMemberProfile(rosterFrame.profilePanel.member)
+        end
+    end)
 end
 
 SLASH_OLDKRAKEN1 = "/okr"
@@ -1548,51 +1902,22 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     elseif command == 'orders' then
         if OldKraken.WorkshopOrders then OldKraken.WorkshopOrders:Show() end
         return
-    elseif command == 'workshop migrate' then
-        if OldKraken.Database and type(OldKraken.Database.ConfirmWorkshopMigration) == 'function' then
-            local ok, status = OldKraken.Database:ConfirmWorkshopMigration()
-            if ok and status == 'completedWithOverflow' then
-                chatInfo(T('Міграцію Майстерні завершено, але не всі конфлікти вмістилися у сховище конфліктів. Старі дані збережено без змін.'))
-            elseif ok then
-                chatInfo(T('Міграцію Майстерні завершено.'))
-            elseif status == 'unavailable' then
-                chatError(T('Майстерня ще завантажується. Спробуйте перенесення пізніше.'))
-            else
-                chatInfo(T('Немає очікуваної міграції Майстерні для поточного світу.'))
-            end
-            if ok and type(OldKraken.Database.WorkshopMigrationConflicts)=='function' then
-                local count=OldKraken.Database.WorkshopMigrationConflicts()
-                if count>0 then chatInfo(T('Збережено розбіжностей: ')..count..T('. Переглянути: /okr workshop conflicts')) end
-            end
-        end
-        return
-    elseif command == 'workshop conflicts' then
-        if OldKraken.Database and type(OldKraken.Database.WorkshopMigrationConflicts)=='function' then
-            local count,sections,overflow=OldKraken.Database.WorkshopMigrationConflicts()
-            chatInfo(T('Невирішених розбіжностей Майстерні: ')..count)
-            if sections.orderDrafts then
-                chatInfo(T('Чернетка: /okr workshop draft legacy — стара; /okr workshop draft canonical — поточна до перенесення.'))
-            end
-            if sections.pendingDeliveryTallies then
-                chatInfo(T('Облік передач очікує відповідного замовлення; невідповідні дані збережено окремо.'))
-            end
-            if count>(sections.orderDrafts or 0)+(sections.pendingDeliveryTallies or 0) or overflow then
-                chatInfo(T('Інші розбіжності збережені в даних аддона; старий розділ не видалено.'))
-            end
-        end
-        return
-    elseif command == 'workshop draft legacy' or command == 'workshop draft canonical' then
-        if OldKraken.Database and type(OldKraken.Database.ChooseWorkshopDraft)=='function' then
-            local choice=command=='workshop draft legacy' and 'legacy' or 'canonical'
-            if OldKraken.Database.ChooseWorkshopDraft(choice) then
-                chatInfo(T('Обрану чернетку відновлено.'))
-            else
-                chatInfo(T('Для цього персонажа немає збереженої розбіжності чернеток.'))
-            end
-        end
-        return
     elseif command == 'workshop' or command == 'craft' then
         if OldKraken.Workshop then OldKraken.Workshop:Show() end
+        return
+    elseif command == 'new' or command == 'whatsnew' then
+        if OldKraken.WhatsNew then OldKraken.WhatsNew:Show(true) end
+        return
+    elseif command == 'chat clear' then
+        if OldKraken.GuildChat and OldKraken.GuildChat:ClearHistory() then
+            chatInfo(T('Історію гільдійського чату очищено.'))
+        end
+        return
+    elseif command == 'chat' then
+        if OldKraken.GuildChat then OldKraken.GuildChat:Show() end
+        return
+    elseif command == 'roster history' then
+        if OldKraken.GuildRosterHistory then OldKraken.GuildRosterHistory:Show() end
         return
     elseif command == 'events' or command == 'calendar' then
         if OldKraken.GuildEvents then OldKraken.GuildEvents:Show() end

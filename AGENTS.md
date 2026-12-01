@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальний стан коду (`0.5.8-alpha.2` у `alpha`, `0.5.8` у `main`).** Обидві гілки містять повну структуру аддона (20 файлів), схема БД v3.
+> **Цей файл описує актуальний стан коду (`0.5.11-alpha.1` у `alpha`, `0.5.9` у `main`).** Обидві гілки містять повну структуру аддона (20 Lua-файлів у `main`, 24 у `alpha`, включно з `ItemLinkLocale.lua`, `GuildRosterHistory.lua`, `GuildChat.lua` і `WhatsNew.lua`); схема БД: `v3` у `main`, `v4` у `alpha`.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -13,17 +13,18 @@
 
 ## 1. Що це і для чого
 
-Аддон WoW на Lua для україномовної гільдії: реєстр гільдії, Group Finder (пошук групи), гільдійний календар подій, «майстерня» (професії, рецепти, замовлення на крафт).
+Аддон WoW на Lua для україномовної гільдії: реєстр гільдії з історією змін складу, окремий гільдійний чат, Group Finder (пошук групи), гільдійний календар подій, «майстерня» (професії, рецепти, замовлення на крафт), а також екран «Що нового», довідка й сторінка налаштувань.
 
 - **Цільовий клієнт:** WoW Forever `1.60.1 (70938)`, `## Interface: 16001`. Retail/Classic **не цільові** — не додавай гілки «для сумісності», якщо про це не просили.
 - **Runtime:** **Lua 5.1**. Заборонено: `goto`, `continue`, побітові оператори (`&`, `|`, `<<`, `>>`, `~`), `//`, `table.pack`/`table.unpack` (тільки `unpack`), `#`-оператор на nil-таблицях, конструкції з 5.2+.
 - Доступні хелпери WoW: `strsplit`, `strjoin`, `tinsert`, `tremove`, `wipe`, `format`, `pcall`, `C_Timer.After/NewTicker`, `GetTime`, `GetServerTime`, `hooksecurefunc`.
-- **Без XML** — весь UI будується кодом. **Без обов'язкових зовнішніх бібліотек** (допускається лише optional-інтеграція `LibStub`/`LibDataBroker-1.1`/`LibDBIcon-1.0` через `OptionalDeps` і `pcall` із вбудованим fallback у `Minimap.lua`; без Ace3). **Без робочих маркерів `TODO`/`FIXME`/`XXX`/`HACK`** — заборонено додавати їх у код і документацію; обмеження описуй прозою в коментарях і документації.
+- **Без XML-розмітки UI** — весь UI будується кодом; єдиний XML — `Bindings.xml` із двома keybindings. **Без обов'язкових зовнішніх бібліотек** (допускається лише optional-інтеграція `LibDataBroker-1.1`/`LibDBIcon-1.0` через `OptionalDeps` і `pcall` із вбудованим fallback у `Minimap.lua`; `LibStub` у `OptionalDeps` не вказаний; без Ace3). **Без робочих маркерів `TODO`/`FIXME`/`XXX`/`HACK`** — заборонено додавати їх у код і документацію; обмеження описуй прозою в коментарях і документації.
 - **Мова:** українська за замовчуванням, англійська через налаштування. Для нового тексту інтерфейсу додавай англійський відповідник у `Locale.lua`. Коментарі, ідентифікатори й назви функцій — англійською.
+- **CurseForge:** https://www.curseforge.com/wow/addons/old-kraken
 
 ### Розмір коду
 
-20 Lua-файлів. Найбільші: `GroupFinderUI.lua` (2865), `WorkshopRecipes.lua` (1918), `GuildEvents.lua` (1677), `GuildRoster.lua` (1590), `WorkshopOrders.lua` (1401), `Core.lua` (1307).
+24 Lua-файли. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
 
 ---
 
@@ -33,8 +34,8 @@
 
 | Шлях | Гілка / стан | Призначення |
 |---|---|---|
-| `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.8-alpha.2`)** |
-| `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.8`)** |
+| `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.11-alpha.1`)** |
+| `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.9`)** |
 | `~/Projects/copilot-worktrees/old-kraken-addon/copilot-prewarm-fluffy-winner` | detached worktree | службовий |
 
 **Перед початком роботи завжди:** `git status -sb` + `git log --oneline -1` у `old-kraken-alpha`. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
@@ -47,12 +48,14 @@
 
 ```
 Database.lua          Locale.lua          Core.lua            UIHub.lua
-Communication.lua     GuildRoster.lua     ActivityCatalog.lua
-GroupFinder.lua       GroupFinderIntegration.lua   GroupFinderChat.lua
-GroupFinderUI.lua     GroupFinderAPI.lua           GuildEvents.lua
-Workshop.lua          WorkshopRecipes.lua          WorkshopSync.lua
-WorkshopOrders.lua    WorkshopDeliveries.lua       Minimap.lua
-ChatLayoutSwitcher.lua
+Communication.lua     GuildRoster.lua     GuildRosterHistory.lua
+GuildChat.lua         ActivityCatalog.lua GroupFinder.lua
+GroupFinderIntegration.lua   GroupFinderChat.lua   ItemLinkLocale.lua
+GroupFinderUI.lua     GroupFinderAPI.lua  GuildEvents.lua
+Workshop.lua          WorkshopRecipes.lua WorkshopSync.lua
+WorkshopOrders.lua    WorkshopDeliveries.lua
+Minimap.lua           ChatLayoutSwitcher.lua
+WhatsNew.lua
 ```
 
 Наслідки, які не можна порушувати:
@@ -62,6 +65,7 @@ ChatLayoutSwitcher.lua
 - `WorkshopDeliveries.lua` на file scope робить `local orders = OldKraken.WorkshopOrders` → **мусить вантажитися після `WorkshopOrders.lua`**.
 - `UIHub.lua` вантажиться **до** сторінок: кожна сторінка реєструється через `UIHub:RegisterPage(key, title, shortcut, create)` на file scope, і **порядок реєстрації = порядок вкладок**.
 - `ActivityCatalog.lua` вантажиться до `GuildEvents.lua` і `GroupFinderUI.lua`, які читають його на file scope.
+- `GuildRosterHistory.lua` і `GuildChat.lua` вантажаться відразу після `GuildRoster.lua`; `WhatsNew.lua` — останнім, після `ChatLayoutSwitcher.lua`.
 - **Файли, які додаєш у `OldKraken.toc`, мають існувати** — CI (`validate-pr.yml`) і обидва packaging-воркфлоу парсять TOC через `awk` і падають, якщо файлу немає.
 
 ---
@@ -73,9 +77,9 @@ ChatLayoutSwitcher.lua
 - **UI:** усі контроли — через `OldKraken.UIStyle`:
   - `UIStyle.Window(frame)`, `UIStyle.Button(...)`, `UIStyle.Input(...)`, `UIStyle.Dropdown(...)`, `UIStyle.Panel(...)`, `UIStyle.Colors`, `UIStyle.EmblemPath()`.
   - `UIStyle.Dropdown` вимагає **іменованого** фрейму (він реєструє його у `UIDropDownMenu_*`). Безымянний фрейм зламає дропдаун.
-  - Палітра: фон `0.025,0.035,0.055`, панель `0.055,0.07,0.095`, золото `0.88,0.69,0.32`, синя кнопка `0.30,0.37,0.83`.
+  - Палітра: фон `0.025,0.035,0.055`, панель `0.055,0.07,0.095`, золото `0.88,0.69,0.32`, primary button `0.20,0.31,0.56`, `selEdge` `0.478,0.541,0.980` (див. `UIStyle.Colors` у `Core.lua`).
 - **Чат:** префікс інформації — `|cff2ec4b6Old Kraken|r:`, помилки — `|cffff5555`.
-- **Медіа:** шляхи **жорстко** вигляду `Interface\AddOns\OldKraken\Media\...` — прив'язані до **назви теки `OldKraken`**, а не до `OldKraken.name`. `UIStyle.EmblemPath()` використовує `OldKraken.name` (правильно), але в `ActivityCatalog.SetArtwork` шлях складено через `OldKraken.name` — якщо перейменуєш теку аддона, зламається все. Файли в `Media/`: `OldKrakenKraken.tga`, `OldKrakenEmblem.tga`, `RoleSlot.tga`, `StatusOnline.tga`, `StatusOffline.tga`, `Media/Raids/*.tga`.
+- **Медіа:** шляхи **жорстко** вигляду `Interface\AddOns\OldKraken\Media\...` — прив'язані до **назви теки `OldKraken`**, а не до `OldKraken.name`. `UIStyle.EmblemPath()` використовує `OldKraken.name` (правильно), але в `ActivityCatalog.SetArtwork` шлях складено через `OldKraken.name` — якщо перейменуєш теку аддона, зламається все. Файли в `Media/`: `OldKrakenKraken.tga`, `OldKrakenEmblem.tga`, `RoleSlot.tga`, `RoleIcons.tga`, `StatusOnline.tga`, `StatusOffline.tga`, `PillFill.tga`, `PillRing.tga`, `IconTrash.tga`, `Font.ttf`, `Media/Fonts/*.ttf`, `Media/Raids/*.tga` та `Media/Raids/CREDITS.txt`.
 - **Стиль:** густий, компактний Lua — багато однорядкових `if ... then return end`. Тримайся наявного стилю файлу, який редагуєш, не «покращуй» форматування сусідніх рядків.
 - **Помилки:** модулі здебільшого повертають `nil`/`false` **без повідомлення користувачу** (тиха відмова валідації). Діагностика — через `/okr comm status` і `/run`-хелпери, а не через UI-помилки.
 
@@ -85,23 +89,24 @@ ChatLayoutSwitcher.lua
 
 `## SavedVariables: OldKrakenDB` — один глобальний SavedVariables, `OldKraken.DB` — живий хендл.
 
-**`SCHEMA_VERSION = 3`** у `Database.lua`.
+**`SCHEMA_VERSION = 4`** у `Database.lua`.
 
-Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3:
+Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4:
 
 | Порог | Що додає |
 |---|---|
 | `< 1` | `settings`, `roster`, `events` |
 | `< 2` | `groupFinder` |
 | `< 3` | `workshop` |
+| `< 4` | `guildChat` |
 
 Правила:
 - **Ніколи не видаляй і не перейменовуй поля** в міграціях — «Schema migrations must preserve existing SavedVariables wherever possible». Додавай `EnsureTable` для нової секції + новий `schemaVersion`.
 - Якщо `schemaVersion > SCHEMA_VERSION` (файл з новішого білда) — БД **не чіпається**, повертається як є. Не «нормалізуй» її.
-- Після міграцій завжди `EnsureTable` для всіх секцій + `ApplyDefaults(db, DEFAULTS)` + `NormalizeRosterSettings` + `db.version = OldKraken.version`.
+- Після міграцій завжди `EnsureTable` для всіх секцій (включно з `db.settings.roster` і `db.guildChat`), `ApplyDefaults(db, DEFAULTS)`, `NormalizeRosterSettings`, `db.schemaVersion = SCHEMA_VERSION` і `db.version = OldKraken.version`.
 - Додаючи секцію — онови **три** місця: `DEFAULTS`, міграційний `if schemaVersion < N`, і `EnsureTable` у хвості `Initialize()`. Плюс `tests/test_database.py` і `TESTING.md`.
 
-### Простори імен (усе скомпільовано під realm+guild)
+### Простори імен (дані гільдії скомпільовані під realm+guild; `settings.*` глобальні)
 
 | Дані | Ключ | Місце |
 |---|---|---|
@@ -109,13 +114,14 @@ ChatLayoutSwitcher.lua
 | Майстерня (професії, рецепти, синк, замовлення) | `realm..'\001'..guild` (**спільний на гільдію**) | `DB.workshop.guilds[key]` |
 | Глобальний кеш рецептів | — | `DB.workshop.recipeCatalog` |
 | Group Finder | `realm..'\001'..guild..'\001'..name` | `DB.groupFinder[key]` |
+| Гільдійський чат | `realm..'\001'..guild` (**спільний на гільдію**) | `DB.guildChat.guilds[key].entries` |
 | Налаштування | — | `DB.settings.*` |
 
-**Важливо:** `Workshop`, `WorkshopRecipes`, `WorkshopSync`, `WorkshopOrders` пишуть в **той самий** `workshop.guilds[key]` — це один спільний скоуп. Додаючи поле, використовуй унікальний префікс (наявні: `records`, `recipes`, `recipe*`, `order*`, `pending*`), щоб не зіткнутися.
+**Важливо:** `Workshop`, `WorkshopRecipes`, `WorkshopSync`, `WorkshopOrders` пишуть в **той самий** `workshop.guilds[key]` — це один спільний скоуп. Додаючи поле, використовуй унікальний префікс (наявні серед інших: `records`, `recipes`, `recipeTombstones`, `recipeSources`, `order*`, `pending*`, `orderDrafts`), щоб не зіткнутися.
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `minimapAngle`, `showMinimapButton`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 
@@ -126,25 +132,29 @@ ChatLayoutSwitcher.lua
 ## Мапа повного довідника
 
 - **§6 Транспорт** (`Communication.lua`) — кадр `GF2^KIND^ID^PART^COUNT^HEX`,
-  payload ≤ 2560 B (80×32), закритий `VALID_TYPES`, обробники реєструються на
-  file scope під `pcall`, sender порівнюється сирим рядком (без `Ambiguate`).
+  payload ≤ 2560 B (80×32), закритий `VALID_TYPES`, обробники реєструються
+  безпосередньо на file scope (без `pcall`), sender порівнюється сирим рядком
+  (без `Ambiguate`).
 - **§7 Group Finder** — авторитет власника, `RESPONSE` = reject-only,
   `MAX_GROUPS = 100`, ролі тільки з API, LFG-probe read-only.
 - **§8 Guild Events** — релейні копії display-only, змінює лише власник,
   ≤ 100 живих подій.
-- **§9 Майстерня** — спільний скоуп `workshop.guilds[realm\001guild]`, міграція
-  ручна (`/okr workshop migrate`), `WOACT`/`WOPAYR` — свідомі no-op,
+- **§9 Майстерня** — спільний скоуп `workshop.guilds[realm\001guild]`,
+  `WOACT`/`WOPAYR` — свідомі no-op,
   `WorkshopDeliveries` — пасивний хук.
 - **§10 Ростер / Minimap / UIHub / ActivityCatalog** — сортування за локацією
   регістронезалежне, кнопки «Оновити» немає (`/okr refresh`), сторінки
-  UIHub створюються ліниво, catalog — єдине джерело назв і арту, `validActivity`
-  виводиться з каталогу.
+  UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `settings`, `help`)
+  створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв
+  і арту, `validActivity` виводиться з каталогу.
 - **§11 Команди `/okr`** — диспетчеризація: `Communication` → `GroupFinderAPI`
-  → локальні → фолбек (невідома команда відкриває ростер).
+  → `HandlePerfCommand` → локальні (`new`/`whatsnew`, `chat`, `chat clear`,
+  `roster history`, `workshop …`, `group status/sync`, `craft`) → фолбек
+  (невідома команда відкриває ростер).
 - **§12 Шина подій** — `OldKraken:On` / `Fire`; подію, що змінює БД, стріляй
   після запису.
 - **§13 Тести й CI** — запуск
-  `for test in tests/test_*.py; do python -B "$test" || exit 1; done`;
+  `for test in tests/test_*.py; do python "$test" || exit 1; done`;
   Lupa 2.8 / Lua 5.1, без pytest, CI парсить TOC через `awk`.
 
 ## 14. Розбіжності документації з кодом
@@ -153,15 +163,9 @@ ChatLayoutSwitcher.lua
 
 | Де | Що каже | Факт |
 |---|---|---|
-| `README.md`, розділ про схему БД | схема БД `2` | `SCHEMA_VERSION = 3` |
-| `README.md`, ZIP-listing | без `RoleSlot.tga`/`StatusOnline.tga`/`StatusOffline.tga` | `package-*.yml` їх копіюють |
-| `README.md`, розділ про ростер | кнопка «Оновити» в ростері | такої кнопки немає |
-| `README.md`, розділ про ростер | регістрозалежне сортування за локацією | регістронезалежне |
-| `README.md`, розділ про транспорт | «обмеження 50 … не більше п'яти спроб» | `MAX_QUEUE = 4096`, `MAX_ERROR_ATTEMPTS = 5` |
 | `Communication.lua`, коментар у `Encode` | «GF1 payloads…» | тег кадру `GF2` |
-| `README.md` / `TESTING.md`, згадка останнього CI | останній CI-ран | `f11f895` — застаріло |
 
-Розділ `README.md` про транспорт навпаки **правильний**: `SendProtocol` повертає `true` = «поставлено в чергу», **не** «доставлено». Тримай це формулювання.
+Еквівалентна примітка про `SendProtocol` = `true` → «поставлено в чергу», а не «доставлено», зараз міститься в `TESTING.md` (без назви функції). Тримай цю семантику.
 
 `docs/EVENTS_EXTERNAL_STORAGE.md` — **пропозиція**, нічого не реалізовано (ні сервера, ні супутника, ні вебкалендаря). Не починай її реалізовувати без явного запиту; там є обов'язкові «перевірити на реальному клієнті» гейти.
 
@@ -183,13 +187,13 @@ ChatLayoutSwitcher.lua
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-Усі 68 мусять пройти. Потім — ручні сценарії з `TESTING.md` (у грі), бо автоматика не покриває реальний клієнт.
+Усі 73 мусять пройти. Потім — ручні сценарії з `TESTING.md` (у грі), бо автоматика не покриває реальний клієнт.
 
 ### Чого не робити
 
 - Не комітити й не пушити без явного прохання.
 - Не чіпати незакомічені зміни інших агентів (§2).
-- Не вводити XML, зовнішні бібліотеки, нові глобали, `Ambiguate`, `UnitGroupRolesAssigned`.
+- Не додавай нові XML-файли (існує лише `Bindings.xml` для keybindings), зовнішні бібліотеки, нові глобали, `Ambiguate`, `UnitGroupRolesAssigned`.
 - Не переписувати relay-authority правила «для спрощення» — вони навмисні (релейник не доведе особу).
 - Не трактувати `WOACT`/`WOPAYR`-заглушки і `WorkshopDeliveries`-пасивність як баги.
 - Не «виправляти» `README.md`/`TESTING.md` масово — виправляй точково, коли редагуєш відповідний розділ.

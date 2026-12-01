@@ -34,9 +34,6 @@ local function connect()
     if not name or not text(guild,128) or not validRealm(realm) or not OldKraken.DB then
         active,identity,profile,store=false,nil,nil,nil; indices,indexCount,jobs,incoming,lastRequest={},0,{},{},{}; return
     end
-    if OldKraken.Database and type(OldKraken.Database.MigrateWorkshopScope)=='function' then
-        OldKraken.Database:MigrateWorkshopScope(realm,guild,false)
-    end
     local key=realm..'\001'..guild
     if active and identity==name and profile==key then return end
     local db=OldKraken.DB; if type(db.workshop)~='table' then db.workshop={} end

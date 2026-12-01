@@ -204,19 +204,6 @@ local function decode(payload,sender,isRelay)
     if not int(itemID,0,100000000) or not int(recipeID,0,100000000) or not int(paidByWorker,0,reward*10000+rewardSilver*100) or not int(assignment,0,rev) then return nil end
     return {owner=owner,id=id,rev=rev,created=created,deadline=due,profession=prof,item=item,itemID=itemID,recipeID=recipeID,quantity=qty,reward=reward,rewardSilver=rewardSilver,materials=mats,note=note,status=status,worker=worker~='' and worker or nil,candidates=candidates,acks=acks,paidByWorker=paidByWorker,assignment=assignment}
 end
-function Orders:NormalizeMigrationOrder(orderKey, order, requiredOwner)
-    if type(order)~='table' or type(order.candidates)~='table' or type(order.acks)~='table' then return nil end
-    local encoded,payload=pcall(encode,order)
-    if not encoded or type(payload)~='string' then return nil end
-    local decoded,valid=pcall(decode,payload,order.owner)
-    if not decoded or not valid or orderKey~=key(valid.owner,valid.id)
-        or (requiredOwner and valid.owner~=requiredOwner) then return nil end
-    if not requiredOwner then
-        valid.relayed=order.relayed==true
-        valid.ownerRev=valid.relayed and (int(order.ownerRev,0,valid.rev) and order.ownerRev or 0) or valid.rev
-    end
-    return valid
-end
 local function persist()
     if not scope then return end
     scope.orderOwners[identity]=own; scope.orderObserved=observed; scope.orderIntents[identity]=intents; scope.orderSequences[identity]=sequence
@@ -260,9 +247,6 @@ local function connect()
         active,identity,profile,scope,own,observed,intents,dirty,relayDirty,relaySeen=false,nil,nil,nil,{}, {}, {}, {}, {}, {}
         requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
         if window and not OldKraken.UIHub then window:Hide() end; return
-    end
-    if OldKraken.Database and type(OldKraken.Database.MigrateWorkshopScope)=='function' then
-        OldKraken.Database:MigrateWorkshopScope(realm,guild,false)
     end
     local guildKey=realm..'\001'..guild
     if active and identity==name and profile==guildKey then return end
@@ -682,18 +666,6 @@ local function pumpRelay(scheduled,entries,kind,validation,encodeEntry)
 end
 local function runOrdersTick()
     connect(); if not active then return end
-    local pendingTallies=type(scope.migrationPendingTallies)=='table' and scope.migrationPendingTallies[identity]
-    if type(pendingTallies)=='table' and OldKraken.Database and type(OldKraken.Database.IsValidWorkshopTally)=='function' then
-        for k,tally in pairs(pendingTallies) do
-            local o=get(k)
-            if o and not scope.orderDeliveryTallies[identity][k]
-                and OldKraken.Database.IsValidWorkshopTally(tally,o.quantity)
-                and tally.worker==o.worker and tally.assignment==(o.assignment or 0)
-                and tally.money<=rewardCopper(o) then
-                scope.orderDeliveryTallies[identity][k]=tally; pendingTallies[k]=nil
-            end
-        end
-    end
     local now=GetTime(); if now>=nextSync then
         if comm:SendProtocol('WOQUERY','') then nextSync=now+180 end
         for k in pairs(intents) do requestDirty[k]=true end
@@ -968,7 +940,7 @@ refresh=function()
             else row.progress:Hide() end
             if o.owner==identity and o.status~='done' and o.status~='cancelled' then
                 row.cancel:ClearAllPoints()
-                row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,window.embedded and -150 or (o.status=='open' and -109 or -104))
+                row.cancel:SetPoint('TOPLEFT',row,'TOPLEFT',112,window.embedded and -140 or (o.status=='open' and -109 or -104))
                 row.cancel:SetHeight(window.embedded and 24 or (o.status=='open' and 19 or 24)); row.cancel:Show()
             else row.cancel:Hide() end
             if OldKraken.UIStyle.ApplySelection then
@@ -1008,9 +980,13 @@ refresh=function()
         local rewardLine=rewardCopper(o)>0 and (T('|cff9ba9bcВинагорода:|r |cffffd35a')..formatReward(o)..'|r\n') or ''
         window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
         local choosing=o.owner==identity and o.status=='open'
-        local detailsHeight=window.embedded and (choosing and 225 or 360) or (choosing and 110 or 215)
-        window.detailsScroll:SetSize(350,detailsHeight)
+        local detailsHeight=window.embedded and (choosing and 196 or 338) or (choosing and 110 or 215)
+        window.detailsScroll:SetSize(window.embedded and 356 or 350,detailsHeight)
         window.detailsContent:SetHeight(math.max(detailsHeight,window.details:GetStringHeight()+8))
+        if window.lastDetailsKey~=selected then
+            window.lastDetailsKey=selected
+            if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end
+        end
         local isOwner=o.owner==identity
         window.offer:SetShown(not isOwner and o.status=='open' and o.deadline>=GetServerTime() and not o.candidates[identity] and not pending and canCraft(o))
         window.withdraw:SetShown(not isOwner and not pending and ((o.status=='open' and o.candidates[identity]) or (o.status=='assigned' and o.worker==identity)))
@@ -1054,7 +1030,8 @@ refresh=function()
             window.candidateContent:SetHeight(math.max(96,#names*48)); window.candidateTitle:Show(); window.candidateScroll:Show()
         else window.candidateTitle:Hide(); window.candidateScroll:Hide() end
     else
-        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(350,window.embedded and 360 or 215); window.detailsContent:SetHeight(window.embedded and 360 or 215); window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
+        window.lastDetailsKey=nil
+        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 356 or 350,window.embedded and 338 or 215); window.detailsContent:SetHeight(window.embedded and 338 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
     end
 end
 local function createWindow(parent)
@@ -1137,11 +1114,11 @@ local function createWindow(parent)
             card.statePill.label:SetWidth(120)
             card.statePill.label:SetJustifyH('CENTER')
         end
-        card.offer=button(card,T('Запропонувати допомогу'),8,embedded and -150 or -104,203,function(self)
+        card.offer=button(card,T('Запропонувати допомогу'),8,embedded and -140 or -104,203,function(self)
             local k=self:GetParent().entryKey
             if not k or not intent(k,'offer') then showError() end
         end)
-        card.progress=button(card,T('Передав'),8,embedded and -150 or -104,203,function(self)
+        card.progress=button(card,T('Передав'),8,embedded and -140 or -104,203,function(self)
             local k=self:GetParent().entryKey; local o=k and get(k)
             if not o then showError(); return end
             if o.owner==identity and o.status=='delivered' then
@@ -1150,11 +1127,11 @@ local function createWindow(parent)
                 confirmCardAction(k,'delivered')
             else showError() end
         end)
-        card.withdraw=button(card,T('Відмовитися'),112,embedded and -150 or -104,99,function(self)
+        card.withdraw=button(card,T('Відмовитися'),112,embedded and -140 or -104,99,function(self)
             local k=self:GetParent().entryKey
             confirmCardAction(k,'withdraw')
         end)
-        card.cancel=button(card,T('Скасувати'),112,embedded and -150 or -104,99,function(self)
+        card.cancel=button(card,T('Скасувати'),112,embedded and -140 or -104,99,function(self)
             local k=self:GetParent().entryKey
             confirmCardAction(k,'cancel')
         end)
@@ -1173,7 +1150,7 @@ local function createWindow(parent)
                 UIDropDownMenu_AddButton(item,level)
             end
         end,'MENU')
-        card.choose=button(card,T('Обрати'),8,embedded and -150 or -109,99,function(self)
+        card.choose=button(card,T('Обрати'),8,embedded and -140 or -109,99,function(self)
             local parent=self:GetParent(); parent.menu.orderKey=parent.entryKey
             if not parent.menu.orderKey then return end
             ToggleDropDownMenu(1,nil,parent.menu,self,0,0)
@@ -1423,19 +1400,6 @@ end
 function Orders:ShowCreatePanel(show)
     if window and window.createForm then window.createForm:SetShown(show) end
 end
-OldKraken:On('WORKSHOP_SCOPE_MIGRATED',function(migratedProfile)
-    if not active or profile~=migratedProfile then return end
-    local savedSequence=scope.orderSequences[identity]
-    if int(savedSequence,0,9000000000000000) then sequence=math.max(sequence,savedSequence) end
-    for k in pairs(own) do dirty[k]=true end
-    for k in pairs(intents) do requestDirty[k]=true end
-    nextSync=0
-    if window and restoreDraft then restoreDraft() end
-    changed()
-end)
-OldKraken:On('WORKSHOP_SCOPE_DRAFT_RESTORED',function(migratedProfile)
-    if active and profile==migratedProfile and window and restoreDraft then restoreDraft() end
-end)
 OldKraken:On('WORKSHOP_RECIPES_CHANGED',changed)
 OldKraken:On('WORKSHOP_INDEX_CHANGED',changed)
 

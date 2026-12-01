@@ -246,8 +246,8 @@ local function attachCommunitiesButton()
         or (type(CommunitiesFrame.GuildInfoTab) == 'table' and type(CommunitiesFrame.GuildInfoTab.GetPoint) == 'function' and CommunitiesFrame.GuildInfoTab)
     local tabW = lastTab and type(lastTab.GetWidth) == 'function' and tonumber(lastTab:GetWidth()) or 0
     local tabH = lastTab and type(lastTab.GetHeight) == 'function' and tonumber(lastTab:GetHeight()) or 0
-    local btnW = (tabW and tabW >= 32) and tabW or 40
-    local btnH = (tabH and tabH >= 32) and tabH or 40
+    local btnW = math.max((tabW and tabW >= 32) and (tabW + 4) or 40, 38)
+    local btnH = math.max((tabH and tabH >= 32) and (tabH + 4) or 40, 38)
     communitiesButton:SetSize(btnW, btnH)
     if type(CommunitiesFrame.GetFrameStrata) == 'function' then
         communitiesButton:SetFrameStrata(CommunitiesFrame:GetFrameStrata() or 'MEDIUM')
@@ -283,7 +283,7 @@ local function attachCommunitiesButton()
     end
     local icon = communitiesButton:CreateTexture(nil, 'ARTWORK')
     icon:SetPoint('CENTER')
-    icon:SetSize(math.floor(btnW * 0.8), math.floor(btnH * 0.8))
+    icon:SetSize(math.floor(btnW * 0.92), math.floor(btnH * 0.92))
     icon:SetTexture(OldKraken.UIStyle.EmblemPath())
     communitiesButton:SetHighlightTexture('Interface\\Buttons\\ButtonHilight-Square', 'ADD')
     communitiesButton:SetScript('OnClick', function(_, mouseButton)
@@ -322,7 +322,122 @@ else
     end)
 end
 
+local GAME_MENU_LABEL = '|cff2ec4b6Old Kraken|r'
+local gameMenuHooked = false
+local gameMenuButton = nil
+local function isGameMenuButtonEnabled()
+    local settings = OldKraken.DB and OldKraken.DB.settings
+    return type(settings) ~= 'table' or settings.showGameMenuButton ~= false
+end
+
+local function onGameMenuClick()
+    if SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION and type(PlaySound) == 'function' then
+        pcall(PlaySound, SOUNDKIT.IG_MAINMENU_OPTION)
+    end
+    if type(HideUIPanel) == 'function' and GameMenuFrame then
+        pcall(HideUIPanel, GameMenuFrame)
+    end
+    if OldKraken.GuildRoster and type(OldKraken.GuildRoster.Toggle) == 'function' then
+        OldKraken.GuildRoster:Toggle()
+    end
+end
+
+local function findGameMenuChild(menu, label, fallback)
+    if type(menu.GetChildren) ~= 'function' then return nil end
+    for _, child in ipairs({ menu:GetChildren() }) do
+        if type(child.IsShown) == 'function' and child:IsShown() and type(child.GetText) == 'function' then
+            local text = child:GetText()
+            if text == label or (fallback and text == fallback) then
+                return child
+            end
+        end
+    end
+    return nil
+end
+
+local function hideGameMenuButton(menu)
+    if gameMenuButton and type(gameMenuButton.GetText) == 'function' and gameMenuButton:GetText() == GAME_MENU_LABEL
+        and type(gameMenuButton.Hide) == 'function' then
+        gameMenuButton:Hide()
+    end
+    if type(menu) == 'table' then
+        local existing = findGameMenuChild(menu, GAME_MENU_LABEL)
+        if existing and type(existing.Hide) == 'function' then
+            existing:Hide()
+        end
+    end
+    gameMenuButton = nil
+end
+
+local function placeGameMenuButton(menu)
+    if not isGameMenuButtonEnabled() then
+        hideGameMenuButton(menu)
+        return
+    end
+    if not (menu and gameMenuButton and type(gameMenuButton.IsShown) == 'function' and gameMenuButton:IsShown()) then return end
+    if type(gameMenuButton.GetText) == 'function' and gameMenuButton:GetText() ~= GAME_MENU_LABEL then return end
+    local addonsLabel = type(ADDONS) == 'string' and ADDONS or 'AddOns'
+    local target = findGameMenuChild(menu, addonsLabel, 'AddOns')
+    if not (target and target ~= gameMenuButton and target.layoutIndex) then return end
+    gameMenuButton.layoutIndex = target.layoutIndex - 0.001
+    gameMenuButton.topPadding = nil
+    if type(menu.MarkDirty) == 'function' then menu:MarkDirty() end
+end
+
+local function attachGameMenuButton()
+    if gameMenuHooked or type(hooksecurefunc) ~= 'function' or type(GameMenuFrame) ~= 'table'
+        or type(GameMenuFrame.InitButtons) ~= 'function'
+        or type(MainMenuFrameMixin) ~= 'table' or type(MainMenuFrameMixin.AddButton) ~= 'function' then
+        return false
+    end
+    gameMenuHooked = true
+    hooksecurefunc(GameMenuFrame, 'InitButtons', function(menu)
+        if type(menu) ~= 'table' then return end
+        if not isGameMenuButtonEnabled() then
+            hideGameMenuButton(menu)
+            return
+        end
+        local existing = findGameMenuChild(menu, GAME_MENU_LABEL)
+        if existing then
+            gameMenuButton = existing
+            return
+        end
+        gameMenuButton = MainMenuFrameMixin.AddButton(menu, GAME_MENU_LABEL, onGameMenuClick)
+    end)
+    if type(GameMenuFrame.HookScript) == 'function' then
+        pcall(GameMenuFrame.HookScript, GameMenuFrame, 'OnShow', placeGameMenuButton)
+    end
+    return true
+end
+
+if not attachGameMenuButton() then
+    local gameMenuLoader = CreateFrame('Frame')
+    pcall(gameMenuLoader.RegisterEvent, gameMenuLoader, 'PLAYER_LOGIN')
+    pcall(gameMenuLoader.RegisterEvent, gameMenuLoader, 'ADDON_LOADED')
+    gameMenuLoader:SetScript('OnEvent', function(self)
+        if attachGameMenuButton() then
+            self:UnregisterAllEvents()
+        end
+    end)
+end
+
+local function updateGameMenuVisibility()
+    if not isGameMenuButtonEnabled() then
+        hideGameMenuButton(GameMenuFrame)
+        if type(GameMenuFrame) == 'table' and type(GameMenuFrame.MarkDirty) == 'function' then
+            pcall(GameMenuFrame.MarkDirty, GameMenuFrame)
+        end
+        return
+    end
+    if type(GameMenuFrame) == 'table' and type(GameMenuFrame.IsShown) == 'function' and GameMenuFrame:IsShown()
+        and type(GameMenuFrame.InitButtons) == 'function' then
+        pcall(GameMenuFrame.InitButtons, GameMenuFrame)
+        placeGameMenuButton(GameMenuFrame)
+    end
+end
+
 OldKraken:On('MINIMAP_BUTTON_SETTING', updateMinimapVisibility)
+OldKraken:On('GAME_MENU_BUTTON_SETTING', updateGameMenuVisibility)
 OldKraken:On('GROUP_FINDER_CHANGED', updateGroupIndicator)
 OldKraken:On('GROUP_FINDER_OFFLINE_CHANGED', updateGroupIndicator)
 local indicatorEvents = CreateFrame('Frame')

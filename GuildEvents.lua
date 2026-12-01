@@ -24,8 +24,12 @@ local statusColors = {pending='ffffc36b', accepted='ff69dc8c', reserve='ff66b3ff
 local statusCode = {pending='P',accepted='A',reserve='R',rejected='D'}
 local codeStatus = {P='pending',A='accepted',R='reserve',D='rejected'}
 local active, identity, profile, storage = false, nil, nil, nil
-local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty = {}, {}, {}, {}, {}, {}, {}
-local sequence, lastQuery, nextRetry = 0, 0, 0
+local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty, astDirty = {}, {}, {}, {}, {}, {}, {}, {}
+local sequence, lastQuery, nextRetry, lastUiQuery = 0, 0, 0, -30
+local assistantSeen = {}
+local actSession = tostring(type(GetServerTime) == 'function' and GetServerTime() or 0) .. '-' .. tostring(math.random(100000, 999999))
+local actSeq = 0
+local actRate = {}
 local relayStats = {invalid_payload=0, rejected_relay_cancelled=0, rejected_relay_sender=0, rejected_relay_mismatch=0, rejected_relay_stale=0, rejected_relay_equivocation=0, rejected_direct_stale=0, rejected_direct_equivocation=0, rejected_capacity=0}
 local window, selected, rows, currentRole, currentKind = nil, nil, {}, 'dps', 'raid'
 local refresh
@@ -98,15 +102,53 @@ end
 local function usable(value,kind)
     return type(value)==kind and not (type(issecretvalue)=='function' and issecretvalue(value))
 end
-local function participantClasses()
-    local classes={}
-    if type(GetNumGuildMembers)=='function' and type(GetGuildRosterInfo)=='function' then
-        local ok,total=pcall(GetNumGuildMembers)
-        if ok and usable(total,'number') and total>=0 and total<=10000 then
-            for i=1,math.floor(total) do
-                local success,name,_,_,_,_,_,_,_,_,_,class=pcall(GetGuildRosterInfo,i)
-                if success and usable(name,'string') and name~='' and usable(class,'string') and class~='' then classes[name]=class end
+local rosterMembers, rosterOnline, rosterLoaded = {}, {}, false
+
+local function invalidateRosterCache()
+    rosterLoaded = false
+end
+
+local function ensureRosterCache()
+    if rosterLoaded then return end
+    if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then return end
+    local ok, total = pcall(GetNumGuildMembers)
+    if not ok or not usable(total, 'number') or total <= 0 or total > 10000 then return end
+    local expected = math.floor(total)
+    local members, onlineMap, validCount = {}, {}, 0
+    for i = 1, expected do
+        local success, name, _, _, _, _, _, _, _, isOnline, _, class = pcall(GetGuildRosterInfo, i)
+        if success and usable(name, 'string') and name ~= '' then
+            validCount = validCount + 1
+            members[name] = (usable(class, 'string') and class ~= '') and class or true
+            if (usable(isOnline, 'boolean') and isOnline) or (usable(isOnline, 'number') and isOnline == 1) then
+                onlineMap[name] = true
             end
+        end
+    end
+    if validCount == expected and next(members) then
+        rosterMembers, rosterOnline, rosterLoaded = members, onlineMap, true
+    end
+end
+
+local function isGuildMember(name)
+    if type(name) ~= 'string' or name == '' or #name > 128 then return false end
+    ensureRosterCache()
+    return rosterLoaded and rosterMembers[name] ~= nil
+end
+
+local function isGuildMemberOnline(name)
+    if type(name) ~= 'string' or name == '' or #name > 128 then return false end
+    if name == identity then return true end
+    ensureRosterCache()
+    return rosterLoaded and rosterOnline[name] == true
+end
+
+local function participantClasses()
+    ensureRosterCache()
+    local classes={}
+    if rosterLoaded then
+        for name, class in pairs(rosterMembers) do
+            if type(class) == 'string' then classes[name] = class end
         end
     end
     if type(UnitName)=='function' and type(UnitClass)=='function' then
@@ -140,11 +182,19 @@ local function participantLabel(name,role,status,classes)
 end
 local function save()
     if not storage then return end
-    storage.owned, storage.observed, storage.intents, storage.sequence = {}, {}, {}, sequence
+    storage.owned, storage.observed, storage.intents, storage.sequence, storage.assistantSeen = {}, {}, {}, sequence, assistantSeen
     for key, e in pairs(directEvents) do
         if e.owner == identity then storage.owned[key] = e else storage.observed[key] = e end
     end
     for key, intent in pairs(intents) do storage.intents[key] = intent end
+end
+local function encodeAssistants(e)
+    local names = {}
+    for name in pairs(type(e.assistants) == 'table' and e.assistants or {}) do names[#names + 1] = name end
+    table.sort(names)
+    local f = {e.id, e.assistantRev or 0, #names}
+    for _, name in ipairs(names) do f[#f + 1] = name end
+    return codec._pack(f)
 end
 local function encode(e)
     local names = {}; for name in pairs(e.people) do names[#names+1] = name end
@@ -233,6 +283,8 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
     e.relayed = nil
     e.ownerRev = e.rev
     e.versions = old and old.versions or nil
+    e.assistants = old and old.assistants or {}
+    e.assistantRev = old and old.assistantRev or 0
     directEvents[key] = e
     events[key] = e
     -- Any direct owner snapshot supersedes the cached relay, even if its
@@ -284,6 +336,7 @@ local function updateSignup(sender, owner, id, role, version)
     if role ~= 'leave' and not e.people[sender] and count(e.people) >= 100 then return end
     local previous = e.people[sender]
     local previousStatus=e.statuses[sender]
+    if e.rev >= 2147483647 then return end
     e.people[sender] = role ~= 'leave' and role or nil
     e.statuses[sender] = role~='leave' and (sender==identity and 'accepted' or ((previousStatus and previousStatus~='rejected') and previousStatus or 'pending')) or nil
     if sender==identity and e.statuses[sender]=='accepted' and acceptedCount(e)>e.size then e.people[sender],e.statuses[sender]=previous,previousStatus; return end
@@ -313,21 +366,257 @@ end)
 comm:RegisterHandler('CEVQUERY', function(_, _, payload)
     if not active or payload ~= '' then return end
     local now = GetTime(); if now - lastQuery < 20 then return end; lastQuery = now
-    for key,e in pairs(events) do if e.owner == identity then dirty[key]=true end end
+    for key,e in pairs(events) do
+        if e.owner == identity then
+            dirty[key]=true
+            if (e.assistantRev or 0) > 0 or (type(e.assistants) == 'table' and next(e.assistants) ~= nil) then
+                astDirty[key] = true
+            end
+        end
+    end
     for key in pairs(storage.relays) do relayDirty[key]=true end
 end)
 
-function Events:Create(title, description, when, kind, size, activity)
-    size=tonumber(size)
-    activity=activity or ''
-    if not active or not validText(title,1,100) or not validText(description,0,400) or not kinds[kind]
-        or not validActivity(kind,activity)
+local MAX_REV = 2147483647
+local MAX_ASSISTANTS = 10
+local MAX_ASSISTANT_SEEN = 500
+local ASSISTANT_SEEN_TTL = 86400
+local CEVACT_WINDOW = 10
+local CEVACT_MAX_PER_WINDOW = 10
+local REANNOUNCE_DELAY = 300
+
+local function nextRequestID()
+    actSeq = actSeq + 1
+    return actSession .. '-' .. tostring(actSeq)
+end
+
+local function pruneAssistantSeen(now)
+    local total = 0
+    for k, ts in pairs(assistantSeen) do
+        if type(ts) ~= 'number' or now - ts > ASSISTANT_SEEN_TTL then
+            assistantSeen[k] = nil
+        else
+            total = total + 1
+        end
+    end
+    while total > MAX_ASSISTANT_SEEN do
+        local oldestKey, oldestTs
+        for k, ts in pairs(assistantSeen) do
+            if not oldestTs or ts < oldestTs then oldestKey, oldestTs = k, ts end
+        end
+        if not oldestKey then break end
+        assistantSeen[oldestKey] = nil
+        total = total - 1
+    end
+end
+
+local function canEditEvent(e, actor)
+    return type(e) == 'table' and not e.cancelled and not e.relayed and type(actor) == 'string' and actor ~= '' and e.owner == actor
+end
+
+local function canEditDescription(e, actor)
+    if canEditEvent(e, actor) then return true end
+    return type(e) == 'table' and not e.cancelled and not e.relayed
+        and type(actor) == 'string' and actor ~= ''
+        and type(e.assistants) == 'table' and e.assistants[actor] == true
+        and isGuildMemberOnline(e.owner)
+end
+
+local function canManageSignups(e, actor)
+    return canEditDescription(e, actor)
+end
+
+local function canReannounce(e, actor)
+    return canEditDescription(e, actor)
+        and type(e.when) == 'number' and e.when > GetServerTime()
+end
+
+local function sendGuildAnnouncement(title, when, size)
+    if type(IsInGuild) ~= 'function' or not IsInGuild() then
+        return false, 'no_guild'
+    end
+    local sendChat = (type(SendChatMessage) == 'function' and SendChatMessage)
+        or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
+    if not sendChat then
+        return false, 'no_api'
+    end
+    local cleanTitle = (tostring(title or ''):match('^%s*(.-)%s*$') or '')
+    local maxSize = tonumber(size)
+    local sizePart = (maxSize and maxSize > 0) and (' (' .. maxSize .. T(' місць)')) or ''
+    local msg = (T('[Old Kraken] Івент: ') .. cleanTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+    local sent, err = pcall(sendChat, msg, 'GUILD')
+    if not sent then
+        return false, tostring(err)
+    end
+    return true
+end
+
+local function applyDescription(e, key, newDesc)
+    if not validText(newDesc, 0, 400) or type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then
+        return false
+    end
+    local prevDesc, prevRev = e.description, e.rev
+    e.description = newDesc
+    e.rev = e.rev + 1
+    if #encode(e) > 2560 then
+        e.description, e.rev = prevDesc, prevRev
+        return false
+    end
+    dirty[key] = true
+    save()
+    fire()
+    return true
+end
+
+local function applyDecision(e, key, name, status)
+    if not e.people[name] or name == e.owner or not statuses[status] or status == 'pending' then return false end
+    if type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then return false end
+    if (status == 'accepted' or status == 'reserve') and not canDecideRole(name, e.people[name]) then return false end
+    if status == 'accepted' and e.statuses[name] ~= 'accepted' and acceptedCount(e) >= e.size then return false end
+    if e.statuses[name] == status then return true end
+    local previous = e.statuses[name]
+    e.statuses[name] = status
+    e.rev = e.rev + 1
+    if #encode(e) > 2560 then
+        e.statuses[name] = previous
+        e.rev = e.rev - 1
+        return false
+    end
+    dirty[key] = true
+    save()
+    fire()
+    return true
+end
+
+comm:RegisterHandler('CEVAST', function(sender, _, payload)
+    if not active or not validText(sender, 1, 128) then return end
+    local f = codec._unpackFields(payload, 3 + MAX_ASSISTANTS)
+    if not f or #f < 3 then return end
+    local id, aRev, cnt = f[1], tonumber(f[2]), tonumber(f[3])
+    if not validID(id) or not aRev or aRev % 1 ~= 0 or aRev < 1 or aRev > MAX_REV then return end
+    if not cnt or cnt % 1 ~= 0 or cnt < 0 or cnt > MAX_ASSISTANTS or #f ~= 3 + cnt then return end
+    local key = eventKey(sender, id)
+    local e = directEvents[key]
+    if not e or e.owner ~= sender or sender == identity or e.relayed or e.cancelled then return end
+    if (e.assistantRev or 0) >= aRev then return end
+    local list = {}
+    for i = 1, cnt do
+        local name = f[3 + i]
+        if not validText(name, 1, 128) or name == e.owner or list[name] then return end
+        list[name] = true
+    end
+    e.assistants = list
+    e.assistantRev = aRev
+    save()
+    fire()
+end)
+
+comm:RegisterHandler('CEVACT', function(sender, _, payload)
+    if not active or type(payload) ~= 'string' or #payload > 600 then return end
+    local f = codec._unpackFields(payload, 6)
+    if not f or #f < 5 or #f > 6 then return end
+    local owner, id, reqID, act, arg1, arg2 = f[1], f[2], f[3], f[4], f[5], f[6]
+    if owner ~= identity then return end
+    if not validText(sender, 1, 128) or sender == identity or not validID(id) or not validText(reqID, 1, 48) then return end
+    if act ~= 'desc' and act ~= 'decide' then return end
+    if act == 'desc' and #f ~= 5 then return end
+    if act == 'decide' and #f ~= 6 then return end
+    local key = eventKey(identity, id)
+    local e = directEvents[key]
+    if not e or e.owner ~= identity or e.relayed or e.cancelled then return end
+    if type(e.assistants) ~= 'table' or e.assistants[sender] ~= true then return end
+    if not isGuildMemberOnline(sender) then return end
+
+    local now = GetTime()
+    local bucket = actRate[sender]
+    if not bucket then bucket = {}; actRate[sender] = bucket end
+    local kept = {}
+    for i = 1, #bucket do
+        if now - bucket[i] <= CEVACT_WINDOW then kept[#kept + 1] = bucket[i] end
+    end
+    actRate[sender] = kept
+    if #kept >= CEVACT_MAX_PER_WINDOW then return end
+    kept[#kept + 1] = now
+
+    local dedupKey = sender .. '\001' .. id .. '\001' .. reqID
+    if assistantSeen[dedupKey] then return end
+
+    local ok = false
+    if act == 'desc' then
+        ok = applyDescription(e, key, arg1)
+    elseif act == 'decide' then
+        ok = applyDecision(e, key, arg1, arg2)
+    end
+    if ok then
+        assistantSeen[dedupKey] = GetServerTime()
+        pruneAssistantSeen(GetServerTime())
+        save()
+    end
+end)
+
+local function validateEventFields(title, description, when, kind, size, activity)
+    size = tonumber(size)
+    activity = activity or ''
+    if not validText(title, 1, 100) or not validText(description, 0, 400) or not kinds[kind]
+        or not validActivity(kind, activity)
         or not size or size % 1 ~= 0 or size < 2 or size > 40
-        or not when or when <= GetServerTime() or when > GetServerTime()+31622400 or count(events)>=100 then return false end
+        or type(when) ~= 'number' or when <= GetServerTime() or when > GetServerTime() + 31622400 then
+        return nil
+    end
+    return size, activity
+end
+
+function Events:CanEditEvent(key)
+    return active and canEditEvent(events[key], identity) or false
+end
+
+function Events:CanEditDescription(key)
+    return active and canEditDescription(events[key], identity) or false
+end
+
+function Events:CanManageSignups(key)
+    return active and canManageSignups(events[key], identity) or false
+end
+
+function Events:Create(title, description, when, kind, size, activity)
+    if not active or count(events) >= 100 then return false end
+    local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
+    if not validSize then return false end
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
-    local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=size,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=activity}
-    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire(); return true
+    local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct,assistants={},assistantRev=0}
+    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire()
+    if comm:SendProtocol('CVNEW', encode(e)) then dirty[key], newDirty[key] = nil, nil end
+    return true
+end
+
+function Events:Edit(key, title, description, when, kind, size, activity)
+    local e = events[key]
+    if not active or not canEditEvent(e, identity) or type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then
+        return false
+    end
+    local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
+    if not validSize or validSize < acceptedCount(e) then
+        return false
+    end
+    local prevTitle, prevDesc, prevWhen, prevKind, prevSize, prevAct, prevRev =
+        e.title, e.description, e.when, e.kind, e.size, e.activity, e.rev
+    e.title = title
+    e.description = description
+    e.when = when
+    e.kind = kind
+    e.size = validSize
+    e.activity = validAct
+    e.rev = e.rev + 1
+    if #encode(e) > 2560 then
+        e.title, e.description, e.when, e.kind, e.size, e.activity, e.rev =
+            prevTitle, prevDesc, prevWhen, prevKind, prevSize, prevAct, prevRev
+        return false
+    end
+    dirty[key] = true
+    save()
+    fire()
+    return true
 end
 local raidInvites
 local function alreadyGrouped(name)
@@ -462,21 +751,147 @@ function Events:Signup(key, role)
 end
 function Events:Decide(key, name, status)
     local e=events[key]
-    if not active or not e or e.owner~=identity or e.cancelled or not e.people[name] or name==identity or not statuses[status] or status=='pending' then return false end
-    if (status=='accepted' or status=='reserve') and not canDecideRole(name,e.people[name]) then return false end
-    if status=='accepted' and e.statuses[name]~='accepted' and acceptedCount(e)>=e.size then return false end
-    if e.statuses[name]==status then return true end
-    local previous=e.statuses[name]
-    e.statuses[name]=status; e.rev=e.rev+1
-    if #encode(e)>2560 then e.statuses[name]=previous; e.rev=e.rev-1; return false end
-    dirty[key]=true; save(); fire(); return true
+    if not active or not canEditEvent(e, identity) then return false end
+    return applyDecision(e, key, name, status)
+end
+
+function Events:AddAssistant(key, name)
+    local e = events[key]
+    if not active or not canEditEvent(e, identity) or not isGuildMember(name) or name == identity then
+        return false
+    end
+    local aRev = tonumber(e.assistantRev) or 0
+    if aRev < 0 or aRev % 1 ~= 0 or aRev >= MAX_REV then return false end
+    if type(e.assistants) ~= 'table' then e.assistants = {} end
+    if e.assistants[name] then return true end
+    if count(e.assistants) >= MAX_ASSISTANTS then return false end
+    e.assistants[name] = true
+    e.assistantRev = aRev + 1
+    astDirty[key] = true
+    save()
+    fire()
+    return true
+end
+
+function Events:RemoveAssistant(key, name)
+    local e = events[key]
+    if not active or not canEditEvent(e, identity) or type(e.assistants) ~= 'table' or not e.assistants[name] then
+        return false
+    end
+    local aRev = tonumber(e.assistantRev) or 0
+    if aRev < 0 or aRev % 1 ~= 0 or aRev >= MAX_REV then return false end
+    e.assistants[name] = nil
+    e.assistantRev = aRev + 1
+    astDirty[key] = true
+    save()
+    fire()
+    return true
+end
+
+function Events:GetAssistants(key)
+    local e = events[key]
+    local list = {}
+    if type(e) == 'table' and type(e.assistants) == 'table' then
+        for name, allowed in pairs(e.assistants) do
+            if allowed == true and validText(name, 1, 128) and name ~= e.owner then
+                list[#list + 1] = name
+            end
+        end
+        table.sort(list)
+    end
+    return list
+end
+
+function Events:IsOwnerOnline(key)
+    local e = events[key]
+    return active and type(e) == 'table' and isGuildMemberOnline(e.owner) or false
+end
+
+function Events:RequestAssistantDescription(key, desc)
+    local e = events[key]
+    if not active or type(e) ~= 'table' or e.owner == identity or not canEditDescription(e, identity) then
+        return false
+    end
+    if not validText(desc, 0, 400) then return false end
+    local payload = codec._pack({e.owner, e.id, nextRequestID(), 'desc', desc})
+    if #payload > 600 then return false end
+    return comm:SendProtocol('CEVACT', payload) == true
+end
+
+function Events:RequestAssistantDecision(key, name, status)
+    local e = events[key]
+    if not active or type(e) ~= 'table' or e.owner == identity or not canManageSignups(e, identity) then
+        return false
+    end
+    if not e.people[name] or name == e.owner or not statuses[status] or status == 'pending' then
+        return false
+    end
+    if (status == 'accepted' or status == 'reserve') and not canDecideRole(name, e.people[name]) then
+        return false
+    end
+    if status == 'accepted' and e.statuses[name] ~= 'accepted' and acceptedCount(e) >= e.size then
+        return false
+    end
+    local payload = codec._pack({e.owner, e.id, nextRequestID(), 'decide', name, status})
+    if #payload > 600 then return false end
+    return comm:SendProtocol('CEVACT', payload) == true
+end
+
+function Events:GetReannounceRemaining(key)
+    if not active or not storage or type(key) ~= 'string' or key == '' then return 0 end
+    if type(storage.lastReannounce) ~= 'table' then return 0 end
+    local last = tonumber(storage.lastReannounce[key])
+    local now = GetServerTime()
+    if not last or last > now + REANNOUNCE_DELAY or last + REANNOUNCE_DELAY <= now then
+        storage.lastReannounce[key] = nil
+        return 0
+    end
+    return math.max(0, math.ceil(last + REANNOUNCE_DELAY - now))
+end
+
+function Events:Reannounce(key)
+    local e = events[key]
+    if not active or not storage or not canReannounce(e, identity) then
+        return false, 'forbidden', 0
+    end
+    local remaining = self:GetReannounceRemaining(key)
+    if remaining > 0 then
+        return false, 'cooldown', remaining
+    end
+    local ok, err = sendGuildAnnouncement(e.title, e.when, e.size)
+    if not ok then
+        return false, err or 'chat_failed', 0
+    end
+    if type(storage.lastReannounce) ~= 'table' then storage.lastReannounce = {} end
+    storage.lastReannounce[key] = GetServerTime()
+    return true, nil, REANNOUNCE_DELAY
+end
+
+local function restoreAssistants(dst, src)
+    local out = {}
+    if type(src.assistants) == 'table' then
+        local names = {}
+        for name, allowed in pairs(src.assistants) do
+            if allowed == true and validText(name, 1, 128) and name ~= dst.owner then
+                names[#names + 1] = name
+            end
+        end
+        table.sort(names)
+        for i = 1, math.min(MAX_ASSISTANTS, #names) do
+            out[names[i]] = true
+        end
+    end
+    dst.assistants = out
+    local aRev = tonumber(src.assistantRev)
+    dst.assistantRev = (aRev and aRev % 1 == 0 and aRev >= 0 and aRev <= MAX_REV) and aRev or 0
 end
 
 local function connect()
     local name, guild = character(), type(GetGuildInfo)=='function' and GetGuildInfo('player')
     local realm = resolveRealm()
+    invalidateRosterCache()
     if not name or not validText(guild,1,128) or not validRealm(realm) or not OldKraken.DB or type(OldKraken.DB.events)~='table' then
-        active,identity,profile,storage=false,nil,nil,nil; events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty={}, {}, {}, {}, {}, {}, {}; selected=nil
+        active,identity,profile,storage=false,nil,nil,nil; events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}; assistantSeen,actRate={},{}; selected=nil
         if window and not OldKraken.UIHub then window:Hide() end
         return
     end
@@ -490,8 +905,29 @@ local function connect()
     active,identity,profile,storage=true,name,key,root.guildCalendarV1[key]
     if type(storage.cancelledSeen)~='table' then storage.cancelledSeen={} end
     if type(storage.relays)~='table' then storage.relays={} end
+    if type(storage.lastReannounce)~='table' then storage.lastReannounce={} end
     for k,expiry in pairs(storage.cancelledSeen) do if type(expiry)~='number' or expiry<GetServerTime() then storage.cancelledSeen[k]=nil end end
-    events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty={}, {}, {}, {}, {}, {}, {}
+    do
+        local now = GetServerTime()
+        for k, ts in pairs(storage.lastReannounce) do
+            if type(k) ~= 'string' or type(ts) ~= 'number' or ts > now + REANNOUNCE_DELAY or ts + REANNOUNCE_DELAY <= now then
+                storage.lastReannounce[k] = nil
+            end
+        end
+    end
+    events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}
+    lastUiQuery = -30
+    actRate = {}
+    assistantSeen = {}
+    if type(storage.assistantSeen) == 'table' then
+        local now = GetServerTime()
+        for k, ts in pairs(storage.assistantSeen) do
+            if type(k) == 'string' and #k <= 320 and type(ts) == 'number' and now - ts <= ASSISTANT_SEEN_TTL then
+                assistantSeen[k] = ts
+            end
+        end
+        pruneAssistantSeen(now)
+    end
     sequence=type(storage.sequence)=='number' and storage.sequence or 0
     if type(storage.owned)=='table' then
         for k,e in pairs(storage.owned) do
@@ -507,7 +943,10 @@ local function connect()
                 end
                 local valid=ok and decode(identity,payload)
                 if valid and k==eventKey(identity,valid.id) then
-                    valid.versions=type(e.versions)=='table' and e.versions or {}; events[k]=valid; directEvents[k]=valid; dirty[k]=true
+                    valid.versions=type(e.versions)=='table' and e.versions or {}
+                    restoreAssistants(valid, e)
+                    events[k]=valid; directEvents[k]=valid; dirty[k]=true
+                    if valid.assistantRev > 0 or next(valid.assistants) ~= nil then astDirty[k] = true end
                     if recovered then storage.owned[k]=valid end
                 end
             end
@@ -525,6 +964,7 @@ local function connect()
                         if not events[k] then events[k]=valid end
                         storage.relays[k]=storage.relays[k] or payload
                     else
+                        restoreAssistants(valid, e)
                         valid.ownerRev=valid.rev; directEvents[k]=valid; events[k]=valid
                     end
                 end
@@ -546,11 +986,13 @@ local function connect()
         end
     end
     lastQuery, nextRetry = -60, 0
-    comm:SendProtocol('CEVQUERY',''); fire()
+    if comm:SendProtocol('CEVQUERY','') then lastUiQuery = GetTime() end
+    fire()
 end
 local frame=CreateFrame('Frame')
 frame:RegisterEvent('PLAYER_LOGIN'); pcall(frame.RegisterEvent,frame,'PLAYER_ENTERING_WORLD'); pcall(frame.RegisterEvent,frame,'PLAYER_GUILD_UPDATE'); frame:RegisterEvent('GUILD_ROSTER_UPDATE'); frame:RegisterEvent('GROUP_ROSTER_UPDATE')
 frame:SetScript('OnEvent',function(_,event)
+    if event=='GUILD_ROSTER_UPDATE' or event=='PLAYER_GUILD_UPDATE' then invalidateRosterCache() end
     connect()
     if (event=='GUILD_ROSTER_UPDATE' or event=='GROUP_ROSTER_UPDATE') and window and window:IsShown() and refresh then refresh() end
 end)
@@ -582,6 +1024,11 @@ local function runEventsTick()
         local created=e and tonumber(e.id:match('^(%d+)%-'))
         local announce=e and newDirty[key] and not e.cancelled and created and GetServerTime()-created<=120
         if not e or comm:SendProtocol(announce and 'CVNEW' or 'CEVENT',encode(e)) then dirty[key],newDirty[key]=nil,nil end
+    end
+    local aKey=next(astDirty)
+    if aKey then
+        local e=events[aKey]
+        if not e or e.owner~=identity or e.cancelled or comm:SendProtocol('CEVAST',encodeAssistants(e)) then astDirty[aKey]=nil end
     end
     local relayKey=next(relayDirty)
     if relayKey and #comm.queue<=8 then
@@ -826,7 +1273,11 @@ refresh=function()
         window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsTitle,'BOTTOMLEFT',0,-8)
         local description=e.description~='' and (T('\n\n|cff9ba9bcОпис:|r\n')..e.description) or ''
         local activity=kinds[e.kind]..(e.activity~='' and ' · '..(activityLabels[e.activity] or e.activity) or '')
-        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..date('%d.%m.%Y %H:%M',e.when)..T('|r\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
+        local astList = Events:GetAssistants(selected)
+        local astColored = {}
+        for i = 1, #astList do astColored[i] = participantName(astList[i], classes) end
+        local assistantsLine = #astColored > 0 and (T('\n|cff9ba9bcАсистенти:|r ') .. table.concat(astColored, ', ')) or ''
+        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..date('%d.%m.%Y %H:%M',e.when)..T('|r\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..assistantsLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
 
         if window.detailsDivider then
             window.detailsDivider:ClearAllPoints()
@@ -875,6 +1326,8 @@ refresh=function()
         end
         window.participantHeader:SetText(T('Заявки та учасники')..(window.roleFilter and (' · '..roles[window.roleFilter]) or T(' · усі'))); window.participantHeader:Show()
         local height=window.detailsTitle:GetStringHeight()+8+window.details:GetStringHeight()+(window.detailsDivider and 24 or 14)+window.roleSummary:GetStringHeight()+summaryHeight+(window.participantsDivider and 24 or 14)+window.participantHeader:GetStringHeight()+8
+        local isAssistant = not own and not e.cancelled and not e.relayed and type(e.assistants) == 'table' and e.assistants[identity] == true
+        local ownerOnline = isGuildMemberOnline(e.owner)
         do
             for i,name in ipairs(names) do
                 local row=window.signupRows[i]
@@ -885,9 +1338,33 @@ refresh=function()
                     row.hover=CreateFrame('Frame',nil,row); row.hover:SetPoint('TOPLEFT'); row.hover:SetSize(window.detailsWidth-118,30); row.hover:EnableMouse(true)
                     row.hover:SetScript('OnEnter',function(self) if GameTooltip and self.tooltipName then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.tooltipName); GameTooltip:AddLine(self.tooltipStatus,1,1,1,true); GameTooltip:Show() end end)
                     row.hover:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
-                    row.accept=action(row,T('Прийняти'),0,-40,24,function(self) if not Events:Decide(selected,self:GetParent().member,'accepted') then chatError(T('Old Kraken: не вдалося прийняти учасника; перевірте вільні місця.')) end end,nil,{rounded=true,capWidth=4,height=24})
-                    row.reserve=action(row,T('Резерв'),100,-40,24,function(self) Events:Decide(selected,self:GetParent().member,'reserve') end,nil,{rounded=true,capWidth=4,height=24})
-                    row.reject=action(row,T('Відхилити'),200,-40,24,function(self) Events:Decide(selected,self:GetParent().member,'rejected') end,nil,{rounded=true,capWidth=4,height=24})
+                    row.accept=action(row,T('Прийняти'),0,-40,24,function(self)
+                        local target = self:GetParent().member
+                        local ev = selected and events[selected]
+                        if ev and ev.owner == identity then
+                            if not Events:Decide(selected,target,'accepted') then chatError(T('Old Kraken: не вдалося прийняти учасника; перевірте вільні місця.')) end
+                        elseif not Events:RequestAssistantDecision(selected, target, 'accepted') then
+                            chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
+                        end
+                    end,nil,{rounded=true,capWidth=4,height=24})
+                    row.reserve=action(row,T('Резерв'),100,-40,24,function(self)
+                        local target = self:GetParent().member
+                        local ev = selected and events[selected]
+                        if ev and ev.owner == identity then
+                            Events:Decide(selected,target,'reserve')
+                        elseif not Events:RequestAssistantDecision(selected, target, 'reserve') then
+                            chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
+                        end
+                    end,nil,{rounded=true,capWidth=4,height=24})
+                    row.reject=action(row,T('Відхилити'),200,-40,24,function(self)
+                        local target = self:GetParent().member
+                        local ev = selected and events[selected]
+                        if ev and ev.owner == identity then
+                            Events:Decide(selected,target,'rejected')
+                        elseif not Events:RequestAssistantDecision(selected, target, 'rejected') then
+                            chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
+                        end
+                    end,nil,{rounded=true,capWidth=4,height=24})
                     row.invite=action(row,T('Інвайт у рейд'),0,-68,24,function(self) Events:InviteMember(selected,self:GetParent().member) end,'primary',{rounded=true,capWidth=4,height=24})
                     local left=window.detailsWidth-112
                     iconAction(row.accept,row,left,'Interface\\RaidFrame\\ReadyCheck-Ready',T('Прийняти учасника'))
@@ -913,9 +1390,13 @@ refresh=function()
                 row.stateText:SetText('|c'..tint..(statuses[st] or st)..'|r')
                 local specText=memberSpecText(name)
                 row.hover.tooltipName=participantName(name,classes); row.hover.tooltipStatus=participantRoleStatus(role,e.statuses[name])..(specText and (T('\nСпеціалізація: ')..specText) or '')
+                local canModerateRow = (own or isAssistant) and name ~= e.owner and name ~= identity
+                local canInteractRow = own or (isAssistant and ownerOnline)
                 row.invite:SetShown(own and e.kind=='raid' and name~=identity and e.statuses[name]=='accepted')
-                row.accept:SetEnabled(canDecideRole(name,role)); row.reserve:SetEnabled(canDecideRole(name,role))
-                row.accept:SetShown(own and name~=identity); row.reserve:SetShown(own and name~=identity); row.reject:SetShown(own and name~=identity); row:Show()
+                row.accept:SetEnabled(canInteractRow and canDecideRole(name,role))
+                row.reserve:SetEnabled(canInteractRow and canDecideRole(name,role))
+                row.reject:SetEnabled(canInteractRow)
+                row.accept:SetShown(canModerateRow); row.reserve:SetShown(canModerateRow); row.reject:SetShown(canModerateRow); row:Show()
             end
             height=height+#names*32
         end
@@ -923,6 +1404,32 @@ refresh=function()
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(#names > 5) end
         window.detailsContent:SetHeight(math.max(250,height+8))
         window.inviteAll:SetShown(own and e.kind=='raid')
+        if window.edit then
+            local canEdit = canEditEvent(e, identity)
+            window.edit:SetShown(canEdit)
+            if canEdit and window.editBaseX and window.editY then
+                window.edit:ClearAllPoints()
+                window.edit:SetPoint('TOPLEFT', window, 'TOPLEFT', (own and e.kind == 'raid') and (window.editBaseX - 188) or window.editBaseX, window.editY)
+            end
+        end
+        if window.assistantsBtn then
+            local canManageAst = canEditEvent(e, identity)
+            window.assistantsBtn:SetShown(canManageAst)
+            if canManageAst and window.editBaseX and window.editY then
+                window.assistantsBtn:ClearAllPoints()
+                window.assistantsBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', ((own and e.kind == 'raid') and (window.editBaseX - 188) or window.editBaseX) - 108, window.editY)
+            elseif window.assistantsPanel then
+                window.assistantsPanel:Hide()
+            end
+            if window.assistantsPanel and window.assistantsPanel:IsShown() and window.RefreshAssistantsPanel then
+                window:RefreshAssistantsPanel()
+            end
+        end
+        if window.editDesc then
+            window.editDesc:SetShown(isAssistant)
+            window.editDesc:SetEnabled(isAssistant and ownerOnline)
+        end
+        if window.UpdateReannounceControl then window.UpdateReannounceControl() end
         window.roleSelector:Update()
         local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
         window.join:SetShown(canJoin)
@@ -959,7 +1466,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(false) end
         window.detailsContent:SetHeight(250)
@@ -1067,6 +1574,15 @@ local function createRoleSelector(parent, x, y, width)
     return selector
 end
 
+local function requestSyncOnOpen()
+    if active and comm and type(comm.queue) == 'table' and #comm.queue <= 8 then
+        local now = GetTime()
+        if now - lastUiQuery >= 20 and comm:SendProtocol('CEVQUERY', '') then
+            lastUiQuery = now
+        end
+    end
+end
+
 local function createWindow(parent)
     local f
     local embedded=parent~=nil
@@ -1120,6 +1636,7 @@ local function createWindow(parent)
             {key='events',label=T('Події'),width=84},
             {key='create',label=T('Створити івент'),width=148},
         },function(key)
+            if f.ResetDraft then f:ResetDraft() end
             f.creationMode=(key=='create')
             refresh()
         end,{active='events',height=40,edgeKey='buttonEdge',rounded=true})
@@ -1127,12 +1644,12 @@ local function createWindow(parent)
         f.eventsTab=f.tabBar.tabs.events
         f.createTab=f.tabBar.tabs.create
     else
-        f.eventsTab=action(f,T('Події'),0,-47,100,function() f.creationMode=false; refresh() end)
-        f.createTab=action(f,T('Створити івент'),108,-47,130,function() f.creationMode=true; refresh() end,'primary')
+        f.eventsTab=action(f,T('Події'),0,-47,100,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=false; refresh() end)
+        f.createTab=action(f,T('Створити івент'),108,-47,130,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh() end,'primary')
     end
 
     f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOPLEFT',f,'TOPLEFT',18,-105); f.empty:SetWidth(embedded and 400 or 365); f.empty:SetJustifyH('LEFT'); f.empty:SetText(T('Найближчих подій немає. Заплануйте першу подію для гільдії.'))
-    f.emptyAction=action(f,T('Створити подію'),18,-148,150,function() f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary')
+    f.emptyAction=action(f,T('Створити подію'),18,-148,150,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary')
     f.eventRows=rows
     for i=1,EVENTS_PER_PAGE do
         local index=i
@@ -1198,7 +1715,7 @@ local function createWindow(parent)
     f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 450 + shift - 12, -103)
     f.detailPanel:SetSize(detailsWidth + 24, embedded and 504 or 428)
 
-    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth,embedded and 432 or 320)
+    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth,embedded and 394 or 320)
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
     f.detailsContent=CreateFrame('Frame',nil,scroll); f.detailsContent:SetSize(detailsWidth,250); scroll:SetScrollChild(f.detailsContent); f.signupRows={}
     f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
@@ -1247,12 +1764,329 @@ local function createWindow(parent)
     f.leaveY = embedded and -562 or -395
     f.leave=action(f,T('Виписатися'),f.leaveBaseX+140,f.leaveY,116,function() if selected then Events:Signup(selected,'leave') end end,nil,{rounded=true,height=34})
     f.cancel=action(f,T('Скасувати подію'),450+shift+262,embedded and -562 or -395,138,function() if selected then Events:Cancel(selected) end end,'danger',{rounded=true,height=34})
+    local reannounceElapsed = 0
+    local function onReannounceUpdate(self, elapsed)
+        reannounceElapsed = reannounceElapsed + (elapsed or 0)
+        if reannounceElapsed < 0.5 then return end
+        reannounceElapsed = 0
+        if f.UpdateReannounceControl then f.UpdateReannounceControl() end
+    end
+    f.reannounce=action(f,T('Реанонс'),450+shift+detailsWidth-138,embedded and -524 or -434,138,function()
+        if not selected then return end
+        local ok, reason, seconds = Events:Reannounce(selected)
+        if ok then
+            chatInfo(T('Old Kraken: анонс події надіслано в чат гільдії.'))
+        elseif reason == 'cooldown' then
+            chatError(string.format(T('Old Kraken: зачекайте %02d:%02d перед повторним анонсом.'), math.floor((seconds or 0) / 60), (seconds or 0) % 60))
+        else
+            chatError(T('Old Kraken: не вдалося надіслати реанонс; перевірте права, час події та чи автор онлайн.'))
+        end
+        if f.UpdateReannounceControl then f.UpdateReannounceControl() end
+    end,nil,{rounded=true,height=32})
+    f.reannounce:SetScript('OnEnter',function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self,'ANCHOR_TOP')
+            GameTooltip:SetText(T('Реанонс'))
+            GameTooltip:AddLine(T('Повторно опублікувати анонс події в чат гільдії. Інтервал — 5 хвилин.'),1,1,1,true)
+            GameTooltip:Show()
+        end
+    end)
+    f.reannounce:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+    f.reannounce:Hide()
+    function f.UpdateReannounceControl()
+        local e = selected and events[selected]
+        local canShow = active and not f.creationMode and type(e) == 'table' and not e.cancelled and not e.relayed
+            and (e.owner == identity or (type(e.assistants) == 'table' and e.assistants[identity] == true))
+        f.reannounce:SetShown(canShow)
+        if not canShow then
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', nil)
+            return
+        end
+        local rem = Events:GetReannounceRemaining(selected)
+        if rem > 0 then
+            f.reannounce:SetText(string.format(T('Анонс %02d:%02d'), math.floor(rem / 60), rem % 60))
+            f.reannounce:SetEnabled(false)
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', onReannounceUpdate)
+        else
+            f.reannounce:SetText(T('Реанонс'))
+            local inGuild = type(IsInGuild) == 'function' and IsInGuild()
+            f.reannounce:SetEnabled(inGuild and canReannounce(e, identity))
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', nil)
+        end
+    end
     f.inviteAll=action(f,T('Запросити всіх у рейд'),450+shift+detailsWidth-180,-47,180,function() if selected then Events:InviteAll(selected) end end,'primary',{rounded=true,height=32})
     f.inviteAll:Hide()
+    f.editBaseX = 450 + shift + detailsWidth - 110
+    f.editY = -47
+    f.edit=action(f,T('Редагувати'),f.editBaseX,f.editY,110,function() if selected and f.OpenEdit then f:OpenEdit(selected) end end,nil,{rounded=true,height=32})
+    f.edit:Hide()
+    f.editDesc=action(f,T('Редагувати опис'),450+shift+detailsWidth-140,-47,140,function() if selected and f.OpenEditDescription then f:OpenEditDescription(selected) end end,nil,{rounded=true,height=32})
+    f.editDesc:SetScript('OnEnter',function(self)
+        if GameTooltip and self.IsEnabled and not self:IsEnabled() then
+            GameTooltip:SetOwner(self,'ANCHOR_TOP'); GameTooltip:SetText(T('Доступно, коли автор події онлайн.')); GameTooltip:Show()
+        end
+    end)
+    f.editDesc:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+    f.editDesc:Hide()
+    f.assistantsBtn=action(f,T('Асистенти'),f.editBaseX-108,f.editY,100,function()
+        if f.assistantsPanel:IsShown() then f.assistantsPanel:Hide() else if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end; f.assistantsPanel:Show() end
+    end,nil,{rounded=true,height=32})
+    f.assistantsBtn:Hide()
+
+    local astPanel = CreateFrame('Frame', nil, f, 'BackdropTemplate')
+    astPanel:SetSize(296, 356)
+    astPanel:SetPoint('TOPRIGHT', f.assistantsBtn, 'BOTTOMRIGHT', 0, -6)
+    astPanel:SetFrameLevel(f:GetFrameLevel() + 25)
+    astPanel:EnableMouse(true)
+    if astPanel.SetBackdrop then
+        astPanel:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8', edgeFile='Interface\\Buttons\\WHITE8X8', edgeSize=1})
+        astPanel:SetBackdropColor(0.055, 0.07, 0.095, 0.98)
+        astPanel:SetBackdropBorderColor(0.35, 0.42, 0.54, 1)
+    end
+    local astBackdrop = CreateFrame('Button', nil, f)
+    astBackdrop:SetAllPoints(parent or f)
+    astBackdrop:SetFrameLevel(math.max(1, astPanel:GetFrameLevel() - 1))
+    astBackdrop:EnableMouse(true)
+    astBackdrop:Hide()
+    astBackdrop:SetScript('OnClick', function() astPanel:Hide() end)
+    astPanel:SetScript('OnShow', function() astBackdrop:Show() end)
+    astPanel:SetScript('OnHide', function() astBackdrop:Hide() end)
+    astPanel.title = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    astPanel.title:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -10)
+    astPanel.title:SetText(T('Асистенти події'))
+    local astSelected, astCandidates, astOffset = nil, {}, 0
+    local CANDIDATE_ROWS = 5
+    local astSearch = CreateFrame('EditBox', nil, astPanel, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(astSearch, {rounded = true})
+    astSearch:SetSize(186, 26)
+    astSearch:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -34)
+    astSearch:SetAutoFocus(false)
+    astSearch:SetText('')
+    local astSearchHint = astSearch:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+    astSearchHint:SetPoint('LEFT', astSearch, 'LEFT', 8, 0)
+    astSearchHint:SetText(T('Пошук гравця...'))
+    local astAddBtn
+    local function addSelectedAssistant(target)
+        local candidate = target or astSelected
+        if not candidate then
+            local q = (astSearch:GetText() or ''):match('^%s*(.-)%s*$'):lower()
+            if q ~= '' then
+                for _, name in ipairs(astCandidates) do
+                    if name:lower() == q then candidate = name; break end
+                end
+            end
+        end
+        if selected and candidate then
+            if Events:AddAssistant(selected, candidate) then
+                astSelected = nil
+                astOffset = 0
+                astSearch:SetText('')
+                if astSearchHint then astSearchHint:SetShown(true) end
+                if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end
+            else
+                chatError(T('Old Kraken: не вдалося додати асистента.'))
+            end
+        end
+    end
+    astAddBtn = action(astPanel, T('Додати'), 204, -34, 80, function()
+        addSelectedAssistant()
+    end, 'primary', {rounded = true, height = 26})
+    local astCandidateList = CreateFrame('Frame', nil, astPanel)
+    astCandidateList:SetSize(272, CANDIDATE_ROWS * 18)
+    astCandidateList:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -64)
+    astCandidateList:EnableMouseWheel(true)
+    local astScrollTrack = astCandidateList:CreateTexture(nil, 'BACKGROUND')
+    astScrollTrack:SetPoint('TOPRIGHT', astCandidateList, 'TOPRIGHT', 0, 0)
+    astScrollTrack:SetPoint('BOTTOMRIGHT', astCandidateList, 'BOTTOMRIGHT', 0, 0)
+    astScrollTrack:SetWidth(4)
+    astScrollTrack:SetColorTexture(0.15, 0.19, 0.27, 0.65)
+    local astScrollThumb = astCandidateList:CreateTexture(nil, 'ARTWORK')
+    astScrollThumb:SetWidth(4)
+    astScrollThumb:SetColorTexture(0.478, 0.541, 0.980, 0.85)
+    astScrollThumb:Hide()
+    local astScrollInfo = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+    astScrollInfo:SetPoint('TOPRIGHT', astPanel, 'TOPRIGHT', -12, -160)
+    astScrollInfo:SetJustifyH('RIGHT')
+    local astCandidateRows = {}
+    local function updateRowVisual(row)
+        if not row or not row.bg then return end
+        if astSelected and row.memberName == astSelected then
+            row.bg:SetColorTexture(0.20, 0.31, 0.56, 0.65)
+            row.bg:Show()
+        elseif row.hovered then
+            row.bg:SetColorTexture(0.16, 0.22, 0.34, 0.50)
+            row.bg:Show()
+        else
+            row.bg:Hide()
+        end
+    end
+    local function refreshCandidateRows()
+        local total = #astCandidates
+        local maxOffset = math.max(0, total - CANDIDATE_ROWS)
+        if astOffset > maxOffset then astOffset = maxOffset end
+        if astOffset < 0 then astOffset = 0 end
+        if total > CANDIDATE_ROWS then
+            local trackH = CANDIDATE_ROWS * 18
+            local thumbH = math.max(16, math.floor(trackH * CANDIDATE_ROWS / total))
+            local travel = math.max(0, trackH - thumbH)
+            local topOffset = maxOffset > 0 and math.floor(travel * astOffset / maxOffset) or 0
+            astScrollTrack:Show()
+            astScrollThumb:ClearAllPoints()
+            astScrollThumb:SetPoint('TOPRIGHT', astCandidateList, 'TOPRIGHT', 0, -topOffset)
+            astScrollThumb:SetHeight(thumbH)
+            astScrollThumb:Show()
+            astScrollInfo:SetText(string.format('%d–%d / %d', astOffset + 1, math.min(total, astOffset + CANDIDATE_ROWS), total))
+            astScrollInfo:Show()
+        else
+            astScrollTrack:Hide()
+            astScrollThumb:Hide()
+            astScrollInfo:Hide()
+        end
+        local current = selected and events[selected]
+        local people = (current and type(current.people) == 'table') and current.people or {}
+        local stMap = (current and type(current.statuses) == 'table') and current.statuses or {}
+        for i = 1, CANDIDATE_ROWS do
+            local row = astCandidateRows[i]
+            local name = astCandidates[astOffset + i]
+            if name then
+                row.memberName = name
+                local online = rosterOnline[name] == true
+                local prefix = online and '|cff69dc8c• |r' or '|cff7d8796• |r'
+                local applied = (people[name] ~= nil and stMap[name] ~= 'rejected') and ('|cff8fa0b5' .. T(' (учасник)') .. '|r') or ''
+                row.text:SetText(prefix .. participantName(name, rosterMembers) .. applied)
+                updateRowVisual(row)
+                row:Show()
+            else
+                row.memberName = nil
+                row.hovered = false
+                row:Hide()
+            end
+        end
+    end
+    for i = 1, CANDIDATE_ROWS do
+        local row = CreateFrame('Button', nil, astCandidateList)
+        row:SetSize(264, 18)
+        row:SetPoint('TOPLEFT', astCandidateList, 'TOPLEFT', 0, -(i - 1) * 18)
+        row.bg = row:CreateTexture(nil, 'BACKGROUND')
+        row.bg:SetAllPoints()
+        row.bg:SetColorTexture(0.20, 0.31, 0.56, 0.45)
+        row.bg:Hide()
+        row.text = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        row.text:SetPoint('LEFT', row, 'LEFT', 4, 0)
+        row.text:SetWidth(256); row.text:SetJustifyH('LEFT'); row.text:SetWordWrap(false)
+        row:SetScript('OnEnter', function(self)
+            self.hovered = true
+            updateRowVisual(self)
+        end)
+        row:SetScript('OnLeave', function(self)
+            self.hovered = false
+            updateRowVisual(self)
+        end)
+        row:SetScript('OnClick', function(self)
+            if self.memberName then
+                astSelected = self.memberName
+                astSearch:SetText(self.memberName)
+                if astSearchHint then astSearchHint:SetShown(false) end
+                refreshCandidateRows()
+            end
+        end)
+        row:Hide()
+        astCandidateRows[i] = row
+    end
+    astCandidateList:SetScript('OnMouseWheel', function(_, delta)
+        astOffset = astOffset - (delta > 0 and 1 or -1)
+        refreshCandidateRows()
+    end)
+    local function rebuildCandidateList()
+        ensureRosterCache()
+        local current = selected and events[selected]
+        local existing = (current and type(current.assistants) == 'table') and current.assistants or {}
+        local q = (astSearch:GetText() or ''):match('^%s*(.-)%s*$'):lower()
+        astCandidates = {}
+        if rosterLoaded then
+            for memberName in pairs(rosterMembers) do
+                if memberName ~= identity and not existing[memberName] then
+                    if q == '' or memberName:lower():find(q, 1, true) then
+                        astCandidates[#astCandidates + 1] = memberName
+                    end
+                end
+            end
+        end
+        local people = (current and type(current.people) == 'table') and current.people or {}
+        local stMap = (current and type(current.statuses) == 'table') and current.statuses or {}
+        table.sort(astCandidates, function(a, b)
+            local aa = people[a] ~= nil and stMap[a] ~= 'rejected'
+            local ba = people[b] ~= nil and stMap[b] ~= 'rejected'
+            if aa ~= ba then return aa end
+            local ao, bo = rosterOnline[a] == true, rosterOnline[b] == true
+            if ao ~= bo then return ao end
+            return a:lower() < b:lower()
+        end)
+        refreshCandidateRows()
+    end
+    astSearch:SetScript('OnTextChanged', function(self)
+        local txt = self:GetText() or ''
+        if astSearchHint then astSearchHint:SetShown(txt == '') end
+        if astSelected and txt ~= astSelected then astSelected = nil end
+        astOffset = 0
+        rebuildCandidateList()
+    end)
+    astSearch:SetScript('OnEnterPressed', function() addSelectedAssistant() end)
+    astSearch:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    astPanel.assignedHeader = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    astPanel.assignedHeader:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -160)
+    astPanel.assignedHeader:SetText(T('Призначені:'))
+    astPanel.rows = {}
+    for i = 1, MAX_ASSISTANTS do
+        local row = CreateFrame('Frame', nil, astPanel)
+        row:SetSize(272, 16)
+        row:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -178 - (i - 1) * 16)
+        row.text = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        row.text:SetPoint('LEFT', row, 'LEFT', 0, 0)
+        row.text:SetWidth(240); row.text:SetJustifyH('LEFT'); row.text:SetWordWrap(false)
+        row.remove = action(row, '×', 248, 0, 22, function(self)
+            local target = self:GetParent().memberName
+            if selected and target then
+                Events:RemoveAssistant(selected, target)
+                if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end
+            end
+        end, nil, {rounded = true, height = 15})
+        row:Hide()
+        astPanel.rows[i] = row
+    end
+    function f:RefreshAssistantsPanel()
+        local list = selected and Events:GetAssistants(selected) or {}
+        astPanel.title:SetText(string.format(T('Асистенти (%d/%d)'), #list, MAX_ASSISTANTS))
+        astAddBtn:SetEnabled(#list < MAX_ASSISTANTS)
+        rebuildCandidateList()
+        for i = 1, MAX_ASSISTANTS do
+            local row = astPanel.rows[i]
+            local memberName = list[i]
+            if memberName then
+                row.memberName = memberName
+                row.text:SetText(participantName(memberName, rosterMembers))
+                row:Show()
+            else
+                row.memberName = nil
+                row:Hide()
+            end
+        end
+    end
+    astPanel.searchInput = astSearch
+    astPanel.candidateRows = astCandidateRows
+    astPanel.addButton = astAddBtn
+    astPanel:Hide()
+    f:HookScript('OnHide', function() astPanel:Hide(); if f.reannounce then f.reannounce:SetScript('OnUpdate', nil) end end)
+    f.assistantsPanel = astPanel
 
     -- =========================================================================
     -- 3-Step Event Creation Form (Figma: Івенти — Створити)
     -- =========================================================================
+    local editingKey = nil
+    local editingMode = nil
     local activity=''
     local autoFilledTitle=nil
     local manualTitle=false
@@ -1556,7 +2390,49 @@ local function createWindow(parent)
         f.announceGuild:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     end
 
+    local function setNonDescControlsEnabled(enabled)
+        local flag = enabled == true
+        if f.title then
+            if f.title.SetEnabled then f.title:SetEnabled(flag) end
+            if f.title.EnableMouse then f.title:EnableMouse(flag) end
+        end
+        if f.size then
+            if f.size.SetEnabled then f.size:SetEnabled(flag) end
+            if f.size.EnableMouse then f.size:EnableMouse(flag) end
+        end
+        for _, btn in ipairs({f.dateButton, f.sizeMinus, f.sizePlus, f.noLocationButton}) do
+            if btn and btn.SetEnabled then btn:SetEnabled(flag) end
+        end
+        for _, menu in ipairs({f.hourMenu, f.minuteMenu}) do
+            if menu then
+                if flag then
+                    if type(UIDropDownMenu_EnableDropDown) == 'function' then
+                        UIDropDownMenu_EnableDropDown(menu)
+                    elseif menu.SetEnabled then
+                        menu:SetEnabled(true)
+                    end
+                else
+                    if type(UIDropDownMenu_DisableDropDown) == 'function' then
+                        UIDropDownMenu_DisableDropDown(menu)
+                    elseif menu.SetEnabled then
+                        menu:SetEnabled(false)
+                    end
+                end
+            end
+        end
+        for _, chip in pairs(f.kindChips or {}) do
+            if chip and chip.SetEnabled then chip:SetEnabled(flag) end
+        end
+        if f.activityCards and type(f.activityCards.cards) == 'table' then
+            for _, card in ipairs(f.activityCards.cards) do
+                if card and card.SetEnabled then card:SetEnabled(flag) end
+            end
+        end
+    end
+
     local function resetDraft()
+        editingKey = nil
+        editingMode = nil
         autoFilledTitle = nil
         manualTitle = false
         settingAutoTitle = true
@@ -1564,7 +2440,63 @@ local function createWindow(parent)
         settingAutoTitle = false
         f.description:SetText('')
         if f.descriptionHint then f.descriptionHint:SetShown(false) end
+        if f.submit then f.submit:SetText(T('Створити івент')) end
+        if f.announceGuild then f.announceGuild:SetShown(true) end
+        setNonDescControlsEnabled(true)
         f.creationMode = false
+    end
+    f.ResetDraft = resetDraft
+
+    local function populateFormFromEvent(e)
+        currentKind = kinds[e.kind] and e.kind or 'raid'
+        activity = e.activity or ''
+        local dt = type(date) == 'function' and date('*t', e.when) or nil
+        if dt then
+            setDate(dt.day, dt.month, dt.year)
+            hour = dt.hour or 0
+            minute = dt.min or 0
+            if f.hourMenu then UIDropDownMenu_SetText(f.hourMenu, string.format('%02d', hour)) end
+            if f.minuteMenu then UIDropDownMenu_SetText(f.minuteMenu, string.format('%02d', minute)) end
+        end
+        if f.size then f.size:SetText(tostring(e.size or 10)) end
+        settingAutoTitle = true
+        autoFilledTitle = (activity ~= '' and activityLabels[activity]) or kinds[currentKind] or ''
+        f.title:SetText(e.title or '')
+        settingAutoTitle = false
+        manualTitle = true
+        f.description:SetText(e.description or '')
+        if f.descriptionHint then f.descriptionHint:SetShown((e.description or '') == '') end
+        if f.announceGuild then f.announceGuild:SetShown(false) end
+        if f.assistantsPanel then f.assistantsPanel:Hide() end
+    end
+
+    function f:OpenEdit(key)
+        local e = events[key]
+        if not active or not canEditEvent(e, identity) then return false end
+        editingKey = key
+        editingMode = 'full'
+        populateFormFromEvent(e)
+        setNonDescControlsEnabled(true)
+        if f.submit then f.submit:SetText(T('Зберегти зміни')) end
+        f.creationMode = true
+        showActivity()
+        refresh()
+        return true
+    end
+
+    function f:OpenEditDescription(key)
+        local e = events[key]
+        if not active or type(e) ~= 'table' or e.owner == identity or not canEditDescription(e, identity) then return false end
+        editingKey = key
+        editingMode = 'desc'
+        populateFormFromEvent(e)
+        if f.submit then f.submit:SetText(T('Зберегти опис')) end
+        f.creationMode = true
+        showActivity()
+        setNonDescControlsEnabled(false)
+        refresh()
+        setNonDescControlsEnabled(false)
+        return true
     end
 
     f.cancelCreate = action(f.summaryBar, T('Скасувати'), 593, -13, 110, function()
@@ -1591,19 +2523,37 @@ local function createWindow(parent)
         highlightDateMissing(false)
         local when = parseDate(day.day, day.month, day.year, hour, minute)
         if not when then showSubmitError(T('Оберіть коректні дату та місцевий час.')); return end
+        if editingKey then
+            local targetKey = editingKey
+            if editingMode == 'desc' then
+                if Events:RequestAssistantDescription(targetKey, f.description:GetText()) then
+                    selected = targetKey
+                    resetDraft(); refresh()
+                    chatInfo(T('Old Kraken: запит на зміну опису поставлено в чергу.'))
+                else
+                    showSubmitError(T('Не вдалося надіслати опис: перевірте довжину та чи автор онлайн.'))
+                end
+                return
+            end
+            if Events:Edit(targetKey, f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
+                selected = targetKey
+                resetDraft(); refresh()
+                chatInfo(T('Old Kraken: зміни події збережено; синхронізацію поставлено в чергу.'))
+            else
+                showSubmitError(T('Перевірте назву, дату, місця (не менше прийнятих) і права.'))
+            end
+            return
+        end
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
         if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
-                local sendChat = (type(SendChatMessage) == 'function' and SendChatMessage)
-                    or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
-                local maxSize = tonumber(f.size:GetText())
-                local sizePart = (maxSize and maxSize > 0) and (' (' .. maxSize .. T(' місць)')) or ''
-                local msg = (T('[Old Kraken] Івент: ') .. eventTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
-                if sendChat then
-                    local sent, err = pcall(sendChat, msg, 'GUILD')
-                    if not sent then chatError(T('|cffff5555Old Kraken|r: не вдалося надіслати анонс у гільд-чат: ') .. tostring(err)) end
-                else
-                    chatError(T('|cffff5555Old Kraken|r: API відправки в гільд-чат недоступне.'))
+                local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText())
+                if not sent then
+                    if err == 'no_api' then
+                        chatError(T('|cffff5555Old Kraken|r: API відправки в гільд-чат недоступне.'))
+                    else
+                        chatError(T('|cffff5555Old Kraken|r: не вдалося надіслати анонс у гільд-чат: ') .. tostring(err))
+                    end
                 end
             end
             resetDraft(); refresh()
@@ -1626,9 +2576,12 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.inviteAll,f.roleSelector,f.detailPanel}
-    f.SetCreationMode=function(_,value) f.creationMode=value==true; refresh() end
-    f:HookScript('OnShow',refresh)
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel}
+    f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
+    f:HookScript('OnShow', function()
+        refresh()
+        requestSyncOnOpen()
+    end)
     f:Hide(); return f
 end
 function Events:Show()
@@ -1641,6 +2594,7 @@ function Events:Show()
         window:Show()
     end
     refresh()
+    requestSyncOnOpen()
 end
 
 function Events:ShowEvent(key)
@@ -1649,7 +2603,7 @@ function Events:ShowEvent(key)
     self:Show()
 end
 if OldKraken.UIHub then
-    OldKraken.UIHub:RegisterPage('events', 'Івенти', '03', function(parent)
+    OldKraken.UIHub:RegisterPage('events', 'Івенти', '04', function(parent)
         if not active then connect() end
         if not window then window=createWindow(parent) end
         return window

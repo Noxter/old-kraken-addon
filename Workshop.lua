@@ -63,9 +63,6 @@ local function changed()
     scheduleRender()
     if type(OldKraken.Fire)=='function' then OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED') end
 end
-OldKraken:On('WORKSHOP_SCOPE_MIGRATED',function(migratedProfile)
-    if active and profile==migratedProfile then changed() end
-end)
 -- Nil or invalid indexes and temporarily unavailable APIs are not removals.
 local function scan()
     if type(GetProfessions)~='function' or type(GetProfessionInfo)~='function' then return nil end
@@ -180,9 +177,6 @@ local function connect()
         active,identity,profile,store,records,nativeProfessions=false,nil,nil,nil,{},{}
         if frame and not OldKraken.UIHub then frame:Hide() end
         return
-    end
-    if OldKraken.Database and type(OldKraken.Database.MigrateWorkshopScope)=='function' then
-        OldKraken.Database:MigrateWorkshopScope(realm,guild,false)
     end
     local key=realm..'\001'..guild
     if active and profile==key and identity==name then return end
@@ -749,7 +743,7 @@ function Workshop:Show(view)
     render()
 end
 if OldKraken.UIHub then
-    OldKraken.UIHub:RegisterPage('workshop','Майстерня','04',function(parent)
+    OldKraken.UIHub:RegisterPage('workshop','Майстерня','05',function(parent)
         if not active then connect() end
         if not frame then
             local t0 = OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
