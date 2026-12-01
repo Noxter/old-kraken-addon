@@ -284,6 +284,7 @@ local function updateSignup(sender, owner, id, role, version)
     if role ~= 'leave' and not e.people[sender] and count(e.people) >= 100 then return end
     local previous = e.people[sender]
     local previousStatus=e.statuses[sender]
+    if e.rev >= 2147483647 then return end
     e.people[sender] = role ~= 'leave' and role or nil
     e.statuses[sender] = role~='leave' and (sender==identity and 'accepted' or ((previousStatus and previousStatus~='rejected') and previousStatus or 'pending')) or nil
     if sender==identity and e.statuses[sender]=='accepted' and acceptedCount(e)>e.size then e.people[sender],e.statuses[sender]=previous,previousStatus; return end
@@ -317,17 +318,81 @@ comm:RegisterHandler('CEVQUERY', function(_, _, payload)
     for key in pairs(storage.relays) do relayDirty[key]=true end
 end)
 
-function Events:Create(title, description, when, kind, size, activity)
-    size=tonumber(size)
-    activity=activity or ''
-    if not active or not validText(title,1,100) or not validText(description,0,400) or not kinds[kind]
-        or not validActivity(kind,activity)
+local MAX_REV = 2147483647
+
+local function canEditEvent(e, actor)
+    return type(e) == 'table' and not e.cancelled and not e.relayed and type(actor) == 'string' and actor ~= '' and e.owner == actor
+end
+
+local function canEditDescription(e, actor)
+    return canEditEvent(e, actor)
+end
+
+local function canManageSignups(e, actor)
+    return canEditEvent(e, actor)
+end
+
+local function validateEventFields(title, description, when, kind, size, activity)
+    size = tonumber(size)
+    activity = activity or ''
+    if not validText(title, 1, 100) or not validText(description, 0, 400) or not kinds[kind]
+        or not validActivity(kind, activity)
         or not size or size % 1 ~= 0 or size < 2 or size > 40
-        or not when or when <= GetServerTime() or when > GetServerTime()+31622400 or count(events)>=100 then return false end
+        or type(when) ~= 'number' or when <= GetServerTime() or when > GetServerTime() + 31622400 then
+        return nil
+    end
+    return size, activity
+end
+
+function Events:CanEditEvent(key)
+    return active and canEditEvent(events[key], identity) or false
+end
+
+function Events:CanEditDescription(key)
+    return active and canEditDescription(events[key], identity) or false
+end
+
+function Events:CanManageSignups(key)
+    return active and canManageSignups(events[key], identity) or false
+end
+
+function Events:Create(title, description, when, kind, size, activity)
+    if not active or count(events) >= 100 then return false end
+    local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
+    if not validSize then return false end
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
-    local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=size,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=activity}
+    local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct}
     local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire(); return true
+end
+
+function Events:Edit(key, title, description, when, kind, size, activity)
+    local e = events[key]
+    if not active or not canEditEvent(e, identity) or type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then
+        return false
+    end
+    local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
+    if not validSize or validSize < acceptedCount(e) then
+        return false
+    end
+    local prevTitle, prevDesc, prevWhen, prevKind, prevSize, prevAct, prevRev =
+        e.title, e.description, e.when, e.kind, e.size, e.activity, e.rev
+    e.title = title
+    e.description = description
+    e.when = when
+    e.kind = kind
+    e.size = validSize
+    e.activity = validAct
+    e.rev = e.rev + 1
+    if #encode(e) > 2560 then
+        e.title, e.description, e.when, e.kind, e.size, e.activity, e.rev =
+            prevTitle, prevDesc, prevWhen, prevKind, prevSize, prevAct, prevRev
+        return false
+    end
+    dirty[key] = true
+    save()
+    fire()
+    return true
 end
 local raidInvites
 local function alreadyGrouped(name)
@@ -462,7 +527,7 @@ function Events:Signup(key, role)
 end
 function Events:Decide(key, name, status)
     local e=events[key]
-    if not active or not e or e.owner~=identity or e.cancelled or not e.people[name] or name==identity or not statuses[status] or status=='pending' then return false end
+    if not active or not canManageSignups(e, identity) or (tonumber(e.rev) or 0) >= MAX_REV or not e.people[name] or name==identity or not statuses[status] or status=='pending' then return false end
     if (status=='accepted' or status=='reserve') and not canDecideRole(name,e.people[name]) then return false end
     if status=='accepted' and e.statuses[name]~='accepted' and acceptedCount(e)>=e.size then return false end
     if e.statuses[name]==status then return true end
@@ -923,6 +988,14 @@ refresh=function()
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(#names > 5) end
         window.detailsContent:SetHeight(math.max(250,height+8))
         window.inviteAll:SetShown(own and e.kind=='raid')
+        if window.edit then
+            local canEdit = canEditEvent(e, identity)
+            window.edit:SetShown(canEdit)
+            if canEdit and window.editBaseX and window.editY then
+                window.edit:ClearAllPoints()
+                window.edit:SetPoint('TOPLEFT', window, 'TOPLEFT', (own and e.kind == 'raid') and (window.editBaseX - 188) or window.editBaseX, window.editY)
+            end
+        end
         window.roleSelector:Update()
         local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
         window.join:SetShown(canJoin)
@@ -959,7 +1032,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.edit then window.edit:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(false) end
         window.detailsContent:SetHeight(250)
@@ -1120,6 +1193,7 @@ local function createWindow(parent)
             {key='events',label=T('Події'),width=84},
             {key='create',label=T('Створити івент'),width=148},
         },function(key)
+            if f.ResetDraft then f:ResetDraft() end
             f.creationMode=(key=='create')
             refresh()
         end,{active='events',height=40,edgeKey='buttonEdge',rounded=true})
@@ -1127,12 +1201,12 @@ local function createWindow(parent)
         f.eventsTab=f.tabBar.tabs.events
         f.createTab=f.tabBar.tabs.create
     else
-        f.eventsTab=action(f,T('Події'),0,-47,100,function() f.creationMode=false; refresh() end)
-        f.createTab=action(f,T('Створити івент'),108,-47,130,function() f.creationMode=true; refresh() end,'primary')
+        f.eventsTab=action(f,T('Події'),0,-47,100,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=false; refresh() end)
+        f.createTab=action(f,T('Створити івент'),108,-47,130,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh() end,'primary')
     end
 
     f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOPLEFT',f,'TOPLEFT',18,-105); f.empty:SetWidth(embedded and 400 or 365); f.empty:SetJustifyH('LEFT'); f.empty:SetText(T('Найближчих подій немає. Заплануйте першу подію для гільдії.'))
-    f.emptyAction=action(f,T('Створити подію'),18,-148,150,function() f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary')
+    f.emptyAction=action(f,T('Створити подію'),18,-148,150,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary')
     f.eventRows=rows
     for i=1,EVENTS_PER_PAGE do
         local index=i
@@ -1249,10 +1323,15 @@ local function createWindow(parent)
     f.cancel=action(f,T('Скасувати подію'),450+shift+262,embedded and -562 or -395,138,function() if selected then Events:Cancel(selected) end end,'danger',{rounded=true,height=34})
     f.inviteAll=action(f,T('Запросити всіх у рейд'),450+shift+detailsWidth-180,-47,180,function() if selected then Events:InviteAll(selected) end end,'primary',{rounded=true,height=32})
     f.inviteAll:Hide()
+    f.editBaseX = 450 + shift + detailsWidth - 110
+    f.editY = -47
+    f.edit=action(f,T('Редагувати'),f.editBaseX,f.editY,110,function() if selected and f.OpenEdit then f:OpenEdit(selected) end end,nil,{rounded=true,height=32})
+    f.edit:Hide()
 
     -- =========================================================================
     -- 3-Step Event Creation Form (Figma: Івенти — Створити)
     -- =========================================================================
+    local editingKey = nil
     local activity=''
     local autoFilledTitle=nil
     local manualTitle=false
@@ -1557,6 +1636,7 @@ local function createWindow(parent)
     end
 
     local function resetDraft()
+        editingKey = nil
         autoFilledTitle = nil
         manualTitle = false
         settingAutoTitle = true
@@ -1564,7 +1644,40 @@ local function createWindow(parent)
         settingAutoTitle = false
         f.description:SetText('')
         if f.descriptionHint then f.descriptionHint:SetShown(false) end
+        if f.submit then f.submit:SetText(T('Створити івент')) end
+        if f.announceGuild then f.announceGuild:SetShown(true) end
         f.creationMode = false
+    end
+    f.ResetDraft = resetDraft
+
+    function f:OpenEdit(key)
+        local e = events[key]
+        if not active or not canEditEvent(e, identity) then return false end
+        editingKey = key
+        currentKind = kinds[e.kind] and e.kind or 'raid'
+        activity = e.activity or ''
+        local dt = type(date) == 'function' and date('*t', e.when) or nil
+        if dt then
+            setDate(dt.day, dt.month, dt.year)
+            hour = dt.hour or 0
+            minute = dt.min or 0
+            if f.hourMenu then UIDropDownMenu_SetText(f.hourMenu, string.format('%02d', hour)) end
+            if f.minuteMenu then UIDropDownMenu_SetText(f.minuteMenu, string.format('%02d', minute)) end
+        end
+        if f.size then f.size:SetText(tostring(e.size or 10)) end
+        settingAutoTitle = true
+        autoFilledTitle = (activity ~= '' and activityLabels[activity]) or kinds[currentKind] or ''
+        f.title:SetText(e.title or '')
+        settingAutoTitle = false
+        manualTitle = true
+        f.description:SetText(e.description or '')
+        if f.descriptionHint then f.descriptionHint:SetShown((e.description or '') == '') end
+        if f.submit then f.submit:SetText(T('Зберегти зміни')) end
+        if f.announceGuild then f.announceGuild:SetShown(false) end
+        f.creationMode = true
+        showActivity()
+        refresh()
+        return true
     end
 
     f.cancelCreate = action(f.summaryBar, T('Скасувати'), 593, -13, 110, function()
@@ -1591,6 +1704,17 @@ local function createWindow(parent)
         highlightDateMissing(false)
         local when = parseDate(day.day, day.month, day.year, hour, minute)
         if not when then showSubmitError(T('Оберіть коректні дату та місцевий час.')); return end
+        if editingKey then
+            local targetKey = editingKey
+            if Events:Edit(targetKey, f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
+                selected = targetKey
+                resetDraft(); refresh()
+                chatInfo(T('Old Kraken: зміни події збережено; синхронізацію поставлено в чергу.'))
+            else
+                showSubmitError(T('Перевірте назву, дату, місця (не менше прийнятих) і права.'))
+            end
+            return
+        end
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
         if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
@@ -1626,8 +1750,8 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.inviteAll,f.roleSelector,f.detailPanel}
-    f.SetCreationMode=function(_,value) f.creationMode=value==true; refresh() end
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.inviteAll,f.edit,f.roleSelector,f.detailPanel}
+    f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
     f:HookScript('OnShow',refresh)
     f:Hide(); return f
 end
