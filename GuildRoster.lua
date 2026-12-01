@@ -304,7 +304,8 @@ local function UpdateFilterButtonLabels()
     )
     UIDropDownMenu_SetText(rosterFrame.addonFilter, AddonFilterLabel(addonFilter))
     if rosterFrame.searchHint then
-        rosterFrame.searchHint:SetShown((settings.search or "") == "")
+        local focused = rosterFrame.searchBox and type(rosterFrame.searchBox.HasFocus) == "function" and rosterFrame.searchBox:HasFocus()
+        rosterFrame.searchHint:SetShown(not focused and (settings.search or "") == "")
     end
 end
 
@@ -563,9 +564,14 @@ local function CreateRosterWindow(parent)
     if muted then searchHint:SetTextColor(muted[1], muted[2], muted[3]) end
     searchHint:SetShown((settings.search or "") == "")
     frame.searchHint = searchHint
+    searchBox:SetScript("OnEditFocusGained", function() if frame.searchHint then frame.searchHint:Hide() end end)
+    searchBox:SetScript("OnEditFocusLost", function(self) if frame.searchHint then frame.searchHint:SetShown((self:GetText() or "") == "") end end)
     searchBox:SetScript("OnTextChanged", function(self)
         settings.search = self:GetText() or ""
-        if frame.searchHint then frame.searchHint:SetShown(settings.search == "") end
+        if frame.searchHint then
+            local focused = type(self.HasFocus) == "function" and self:HasFocus()
+            frame.searchHint:SetShown(not focused and settings.search == "")
+        end
         Roster:Render()
     end)
     searchBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)

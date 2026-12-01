@@ -1255,6 +1255,19 @@ function OldKraken.UIStyle.ScrollBar(scrollFrame, options)
     if type(scrollFrame.GetFrameLevel) == 'function' and type(sb.SetFrameLevel) == 'function' then
         sb:SetFrameLevel(scrollFrame:GetFrameLevel() + 5)
     end
+    local thumb = (type(sb.GetThumbTexture) == 'function' and sb:GetThumbTexture())
+        or sb.ThumbTexture or (sbName and _G[sbName .. 'ThumbTexture'])
+    if type(thumb) == 'table' then
+        thumb.oldKrakenScrollPart = true
+        if type(thumb.SetTexture) == 'function' then thumb:SetTexture(nil) end
+        if type(thumb.SetColorTexture) == 'function' then thumb:SetColorTexture(unpack(colors.scrollThumb)) end
+        if type(thumb.SetSize) == 'function' then
+            thumb:SetSize(6, 36)
+        elseif type(thumb.SetWidth) == 'function' then
+            thumb:SetWidth(6)
+        end
+        if type(thumb.Show) == 'function' then thumb:Show() end
+    end
     if type(sb.GetRegions) == 'function' then
         for _, region in ipairs({sb:GetRegions()}) do
             if type(region) == 'table' and type(region.Hide) == 'function' and not region.oldKrakenScrollPart then
@@ -1276,18 +1289,6 @@ function OldKraken.UIStyle.ScrollBar(scrollFrame, options)
         track:SetAllPoints(sb)
         track:SetColorTexture(unpack(colors.scrollTrack))
         sb.oldKrakenTrack = track
-    end
-    local thumb = (type(sb.GetThumbTexture) == 'function' and sb:GetThumbTexture())
-        or sb.ThumbTexture or (sbName and _G[sbName .. 'ThumbTexture'])
-    if type(thumb) == 'table' then
-        thumb.oldKrakenScrollPart = true
-        if type(thumb.SetTexture) == 'function' then thumb:SetTexture(nil) end
-        if type(thumb.SetColorTexture) == 'function' then thumb:SetColorTexture(unpack(colors.scrollThumb)) end
-        if type(thumb.SetSize) == 'function' then
-            thumb:SetSize(6, 36)
-        elseif type(thumb.SetWidth) == 'function' then
-            thumb:SetWidth(6)
-        end
     end
 end
 

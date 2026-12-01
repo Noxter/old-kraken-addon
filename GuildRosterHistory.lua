@@ -677,9 +677,12 @@ local function populatePanel(container, panelWidth, panelHeight)
         local m = OldKraken.UIStyle.Colors.mutedText
         searchHint:SetTextColor(m[1], m[2], m[3])
     end
+    searchBox:SetScript("OnEditFocusGained", function() searchHint:SetShown(false) end)
+    searchBox:SetScript("OnEditFocusLost", function(self) searchHint:SetShown((self:GetText() or "") == "") end)
     searchBox:SetScript("OnTextChanged", function(self)
         activeSearch = self:GetText() or ""
-        searchHint:SetShown(activeSearch == "")
+        local focused = type(self.HasFocus) == "function" and self:HasFocus()
+        searchHint:SetShown(not focused and activeSearch == "")
         if uiScroll and type(FauxScrollFrame_SetOffset) == "function" then
             FauxScrollFrame_SetOffset(uiScroll, 0)
         end
@@ -739,6 +742,24 @@ local function populatePanel(container, panelWidth, panelHeight)
     local scroll = CreateFrame("ScrollFrame", "OldKrakenRosterHistoryScroll", listPanel, "FauxScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -8)
     scroll:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -26, 32)
+    if OldKraken.UIStyle and OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
+    local function scrollHistory(_, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        if not delta or delta == 0 then return end
+        local total = #filteredEntries
+        local maxOffset = math.max(0, total - VISIBLE_ROWS)
+        local current = (type(FauxScrollFrame_GetOffset) == "function" and FauxScrollFrame_GetOffset(scroll)) or 0
+        local nextOffset = math.max(0, math.min(maxOffset, current - (delta > 0 and 1 or -1) * 3))
+        if nextOffset == current then return end
+        if type(FauxScrollFrame_SetOffset) == "function" then
+            FauxScrollFrame_SetOffset(scroll, nextOffset)
+        end
+        History:RenderUI()
+    end
+    if type(listPanel.EnableMouseWheel) == "function" then listPanel:EnableMouseWheel(true) end
+    listPanel:SetScript("OnMouseWheel", scrollHistory)
+    if type(scroll.EnableMouseWheel) == "function" then scroll:EnableMouseWheel(true) end
+    scroll:SetScript("OnMouseWheel", scrollHistory)
     scroll:SetScript("OnVerticalScroll", function(self, offset)
         if type(FauxScrollFrame_OnVerticalScroll) == "function" then
             FauxScrollFrame_OnVerticalScroll(self, offset, ROW_HEIGHT, function() History:RenderUI() end)
@@ -752,6 +773,8 @@ local function populatePanel(container, panelWidth, panelHeight)
         local row = CreateFrame("Frame", nil, listPanel)
         row:SetSize(rowWidth, ROW_HEIGHT - 4)
         row:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 10, -10 - (i - 1) * ROW_HEIGHT)
+        if type(row.EnableMouseWheel) == "function" then row:EnableMouseWheel(true) end
+        row:SetScript("OnMouseWheel", scrollHistory)
 
         if i % 2 == 0 and row.CreateTexture then
             local bg = row:CreateTexture(nil, "BACKGROUND")

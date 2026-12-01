@@ -1402,9 +1402,18 @@ refresh=function()
     local showRequestsBtn = tab ~= 'create' and tab ~= 'applications' and (showingRequests or canManage or (not g and haveOwned))
     window.requestsButton:SetShown(showRequestsBtn and true or false)
     for _, control in ipairs(window.filterControls) do control:SetShown(tab == 'all') end
-    if window.searchHint then window.searchHint:SetShown(tab == 'all' and searchText == '') end
-    if window.minLevelHint then window.minLevelHint:SetShown(tab == 'all' and minText == '') end
-    if window.maxLevelHint then window.maxLevelHint:SetShown(tab == 'all' and maxText == '') end
+    if window.searchHint then
+        local focused = window.searchFilter and type(window.searchFilter.HasFocus) == 'function' and window.searchFilter:HasFocus()
+        window.searchHint:SetShown(tab == 'all' and not focused and searchText == '')
+    end
+    if window.minLevelHint then
+        local focused = window.minLevelFilter and type(window.minLevelFilter.HasFocus) == 'function' and window.minLevelFilter:HasFocus()
+        window.minLevelHint:SetShown(tab == 'all' and not focused and minText == '')
+    end
+    if window.maxLevelHint then
+        local focused = window.maxLevelFilter and type(window.maxLevelFilter.HasFocus) == 'function' and window.maxLevelFilter:HasFocus()
+        window.maxLevelHint:SetShown(tab == 'all' and not focused and maxText == '')
+    end
     if window.freeFilter then window.freeFilter:Hide() end
     window.creationFooter:SetShown(tab=='create')
     window.LayoutCreation()
@@ -1420,7 +1429,10 @@ refresh=function()
     window.maxBox:SetShown(showMaxBox); window.maxBox.label:SetShown(showMaxBox)
     window.titleBox:SetWidth(category == 'dungeon' and 320 or 240)
     window.descriptionBox:SetShown(tab=='create'); window.descriptionBox.label:Hide()
-    if window.commentHint then window.commentHint:SetShown(tab=='create' and (window.descriptionBox:GetText() or '')=='') end
+    if window.commentHint then
+        local focused = window.descriptionBox and type(window.descriptionBox.HasFocus) == 'function' and window.descriptionBox:HasFocus()
+        window.commentHint:SetShown(tab=='create' and not focused and (window.descriptionBox:GetText() or '')=='')
+    end
     window.categoryButton:SetShown(advanced); window.categoryLabel:SetShown(advanced)
     window.dungeonLabel:Hide()
     window.maxBox.label:SetText(T('Місць'))
@@ -1755,10 +1767,13 @@ local function createWindow(parent)
     if muted then f.searchHint:SetTextColor(muted[1], muted[2], muted[3]) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.searchHint, 13) end
     f.searchFilter:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.searchFilter:SetScript('OnEditFocusGained', function() if f.searchHint then f.searchHint:Hide() end end)
+    f.searchFilter:SetScript('OnEditFocusLost', function(self) if f.searchHint then f.searchHint:SetShown((self:GetText() or '') == '') end end)
     f.searchFilter:SetScript('OnTextChanged', function(self)
         if f.searchHint then
             local text = (self and self.GetText and self:GetText()) or (f.searchFilter.GetText and f.searchFilter:GetText()) or ''
-            f.searchHint:SetShown(text == '')
+            local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
+            f.searchHint:SetShown(not focused and text == '')
         end
         offset=0; refresh()
     end)
@@ -1793,10 +1808,13 @@ local function createWindow(parent)
     if muted then f.minLevelHint:SetTextColor(muted[1], muted[2], muted[3]) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.minLevelHint, 13) end
     f.minLevelFilter:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.minLevelFilter:SetScript('OnEditFocusGained', function() if f.minLevelHint then f.minLevelHint:Hide() end end)
+    f.minLevelFilter:SetScript('OnEditFocusLost', function(self) if f.minLevelHint then f.minLevelHint:SetShown((self:GetText() or '') == '') end end)
     f.minLevelFilter:SetScript('OnTextChanged', function(self)
         if f.minLevelHint then
             local text = (self and self.GetText and self:GetText()) or (f.minLevelFilter.GetText and f.minLevelFilter:GetText()) or ''
-            f.minLevelHint:SetShown(text == '')
+            local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
+            f.minLevelHint:SetShown(not focused and text == '')
         end
         offset=0; refresh()
     end)
@@ -1815,10 +1833,13 @@ local function createWindow(parent)
     if muted then f.maxLevelHint:SetTextColor(muted[1], muted[2], muted[3]) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.maxLevelHint, 13) end
     f.maxLevelFilter:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.maxLevelFilter:SetScript('OnEditFocusGained', function() if f.maxLevelHint then f.maxLevelHint:Hide() end end)
+    f.maxLevelFilter:SetScript('OnEditFocusLost', function(self) if f.maxLevelHint then f.maxLevelHint:SetShown((self:GetText() or '') == '') end end)
     f.maxLevelFilter:SetScript('OnTextChanged', function(self)
         if f.maxLevelHint then
             local text = (self and self.GetText and self:GetText()) or (f.maxLevelFilter.GetText and f.maxLevelFilter:GetText()) or ''
-            f.maxLevelHint:SetShown(text == '')
+            local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
+            f.maxLevelHint:SetShown(not focused and text == '')
         end
         offset=0; refresh()
     end)
@@ -1907,7 +1928,30 @@ local function createWindow(parent)
     hint:SetText(T('Підсвічено під ваш рівень · прокрутка коліщатком'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(hint, 12) end
     if colors.mutedText then hint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
-    picker.clear=button(picker,T('Без конкретного підземелля'),605,-4,225,function() selectActivity('') end)
+    picker.hint=hint
+    picker.showAllActive=false
+    if OldKraken.UIStyle and OldKraken.UIStyle.Chip then
+        picker.showAll=OldKraken.UIStyle.Chip(picker,T('Усі підземелля'),{width=132,height=26,fontSize=11,rounded=true,center=true,selStyle=true,active=false})
+        picker.showAll:SetPoint('TOPLEFT',picker,'TOPLEFT',456,-4)
+        picker.showAll:SetScript('OnClick',function()
+            picker.showAllActive=not picker.showAllActive
+            picker.offset=0
+            f.UpdateActivityCards()
+        end)
+    else
+        picker.showAll=button(picker,T('Усі підземелля'),456,-4,132,function()
+            picker.showAllActive=not picker.showAllActive
+            picker.offset=0
+            f.UpdateActivityCards()
+        end,26,nil,{rounded=true})
+    end
+    if OldKraken.UIStyle and OldKraken.UIStyle.Chip then
+        picker.clear=OldKraken.UIStyle.Chip(picker,T('Без конкретного підземелля'),{width=208,height=26,fontSize=11,rounded=true,center=true,selStyle=true,active=(dungeon=='')})
+        picker.clear:SetPoint('TOPLEFT',picker,'TOPLEFT',596,-4)
+        picker.clear:SetScript('OnClick',function() selectActivity('') end)
+    else
+        picker.clear=button(picker,T('Без конкретного підземелля'),596,-4,208,function() selectActivity('') end,26,nil,{rounded=true})
+    end
     local clip=CreateFrame('Frame',nil,picker)
     clip:SetPoint('TOPLEFT',picker,'TOPLEFT',6,-36); clip:SetSize(808,396)
     if clip.SetClipsChildren then pcall(clip.SetClipsChildren,clip,true) end
@@ -1935,12 +1979,32 @@ local function createWindow(parent)
         picker.heading:SetText(category=='raid' and T('Оберіть рейд') or T('Куди йдемо?'))
         local level=type(UnitLevel)=='function' and tonumber((UnitLevel('player'))) or 0
         level=level or 0
+        local isDungeonCat = category ~= 'raid'
+        local hasFit = false
+        if isDungeonCat and level > 0 then
+            for _,entry in ipairs(catalog[category] or catalog.dungeon) do
+                if entry.value~='' and entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2 then
+                    hasFit = true; break
+                end
+            end
+        end
+        if picker.showAll then
+            picker.showAll:SetShown(isDungeonCat and (level == 0 or hasFit))
+            if picker.showAll.SetActive then picker.showAll:SetActive(picker.showAllActive == true)
+            elseif OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then OldKraken.UIStyle.ApplySelection(picker.showAll, picker.showAllActive == true) end
+        end
+        local filterByLevel = isDungeonCat and (not picker.showAllActive) and level > 0 and hasFit
+        if picker.hint then
+            picker.hint:SetText(filterByLevel and T('Під ваш рівень (±2) · прокрутка коліщатком') or T('Підсвічено під ваш рівень · прокрутка коліщатком'))
+        end
         local count=0
         local firstFit,selectedIndex
         for _,entry in ipairs(catalog[category] or catalog.dungeon) do
             if entry.value~='' then
-                count=count+1
-                local card=picker.cards[count]
+                local fits=level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
+                if (not filterByLevel) or fits or entry.value==dungeon then
+                    count=count+1
+                    local card=picker.cards[count]
                 if not card then
                     card=CreateFrame('Button',nil,picker.content)
                     card:SetSize(258,64)
@@ -1976,7 +2040,6 @@ local function createWindow(parent)
                     card:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
                     picker.cards[count]=card
                 end
-                local fits=level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
                 local tooLow=level>0 and entry.min and level<entry.min-2
                 local tooHigh=level>0 and entry.max and level>entry.max+2
                 if fits and not firstFit then firstFit=count end
@@ -1991,25 +2054,26 @@ local function createWindow(parent)
                 end
                 catalog.SetArtwork(card.art,entry.value); card.art:SetDesaturated(not fits); card.art:SetAlpha(fits and 1 or 0.65)
                 card.selected=entry.value==dungeon
-                card.title:SetText(entry.label)
-                if card.selected then
-                    card.title:SetTextColor(1,1,1)
-                    card.fill:SetColorTexture(0.15,0.21,0.44,1)
-                else
-                    card.title:SetTextColor(fits and 1 or 0.8,fits and 0.91 or 0.8,fits and 0.65 or 0.8)
-                    card.fill:SetColorTexture(fits and 0.14 or 0.06,fits and 0.11 or 0.065,0.06,1)
+                    card.title:SetText(entry.label)
+                    if card.selected then
+                        card.title:SetTextColor(1,1,1)
+                        card.fill:SetColorTexture(0.15,0.21,0.44,1)
+                    else
+                        card.title:SetTextColor(fits and 1 or 0.8,fits and 0.91 or 0.8,fits and 0.65 or 0.8)
+                        card.fill:SetColorTexture(fits and 0.14 or 0.06,fits and 0.11 or 0.065,0.06,1)
+                    end
+                    local levelBadge = fits and T('  |cff69dc8cпід ваш рівень|r') or (tooLow and T('  |cffff7a6eнизький рівень|r') or (tooHigh and T('  |cff9ba9bcвище рівня|r') or ''))
+                    card.levels:SetText(entry.min..'–'..entry.max..levelBadge)
+                    local r,g,b=0.23,0.25,0.28
+                    local thickness=1
+                    if card.selected then r,g,b=0.45,0.60,1.0; thickness=2
+                    elseif fits then r,g,b=0.55,0.42,0.16 end
+                    for idx,edge in ipairs(card.edges) do
+                        edge:SetColorTexture(r,g,b,1)
+                        if idx<=2 then edge:SetHeight(thickness) else edge:SetWidth(thickness) end
+                    end
+                    card:Show()
                 end
-                local levelBadge = fits and T('  |cff69dc8cпід ваш рівень|r') or (tooLow and T('  |cffff7a6eнизький рівень|r') or (tooHigh and T('  |cff9ba9bcвище рівня|r') or ''))
-                card.levels:SetText(entry.min..'–'..entry.max..levelBadge)
-                local r,g,b=0.23,0.25,0.28
-                local thickness=1
-                if card.selected then r,g,b=0.45,0.60,1.0; thickness=2
-                elseif fits then r,g,b=0.55,0.42,0.16 end
-                for idx,edge in ipairs(card.edges) do
-                    edge:SetColorTexture(r,g,b,1)
-                    if idx<=2 then edge:SetHeight(thickness) else edge:SetWidth(thickness) end
-                end
-                card:Show()
             end
         end
         for i=count+1,#picker.cards do picker.cards[i].entry=nil; picker.cards[i]:Hide() end
@@ -2021,7 +2085,9 @@ local function createWindow(parent)
             picker.category=category
         end
         picker:ScrollTo(picker.offset)
-        if OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
+        if picker.clear.SetActive then
+            picker.clear:SetActive(dungeon == '')
+        elseif OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
             OldKraken.UIStyle.ApplySelection(picker.clear, dungeon == '')
         end
     end
@@ -2156,7 +2222,7 @@ local function createWindow(parent)
             end
             Finder:Changed(); tab='mine'; refresh()
         else chatError(createErrorMessage(result, titleText, maxPlayers, f.minBox:GetText(), f.maxLevelBox:GetText())) end
-    end, nil, 'primary')
+    end, 28, 'primary', {rounded = true})
     f.advancedCreation=false
     local colors = OldKraken.UIStyle.Colors or {}
     local panelBg = colors.panel or {0.055, 0.07, 0.095, 0.96}
@@ -2187,11 +2253,16 @@ local function createWindow(parent)
     end
     f.descriptionBox:SetParent(footer); f.descriptionBox:ClearAllPoints()
     f.descriptionBox:SetPoint('TOPLEFT',footer,'TOPLEFT',364,-8); f.descriptionBox:SetSize(124,28)
-    f.commentHint=footer:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+    f.commentHint=f.descriptionBox:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
     f.commentHint:SetPoint('LEFT',f.descriptionBox,'LEFT',8,0); f.commentHint:SetText(T('Коментар'))
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.commentHint, 12) end
-    if muted then f.commentHint:SetTextColor(muted[1], muted[2], muted[3]) end
-    f.descriptionBox:SetScript('OnTextChanged',function(self) f.commentHint:SetShown(self:GetText()=='') end)
+    if colors.mutedText then f.commentHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    f.descriptionBox:SetScript('OnEditFocusGained',function() f.commentHint:Hide() end)
+    f.descriptionBox:SetScript('OnEditFocusLost',function(self) f.commentHint:SetShown((self:GetText() or '')=='') end)
+    f.descriptionBox:SetScript('OnTextChanged',function(self)
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        f.commentHint:SetShown(not focused and (self:GetText() or '')=='')
+    end)
     if OldKraken.UIStyle.Chip then
         f.announceGuild = OldKraken.UIStyle.Chip(footer, T('У чат'), {dot = 'success', active = true, width = 78, height = 28, rounded = true})
         f.announceGuild:SetPoint('TOPLEFT', footer, 'TOPLEFT', 494, -8)
@@ -2225,6 +2296,16 @@ local function createWindow(parent)
         box:SetPoint('TOPLEFT',options,'TOPLEFT',layout[2],-29); box:SetSize(layout[3],24)
         box.label:SetParent(options); box.label:ClearAllPoints(); box.label:SetPoint('BOTTOMLEFT',box,'TOPLEFT',0,3)
     end
+    f.titleHint=f.titleBox:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+    f.titleHint:SetPoint('LEFT',f.titleBox,'LEFT',8,0); f.titleHint:SetText(T('Авто: назва активності'))
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.titleHint, 11) end
+    if colors.mutedText then f.titleHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    f.titleBox:SetScript('OnEditFocusGained',function() f.titleHint:Hide() end)
+    f.titleBox:SetScript('OnEditFocusLost',function(self) f.titleHint:SetShown((self:GetText() or '')=='') end)
+    f.titleBox:SetScript('OnTextChanged',function(self)
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        f.titleHint:SetShown(not focused and (self:GetText() or '')=='')
+    end)
     f.categoryButton:SetParent(options); f.categoryButton:ClearAllPoints(); f.categoryButton:SetPoint('TOPLEFT',options,'TOPLEFT',535,-26)
     f.categoryLabel:SetParent(options); f.categoryLabel:ClearAllPoints(); f.categoryLabel:SetPoint('TOPLEFT',options,'TOPLEFT',550,-12)
     f.LayoutCreation=function()

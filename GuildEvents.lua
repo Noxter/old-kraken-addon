@@ -1217,7 +1217,10 @@ refresh=function()
         window.alertDot:SetColorTexture(c[1], c[2], c[3], 1)
     end
     for _,control in ipairs(window.formControls) do control:SetShown(window.creationMode) end
-    if window.descriptionHint then window.descriptionHint:SetShown(window.creationMode and (window.description:GetText() or '') == '') end
+    if window.descriptionHint then
+        local focused = window.description and type(window.description.HasFocus) == 'function' and window.description:HasFocus()
+        window.descriptionHint:SetShown(window.creationMode and not focused and (window.description:GetText() or '') == '')
+    end
     if window.creationMode then
         for _,control in ipairs(window.viewControls) do control:Hide() end
         for _,row in ipairs(rows) do row:Hide() end
@@ -1868,6 +1871,8 @@ local function createWindow(parent)
     local astSearchHint = astSearch:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
     astSearchHint:SetPoint('LEFT', astSearch, 'LEFT', 8, 0)
     astSearchHint:SetText(T('Пошук гравця...'))
+    astSearch:SetScript('OnEditFocusGained', function() astSearchHint:Hide() end)
+    astSearch:SetScript('OnEditFocusLost', function(self) astSearchHint:SetShown((self:GetText() or '') == '') end)
     local astAddBtn
     local function addSelectedAssistant(target)
         local candidate = target or astSelected
@@ -1884,7 +1889,10 @@ local function createWindow(parent)
                 astSelected = nil
                 astOffset = 0
                 astSearch:SetText('')
-                if astSearchHint then astSearchHint:SetShown(true) end
+                if astSearchHint then
+                    local focused = type(astSearch.HasFocus) == 'function' and astSearch:HasFocus()
+                    astSearchHint:SetShown(not focused)
+                end
                 if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end
             else
                 chatError(T('Old Kraken: не вдалося додати асистента.'))
@@ -2029,7 +2037,10 @@ local function createWindow(parent)
     end
     astSearch:SetScript('OnTextChanged', function(self)
         local txt = self:GetText() or ''
-        if astSearchHint then astSearchHint:SetShown(txt == '') end
+        if astSearchHint then
+            local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+            astSearchHint:SetShown(not focused and txt == '')
+        end
         if astSelected and txt ~= astSelected then astSelected = nil end
         astOffset = 0
         rebuildCandidateList()
@@ -2220,10 +2231,13 @@ local function createWindow(parent)
     f.descriptionHint:SetText(T('Збір, вимоги, консумки…'))
     if muted then f.descriptionHint:SetTextColor(muted[1], muted[2], muted[3]) end
     f.description:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.description:SetScript('OnEditFocusGained', function() if f.descriptionHint then f.descriptionHint:Hide() end end)
+    f.description:SetScript('OnEditFocusLost', function(self) if f.descriptionHint then f.descriptionHint:SetShown((self:GetText() or '') == '') end end)
     f.description:SetScript('OnTextChanged', function(self)
         if f.descriptionHint then
             local text = (self and self.GetText and self:GetText()) or (f.description.GetText and f.description:GetText()) or ''
-            f.descriptionHint:SetShown(text == '')
+            local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
+            f.descriptionHint:SetShown(not focused and text == '')
         end
     end)
 

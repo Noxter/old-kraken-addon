@@ -13,6 +13,17 @@ local picker=assert(ui.activityPicker)
 assert(picker:IsShown() and picker.parent==ui,'cards must be embedded and visible without a button click')
 assert(rawget(ui,'dungeonButton')==nil,'obsolete popup button must be removed')
 for _,name in ipairs(UISpecialFrames) do assert(name~='OldKrakenActivityPicker') end
+local filteredCount=0
+for _,card in ipairs(picker.cards) do
+    if card:IsShown() and card.entry then
+        filteredCount=filteredCount+1
+        assert(card.fitsLevel or card.selected,'default dungeon view must show only level-matching or selected dungeons')
+    end
+end
+assert(filteredCount>0 and filteredCount<#OldKraken.ActivityCatalog.dungeon-1)
+assert(picker.showAll and picker.showAll:IsShown() and not picker.showAllActive)
+picker.showAll.scripts.OnClick(picker.showAll)
+assert(picker.showAllActive)
 local count=0
 local wc,rfc,scholo
 for _,card in ipairs(picker.cards) do
