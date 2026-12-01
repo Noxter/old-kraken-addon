@@ -988,11 +988,16 @@ local function CreateRosterWindow(parent)
         for i = 1, 6 do
             local col = (i - 1) % 2
             local rowIdx = math.floor((i - 1) / 2)
-            local x = col == 0 and 18 or 444
+            local x = col == 0 and 18 or 450
             local y = -38 - rowIdx * 29
             local card = CreateFrame('Button', nil, altsPanel)
-            card:SetSize(410, 25)
+            card:SetSize(404, 25)
             card:SetPoint('TOPLEFT', altsPanel, 'TOPLEFT', x, y)
+
+            local cardBg = card:CreateTexture(nil, 'BACKGROUND')
+            cardBg:SetAllPoints(card)
+            cardBg:SetColorTexture(1, 1, 1, 0.025)
+            card.bg = cardBg
 
             local hl = card:CreateTexture(nil, 'HIGHLIGHT')
             hl:SetAllPoints(card)
@@ -1000,7 +1005,7 @@ local function CreateRosterWindow(parent)
 
             local dot = card:CreateTexture(nil, 'OVERLAY')
             dot:SetSize(9, 9)
-            dot:SetPoint('LEFT', card, 'LEFT', 4, 0)
+            dot:SetPoint('LEFT', card, 'LEFT', 8, 0)
             card.dot = dot
 
             local nameLabel = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
@@ -1293,6 +1298,14 @@ RenderMemberProfile = function(member)
                     card.badge:SetTextColor(gold[1], gold[2], gold[3])
                 else
                     card.badge:SetTextColor(muted[1], muted[2], muted[3])
+                end
+                if card.bg then
+                    if altName == memberShort then
+                        local sel = colors.sel or {0.102, 0.141, 0.302, 1}
+                        card.bg:SetColorTexture(sel[1], sel[2], sel[3], 0.75)
+                    else
+                        card.bg:SetColorTexture(1, 1, 1, 0.025)
+                    end
                 end
                 card:Show()
             end
