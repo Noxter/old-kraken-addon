@@ -64,6 +64,59 @@ local function HasAddon(name)
     return comm and comm.HasRosterAddon and comm:HasRosterAddon(name)
 end
 
+local function GetAddonVersion(name)
+    local comm = OldKraken.Communication
+    return comm and comm.GetRosterVersion and comm:GetRosterVersion(name) or nil
+end
+
+local function AddonFilterLabel(value)
+    if ADDON_LABELS[value] then
+        return T(ADDON_LABELS[value])
+    end
+    if type(value) == 'string' and value:sub(1, 4) == 'ver:' then
+        return T('Версія: ') .. value:sub(5)
+    end
+    return T(ADDON_LABELS.all)
+end
+
+local function CollectAddonVersions()
+    local counts, list = {}, {}
+    for _, member in ipairs(rosterData) do
+        local version = GetAddonVersion(member.name)
+        if type(version) == 'string' and version ~= '' then
+            if not counts[version] then
+                counts[version] = 0
+                list[#list + 1] = version
+            end
+            counts[version] = counts[version] + 1
+        end
+    end
+    local comm = OldKraken.Communication
+    local compare = comm and comm.CompareVersions
+    local valid = {}
+    if compare then
+        for _, v in ipairs(list) do
+            valid[v] = compare(comm, v, v) == 0
+        end
+    end
+    table.sort(list, function(a, b)
+        local aValid, bValid = valid[a] == true, valid[b] == true
+        if aValid ~= bValid then
+            return aValid
+        end
+        if aValid then
+            local cmp = compare(comm, a, b)
+            if cmp == 1 or cmp == -1 then return cmp == 1 end
+        end
+        return a > b
+    end)
+    local result = {}
+    for _, version in ipairs(list) do
+        result[#result + 1] = {version = version, count = counts[version]}
+    end
+    return result
+end
+
 local copyFrame, memberMenu
 local selectedProfileName, savedScrollOffset = nil, 0
 local OpenMemberProfile, CloseMemberProfile, RenderMemberProfile
@@ -244,7 +297,7 @@ local function UpdateFilterButtonLabels()
         rosterFrame.classDropdown,
         settings.class == "ALL" and T("Клас: усі") or (T("Клас: ") .. ClassLabel(settings.class))
     )
-    UIDropDownMenu_SetText(rosterFrame.addonFilter, ADDON_LABELS[addonFilter] or ADDON_LABELS.all)
+    UIDropDownMenu_SetText(rosterFrame.addonFilter, AddonFilterLabel(addonFilter))
     if rosterFrame.searchHint then
         rosterFrame.searchHint:SetShown((settings.search or "") == "")
     end
@@ -267,9 +320,13 @@ local function MatchesFilters(member)
     end
 
     if addonFilter ~= 'all' then
-        local installed = HasAddon(member.name)
-        if addonFilter == 'yes' and not installed then return false end
-        if addonFilter == 'unknown' and installed then return false end
+        if addonFilter:sub(1, 4) == 'ver:' then
+            if GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
+        else
+            local installed = HasAddon(member.name)
+            if addonFilter == 'yes' and not installed then return false end
+            if addonFilter == 'unknown' and installed then return false end
+        end
     end
     return true
 end
@@ -561,15 +618,24 @@ local function CreateRosterWindow(parent)
     UIDropDownMenu_SetWidth(filter, 152)
     UIDropDownMenu_JustifyText(filter, 'LEFT')
     UIDropDownMenu_Initialize(filter, function(_, level)
-        for _, entry in ipairs({{'all', ADDON_LABELS.all}, {'yes', ADDON_LABELS.yes}, {'unknown', ADDON_LABELS.unknown}}) do
+        for _, entry in ipairs({{'all', T(ADDON_LABELS.all)}, {'yes', T(ADDON_LABELS.yes)}, {'unknown', T(ADDON_LABELS.unknown)}}) do
             local value, label = entry[1], entry[2]
             local info = UIDropDownMenu_CreateInfo()
-            info.text = label; info.checked = addonFilter == value
+            info.text = label; info.value = value; info.checked = addonFilter == value
             info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, label); Roster:Render() end
             UIDropDownMenu_AddButton(info, level)
         end
+        for _, entry in ipairs(CollectAddonVersions()) do
+            local value = 'ver:' .. entry.version
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = string.format('%s (%d)', entry.version, entry.count)
+            info.value = value
+            info.checked = addonFilter == value
+            info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
+            UIDropDownMenu_AddButton(info, level)
+        end
     end)
-    UIDropDownMenu_SetText(filter, ADDON_LABELS.all); frame.addonFilter = filter
+    UIDropDownMenu_SetText(filter, AddonFilterLabel(addonFilter)); frame.addonFilter = filter
 
     local resetButton = CreateFrame("Button", "OldKrakenRosterResetButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(resetButton, nil, {rounded = true})
@@ -1158,6 +1224,8 @@ local function ActiveFilterDescription()
         parts[#parts + 1] = T("аддон: є")
     elseif addonFilter == "unknown" then
         parts[#parts + 1] = T("аддон: не виявлено")
+    elseif type(addonFilter) == "string" and addonFilter:sub(1, 4) == "ver:" then
+        parts[#parts + 1] = T("версія: ") .. addonFilter:sub(5)
     end
     if #parts == 0 then
         return nil
@@ -1577,49 +1645,6 @@ SlashCmdList["OLDKRAKEN"] = function(message)
         return
     elseif command == 'orders' then
         if OldKraken.WorkshopOrders then OldKraken.WorkshopOrders:Show() end
-        return
-    elseif command == 'workshop migrate' then
-        if OldKraken.Database and type(OldKraken.Database.ConfirmWorkshopMigration) == 'function' then
-            local ok, status = OldKraken.Database:ConfirmWorkshopMigration()
-            if ok and status == 'completedWithOverflow' then
-                chatInfo(T('Міграцію Майстерні завершено, але не всі конфлікти вмістилися у сховище конфліктів. Старі дані збережено без змін.'))
-            elseif ok then
-                chatInfo(T('Міграцію Майстерні завершено.'))
-            elseif status == 'unavailable' then
-                chatError(T('Майстерня ще завантажується. Спробуйте перенесення пізніше.'))
-            else
-                chatInfo(T('Немає очікуваної міграції Майстерні для поточного світу.'))
-            end
-            if ok and type(OldKraken.Database.WorkshopMigrationConflicts)=='function' then
-                local count=OldKraken.Database.WorkshopMigrationConflicts()
-                if count>0 then chatInfo(T('Збережено розбіжностей: ')..count..T('. Переглянути: /okr workshop conflicts')) end
-            end
-        end
-        return
-    elseif command == 'workshop conflicts' then
-        if OldKraken.Database and type(OldKraken.Database.WorkshopMigrationConflicts)=='function' then
-            local count,sections,overflow=OldKraken.Database.WorkshopMigrationConflicts()
-            chatInfo(T('Невирішених розбіжностей Майстерні: ')..count)
-            if sections.orderDrafts then
-                chatInfo(T('Чернетка: /okr workshop draft legacy — стара; /okr workshop draft canonical — поточна до перенесення.'))
-            end
-            if sections.pendingDeliveryTallies then
-                chatInfo(T('Облік передач очікує відповідного замовлення; невідповідні дані збережено окремо.'))
-            end
-            if count>(sections.orderDrafts or 0)+(sections.pendingDeliveryTallies or 0) or overflow then
-                chatInfo(T('Інші розбіжності збережені в даних аддона; старий розділ не видалено.'))
-            end
-        end
-        return
-    elseif command == 'workshop draft legacy' or command == 'workshop draft canonical' then
-        if OldKraken.Database and type(OldKraken.Database.ChooseWorkshopDraft)=='function' then
-            local choice=command=='workshop draft legacy' and 'legacy' or 'canonical'
-            if OldKraken.Database.ChooseWorkshopDraft(choice) then
-                chatInfo(T('Обрану чернетку відновлено.'))
-            else
-                chatInfo(T('Для цього персонажа немає збереженої розбіжності чернеток.'))
-            end
-        end
         return
     elseif command == 'workshop' or command == 'craft' then
         if OldKraken.Workshop then OldKraken.Workshop:Show() end

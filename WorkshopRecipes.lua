@@ -101,18 +101,6 @@ local function changed(reason)
     if C_Timer and C_Timer.After then changedPending=true; C_Timer.After(0.15,flush) else flush() end
 end
 
-OldKraken:On('WORKSHOP_SCOPE_MIGRATED',function(migratedProfile)
-    if not active or profile~=migratedProfile then return end
-    indexRevision=indexRevision+1; indexedRevision=-1
-    summaryCache,itemIndex,itemProfessionIndex={},{},{}; indexJob,searchJob=nil,nil
-    ownItemsRevision=-1; recipeChanged=true
-    local saved=scope.recipeVersions[identity]
-    if integer(saved,0,8999999999999999) then
-        scope.recipeVersions[identity]=math.max(saved+1,GetServerTime()*1000)
-    end
-    changed('scopeMigrated')
-end)
-
 local function validRecord(r)
     return type(r)=='table' and integer(r.recipe,1,100000000) and integer(r.item,0,100000000)
         and integer(r.profession,1,1000000) and professionNames[r.profession] and integer(r.seen,1,GetServerTime()+600)
@@ -143,9 +131,6 @@ local function connect()
         tabStates={}
         indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex={},{},{}; indexJob,searchJob=nil,nil
         if frame then frame:Hide() end; return
-    end
-    if OldKraken.Database and type(OldKraken.Database.MigrateWorkshopScope)=='function' then
-        OldKraken.Database:MigrateWorkshopScope(realm,guild,false)
     end
     local k=realm..'\001'..guild
     if active and identity==name and profile==k then return end
