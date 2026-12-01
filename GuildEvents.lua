@@ -986,7 +986,8 @@ local function connect()
         end
     end
     lastQuery, nextRetry = -60, 0
-    comm:SendProtocol('CEVQUERY',''); fire()
+    if comm:SendProtocol('CEVQUERY','') then lastUiQuery = GetTime() end
+    fire()
 end
 local frame=CreateFrame('Frame')
 frame:RegisterEvent('PLAYER_LOGIN'); pcall(frame.RegisterEvent,frame,'PLAYER_ENTERING_WORLD'); pcall(frame.RegisterEvent,frame,'PLAYER_GUILD_UPDATE'); frame:RegisterEvent('GUILD_ROSTER_UPDATE'); frame:RegisterEvent('GROUP_ROSTER_UPDATE')
@@ -2511,7 +2512,7 @@ local function createWindow(parent)
                 if Events:RequestAssistantDescription(targetKey, f.description:GetText()) then
                     selected = targetKey
                     resetDraft(); refresh()
-                    chatInfo(T('Old Kraken: запит на зміну опису надіслано автору події.'))
+                    chatInfo(T('Old Kraken: запит на зміну опису поставлено в чергу.'))
                 else
                     showSubmitError(T('Не вдалося надіслати опис: перевірте довжину та чи автор онлайн.'))
                 end

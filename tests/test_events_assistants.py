@@ -761,11 +761,13 @@ def test_create_immediate_cvnew_dirty_fallback_and_sync_on_open():
         for _, fn in ipairs(C_Timer.tickers) do fn() end
         assert(#c.sent == 1 and c.sent[1].kind == 'CVNEW', 'dirty/newDirty must retry CVNEW on next ticker when SendProtocol failed')
 
-        -- 3) requestSyncOnOpen via Show(): first open sends CEVQUERY, <20s throttles, queue>8 skips, failed SendProtocol does not lock out retry
+        -- 3) requestSyncOnOpen via Show(): connect() already set lastUiQuery on login, so immediate Show() <20s is throttled
         c.sent = {}
+        ev:Show()
+        assert(#c.sent == 0, 'Show() within 20s of connect() CEVQUERY must not send duplicate CEVQUERY')
         _t = _t + 30
         ev:Show()
-        assert(#c.sent == 1 and c.sent[1].kind == 'CEVQUERY', 'first open must send CEVQUERY')
+        assert(#c.sent == 1 and c.sent[1].kind == 'CEVQUERY', 'open after 20s must send CEVQUERY')
         c.sent = {}
         _t = _t + 10
         ev:Show()
