@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.5.12-alpha.1
+
 ## 0.5.11
 - **Інтегрований hotfix `0.5.10.1`:** усі виправлення підготовленого внутрішнього hotfix `0.5.10.1` (див. нижче) включені до поточного циклу `0.5.11` без окремої публікації.
 - **Локалізація item-посилань і Chattynator (`ItemLinkLocale.lua`, `tests/test_item_link_locale.py`):** прибрано hold/replay; переведено інтеграцію на публічний `Chattynator.API.AddModifier` та адресний `InvalidateMessage` зі збереженням маршрутизації у вкладку Guild та оригінальних посилань у backing history Chattynator (`f1b348b`, `04a05ed`).
