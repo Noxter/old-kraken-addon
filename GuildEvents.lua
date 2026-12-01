@@ -25,7 +25,7 @@ local statusCode = {pending='P',accepted='A',reserve='R',rejected='D'}
 local codeStatus = {P='pending',A='accepted',R='reserve',D='rejected'}
 local active, identity, profile, storage = false, nil, nil, nil
 local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty, astDirty = {}, {}, {}, {}, {}, {}, {}, {}
-local sequence, lastQuery, nextRetry = 0, 0, 0
+local sequence, lastQuery, nextRetry, lastUiQuery = 0, 0, 0, -30
 local assistantSeen = {}
 local actSession = tostring(type(GetServerTime) == 'function' and GetServerTime() or 0) .. '-' .. tostring(math.random(100000, 999999))
 local actSeq = 0
@@ -585,7 +585,9 @@ function Events:Create(title, description, when, kind, size, activity)
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
     local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct,assistants={},assistantRev=0}
-    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire(); return true
+    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire()
+    if comm:SendProtocol('CVNEW', encode(e)) then dirty[key], newDirty[key] = nil, nil end
+    return true
 end
 
 function Events:Edit(key, title, description, when, kind, size, activity)
@@ -914,6 +916,7 @@ local function connect()
         end
     end
     events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}
+    lastUiQuery = -30
     actRate = {}
     assistantSeen = {}
     if type(storage.assistantSeen) == 'table' then
@@ -1270,7 +1273,9 @@ refresh=function()
         local description=e.description~='' and (T('\n\n|cff9ba9bcОпис:|r\n')..e.description) or ''
         local activity=kinds[e.kind]..(e.activity~='' and ' · '..(activityLabels[e.activity] or e.activity) or '')
         local astList = Events:GetAssistants(selected)
-        local assistantsLine = #astList > 0 and (T('\n|cff9ba9bcАсистенти:|r ') .. table.concat(astList, ', ')) or ''
+        local astColored = {}
+        for i = 1, #astList do astColored[i] = participantName(astList[i], classes) end
+        local assistantsLine = #astColored > 0 and (T('\n|cff9ba9bcАсистенти:|r ') .. table.concat(astColored, ', ')) or ''
         window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..date('%d.%m.%Y %H:%M',e.when)..T('|r\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..assistantsLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
 
         if window.detailsDivider then
@@ -1568,6 +1573,15 @@ local function createRoleSelector(parent, x, y, width)
     return selector
 end
 
+local function requestSyncOnOpen()
+    if active and comm and type(comm.queue) == 'table' and #comm.queue <= 8 then
+        local now = GetTime()
+        if now - lastUiQuery >= 20 and comm:SendProtocol('CEVQUERY', '') then
+            lastUiQuery = now
+        end
+    end
+end
+
 local function createWindow(parent)
     local f
     local embedded=parent~=nil
@@ -1756,7 +1770,7 @@ local function createWindow(parent)
         reannounceElapsed = 0
         if f.UpdateReannounceControl then f.UpdateReannounceControl() end
     end
-    f.reannounce=action(f,T('Реанонс'),450+shift,embedded and -522 or -434,160,function()
+    f.reannounce=action(f,T('Реанонс'),450+shift+detailsWidth-138,embedded and -524 or -434,138,function()
         if not selected then return end
         local ok, reason, seconds = Events:Reannounce(selected)
         if ok then
@@ -1771,7 +1785,8 @@ local function createWindow(parent)
     f.reannounce:SetScript('OnEnter',function(self)
         if GameTooltip then
             GameTooltip:SetOwner(self,'ANCHOR_TOP')
-            GameTooltip:SetText(T('Повторно опублікувати анонс події в чат гільдії. Інтервал — 5 хвилин.'))
+            GameTooltip:SetText(T('Реанонс'))
+            GameTooltip:AddLine(T('Повторно опублікувати анонс події в чат гільдії. Інтервал — 5 хвилин.'),1,1,1,true)
             GameTooltip:Show()
         end
     end)
@@ -1789,7 +1804,7 @@ local function createWindow(parent)
         end
         local rem = Events:GetReannounceRemaining(selected)
         if rem > 0 then
-            f.reannounce:SetText(string.format(T('Анонс через %02d:%02d'), math.floor(rem / 60), rem % 60))
+            f.reannounce:SetText(string.format(T('Анонс %02d:%02d'), math.floor(rem / 60), rem % 60))
             f.reannounce:SetEnabled(false)
             reannounceElapsed = 0
             f.reannounce:SetScript('OnUpdate', onReannounceUpdate)
@@ -1821,72 +1836,223 @@ local function createWindow(parent)
     f.assistantsBtn:Hide()
 
     local astPanel = CreateFrame('Frame', nil, f, 'BackdropTemplate')
-    astPanel:SetSize(290, 250)
+    astPanel:SetSize(296, 356)
     astPanel:SetPoint('TOPRIGHT', f.assistantsBtn, 'BOTTOMRIGHT', 0, -6)
     astPanel:SetFrameLevel(f:GetFrameLevel() + 25)
     astPanel:EnableMouse(true)
     if astPanel.SetBackdrop then
         astPanel:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8', edgeFile='Interface\\Buttons\\WHITE8X8', edgeSize=1})
         astPanel:SetBackdropColor(0.055, 0.07, 0.095, 0.98)
-        astPanel:SetBackdropBorderColor(0.25, 0.30, 0.38, 1)
+        astPanel:SetBackdropBorderColor(0.35, 0.42, 0.54, 1)
     end
+    local astBackdrop = CreateFrame('Button', nil, f)
+    astBackdrop:SetAllPoints(parent or f)
+    astBackdrop:SetFrameLevel(math.max(1, astPanel:GetFrameLevel() - 1))
+    astBackdrop:EnableMouse(true)
+    astBackdrop:Hide()
+    astBackdrop:SetScript('OnClick', function() astPanel:Hide() end)
+    astPanel:SetScript('OnShow', function() astBackdrop:Show() end)
+    astPanel:SetScript('OnHide', function() astBackdrop:Hide() end)
     astPanel.title = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
     astPanel.title:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -10)
     astPanel.title:SetText(T('Асистенти події'))
-    local astSelected = nil
-    local astDropdown = CreateFrame('Frame', 'OldKrakenEventsAssistantPicker', astPanel, 'UIDropDownMenuTemplate')
-    OldKraken.UIStyle.Dropdown(astDropdown, {rounded = true})
-    astDropdown:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', -4, -32)
-    UIDropDownMenu_SetWidth(astDropdown, 162)
-    UIDropDownMenu_JustifyText(astDropdown, 'LEFT')
-    UIDropDownMenu_Initialize(astDropdown, function(_, level)
-        ensureRosterCache()
-        local current = selected and events[selected]
-        local existing = (current and type(current.assistants) == 'table') and current.assistants or {}
-        local candidates = {}
-        if rosterLoaded then
-            for memberName in pairs(rosterMembers) do
-                if memberName ~= identity and not existing[memberName] then
-                    candidates[#candidates + 1] = memberName
+    local astSelected, astCandidates, astOffset = nil, {}, 0
+    local CANDIDATE_ROWS = 5
+    local astSearch = CreateFrame('EditBox', nil, astPanel, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(astSearch, {rounded = true})
+    astSearch:SetSize(186, 26)
+    astSearch:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -34)
+    astSearch:SetAutoFocus(false)
+    astSearch:SetText('')
+    local astSearchHint = astSearch:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+    astSearchHint:SetPoint('LEFT', astSearch, 'LEFT', 8, 0)
+    astSearchHint:SetText(T('Пошук гравця...'))
+    local astAddBtn
+    local function addSelectedAssistant(target)
+        local candidate = target or astSelected
+        if not candidate then
+            local q = (astSearch:GetText() or ''):match('^%s*(.-)%s*$'):lower()
+            if q ~= '' then
+                for _, name in ipairs(astCandidates) do
+                    if name:lower() == q then candidate = name; break end
                 end
             end
         end
-        table.sort(candidates)
-        for _, candidate in ipairs(candidates) do
-            local targetName = candidate
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = targetName; info.value = targetName; info.checked = astSelected == targetName
-            info.func = function() astSelected = targetName; UIDropDownMenu_SetText(astDropdown, targetName) end
-            UIDropDownMenu_AddButton(info, level)
-        end
-    end)
-    UIDropDownMenu_SetText(astDropdown, T('Обрати гравця'))
-    local astAddBtn = action(astPanel, T('Додати'), 198, -34, 80, function()
-        if selected and astSelected then
-            if Events:AddAssistant(selected, astSelected) then
+        if selected and candidate then
+            if Events:AddAssistant(selected, candidate) then
                 astSelected = nil
-                UIDropDownMenu_SetText(astDropdown, T('Обрати гравця'))
+                astOffset = 0
+                astSearch:SetText('')
+                if astSearchHint then astSearchHint:SetShown(true) end
                 if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end
             else
                 chatError(T('Old Kraken: не вдалося додати асистента.'))
             end
         end
-    end, 'primary', {rounded = true, height = 28})
+    end
+    astAddBtn = action(astPanel, T('Додати'), 204, -34, 80, function()
+        addSelectedAssistant()
+    end, 'primary', {rounded = true, height = 26})
+    local astCandidateList = CreateFrame('Frame', nil, astPanel)
+    astCandidateList:SetSize(272, CANDIDATE_ROWS * 18)
+    astCandidateList:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -64)
+    astCandidateList:EnableMouseWheel(true)
+    local astScrollTrack = astCandidateList:CreateTexture(nil, 'BACKGROUND')
+    astScrollTrack:SetPoint('TOPRIGHT', astCandidateList, 'TOPRIGHT', 0, 0)
+    astScrollTrack:SetPoint('BOTTOMRIGHT', astCandidateList, 'BOTTOMRIGHT', 0, 0)
+    astScrollTrack:SetWidth(4)
+    astScrollTrack:SetColorTexture(0.15, 0.19, 0.27, 0.65)
+    local astScrollThumb = astCandidateList:CreateTexture(nil, 'ARTWORK')
+    astScrollThumb:SetWidth(4)
+    astScrollThumb:SetColorTexture(0.478, 0.541, 0.980, 0.85)
+    astScrollThumb:Hide()
+    local astScrollInfo = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+    astScrollInfo:SetPoint('TOPRIGHT', astPanel, 'TOPRIGHT', -12, -160)
+    astScrollInfo:SetJustifyH('RIGHT')
+    local astCandidateRows = {}
+    local function updateRowVisual(row)
+        if not row or not row.bg then return end
+        if astSelected and row.memberName == astSelected then
+            row.bg:SetColorTexture(0.20, 0.31, 0.56, 0.65)
+            row.bg:Show()
+        elseif row.hovered then
+            row.bg:SetColorTexture(0.16, 0.22, 0.34, 0.50)
+            row.bg:Show()
+        else
+            row.bg:Hide()
+        end
+    end
+    local function refreshCandidateRows()
+        local total = #astCandidates
+        local maxOffset = math.max(0, total - CANDIDATE_ROWS)
+        if astOffset > maxOffset then astOffset = maxOffset end
+        if astOffset < 0 then astOffset = 0 end
+        if total > CANDIDATE_ROWS then
+            local trackH = CANDIDATE_ROWS * 18
+            local thumbH = math.max(16, math.floor(trackH * CANDIDATE_ROWS / total))
+            local travel = math.max(0, trackH - thumbH)
+            local topOffset = maxOffset > 0 and math.floor(travel * astOffset / maxOffset) or 0
+            astScrollTrack:Show()
+            astScrollThumb:ClearAllPoints()
+            astScrollThumb:SetPoint('TOPRIGHT', astCandidateList, 'TOPRIGHT', 0, -topOffset)
+            astScrollThumb:SetHeight(thumbH)
+            astScrollThumb:Show()
+            astScrollInfo:SetText(string.format('%d–%d / %d', astOffset + 1, math.min(total, astOffset + CANDIDATE_ROWS), total))
+            astScrollInfo:Show()
+        else
+            astScrollTrack:Hide()
+            astScrollThumb:Hide()
+            astScrollInfo:Hide()
+        end
+        local current = selected and events[selected]
+        local people = (current and type(current.people) == 'table') and current.people or {}
+        local stMap = (current and type(current.statuses) == 'table') and current.statuses or {}
+        for i = 1, CANDIDATE_ROWS do
+            local row = astCandidateRows[i]
+            local name = astCandidates[astOffset + i]
+            if name then
+                row.memberName = name
+                local online = rosterOnline[name] == true
+                local prefix = online and '|cff69dc8c• |r' or '|cff7d8796• |r'
+                local applied = (people[name] ~= nil and stMap[name] ~= 'rejected') and ('|cff8fa0b5' .. T(' (учасник)') .. '|r') or ''
+                row.text:SetText(prefix .. participantName(name, rosterMembers) .. applied)
+                updateRowVisual(row)
+                row:Show()
+            else
+                row.memberName = nil
+                row.hovered = false
+                row:Hide()
+            end
+        end
+    end
+    for i = 1, CANDIDATE_ROWS do
+        local row = CreateFrame('Button', nil, astCandidateList)
+        row:SetSize(264, 18)
+        row:SetPoint('TOPLEFT', astCandidateList, 'TOPLEFT', 0, -(i - 1) * 18)
+        row.bg = row:CreateTexture(nil, 'BACKGROUND')
+        row.bg:SetAllPoints()
+        row.bg:SetColorTexture(0.20, 0.31, 0.56, 0.45)
+        row.bg:Hide()
+        row.text = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        row.text:SetPoint('LEFT', row, 'LEFT', 4, 0)
+        row.text:SetWidth(256); row.text:SetJustifyH('LEFT'); row.text:SetWordWrap(false)
+        row:SetScript('OnEnter', function(self)
+            self.hovered = true
+            updateRowVisual(self)
+        end)
+        row:SetScript('OnLeave', function(self)
+            self.hovered = false
+            updateRowVisual(self)
+        end)
+        row:SetScript('OnClick', function(self)
+            if self.memberName then
+                astSelected = self.memberName
+                astSearch:SetText(self.memberName)
+                if astSearchHint then astSearchHint:SetShown(false) end
+                refreshCandidateRows()
+            end
+        end)
+        row:Hide()
+        astCandidateRows[i] = row
+    end
+    astCandidateList:SetScript('OnMouseWheel', function(_, delta)
+        astOffset = astOffset - (delta > 0 and 1 or -1)
+        refreshCandidateRows()
+    end)
+    local function rebuildCandidateList()
+        ensureRosterCache()
+        local current = selected and events[selected]
+        local existing = (current and type(current.assistants) == 'table') and current.assistants or {}
+        local q = (astSearch:GetText() or ''):match('^%s*(.-)%s*$'):lower()
+        astCandidates = {}
+        if rosterLoaded then
+            for memberName in pairs(rosterMembers) do
+                if memberName ~= identity and not existing[memberName] then
+                    if q == '' or memberName:lower():find(q, 1, true) then
+                        astCandidates[#astCandidates + 1] = memberName
+                    end
+                end
+            end
+        end
+        local people = (current and type(current.people) == 'table') and current.people or {}
+        local stMap = (current and type(current.statuses) == 'table') and current.statuses or {}
+        table.sort(astCandidates, function(a, b)
+            local aa = people[a] ~= nil and stMap[a] ~= 'rejected'
+            local ba = people[b] ~= nil and stMap[b] ~= 'rejected'
+            if aa ~= ba then return aa end
+            local ao, bo = rosterOnline[a] == true, rosterOnline[b] == true
+            if ao ~= bo then return ao end
+            return a:lower() < b:lower()
+        end)
+        refreshCandidateRows()
+    end
+    astSearch:SetScript('OnTextChanged', function(self)
+        local txt = self:GetText() or ''
+        if astSearchHint then astSearchHint:SetShown(txt == '') end
+        if astSelected and txt ~= astSelected then astSelected = nil end
+        astOffset = 0
+        rebuildCandidateList()
+    end)
+    astSearch:SetScript('OnEnterPressed', function() addSelectedAssistant() end)
+    astSearch:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    astPanel.assignedHeader = astPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    astPanel.assignedHeader:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -160)
+    astPanel.assignedHeader:SetText(T('Призначені:'))
     astPanel.rows = {}
     for i = 1, MAX_ASSISTANTS do
         local row = CreateFrame('Frame', nil, astPanel)
-        row:SetSize(266, 18)
-        row:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -70 - (i - 1) * 18)
+        row:SetSize(272, 16)
+        row:SetPoint('TOPLEFT', astPanel, 'TOPLEFT', 12, -178 - (i - 1) * 16)
         row.text = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         row.text:SetPoint('LEFT', row, 'LEFT', 0, 0)
-        row.text:SetWidth(220); row.text:SetJustifyH('LEFT'); row.text:SetWordWrap(false)
-        row.remove = action(row, '×', 240, 0, 22, function(self)
+        row.text:SetWidth(240); row.text:SetJustifyH('LEFT'); row.text:SetWordWrap(false)
+        row.remove = action(row, '×', 248, 0, 22, function(self)
             local target = self:GetParent().memberName
             if selected and target then
                 Events:RemoveAssistant(selected, target)
                 if f.RefreshAssistantsPanel then f:RefreshAssistantsPanel() end
             end
-        end, nil, {rounded = true, height = 16})
+        end, nil, {rounded = true, height = 15})
         row:Hide()
         astPanel.rows[i] = row
     end
@@ -1894,12 +2060,13 @@ local function createWindow(parent)
         local list = selected and Events:GetAssistants(selected) or {}
         astPanel.title:SetText(string.format(T('Асистенти (%d/%d)'), #list, MAX_ASSISTANTS))
         astAddBtn:SetEnabled(#list < MAX_ASSISTANTS)
+        rebuildCandidateList()
         for i = 1, MAX_ASSISTANTS do
             local row = astPanel.rows[i]
             local memberName = list[i]
             if memberName then
                 row.memberName = memberName
-                row.text:SetText(memberName)
+                row.text:SetText(participantName(memberName, rosterMembers))
                 row:Show()
             else
                 row.memberName = nil
@@ -1907,6 +2074,9 @@ local function createWindow(parent)
             end
         end
     end
+    astPanel.searchInput = astSearch
+    astPanel.candidateRows = astCandidateRows
+    astPanel.addButton = astAddBtn
     astPanel:Hide()
     f:HookScript('OnHide', function() astPanel:Hide(); if f.reannounce then f.reannounce:SetScript('OnUpdate', nil) end end)
     f.assistantsPanel = astPanel
@@ -2390,7 +2560,10 @@ local function createWindow(parent)
     }
     f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel}
     f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
-    f:HookScript('OnShow',refresh)
+    f:HookScript('OnShow', function()
+        refresh()
+        requestSyncOnOpen()
+    end)
     f:Hide(); return f
 end
 function Events:Show()
@@ -2403,6 +2576,7 @@ function Events:Show()
         window:Show()
     end
     refresh()
+    requestSyncOnOpen()
 end
 
 function Events:ShowEvent(key)

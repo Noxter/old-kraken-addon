@@ -293,7 +293,7 @@ def test_assistant_permissions_offline_revocation_and_ui():
         assert(btn:IsShown() and btn:IsEnabled() and btn:GetText() == 'Реанонс')
         btn.scripts.OnClick(btn)
         assert(#chatOut == 1)
-        assert(btn:IsShown() and not btn:IsEnabled() and btn:GetText() == 'Анонс через 05:00')
+        assert(btn:IsShown() and not btn:IsEnabled() and btn:GetText() == 'Анонс 05:00')
         assert(btn.scripts.OnUpdate ~= nil, 'OnUpdate must run while cooldown is active and shown')
         -- Closing the window during active cooldown must clear OnUpdate
         local w = OldKrakenEventsFrame

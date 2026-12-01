@@ -100,7 +100,7 @@ function UIDropDownMenu_AddButton() end
 
 local methods = {enabled = true}
 function methods:SetText(v) self.text = v or '' end
-function methods:GetText() return self.text or '' end
+function methods:GetText() return rawget(self, 'text') or '' end
 function methods:SetSize(w, h) self.width, self.height = w, h end
 function methods:SetWidth(w) self.width = w end
 function methods:SetHeight(h) self.height = h end
@@ -442,10 +442,24 @@ def test_owner_online_offline_and_ui_restrictions():
         assert(w.assistantsBtn:IsShown() and w.assistantsBtn:IsEnabled())
         w.assistantsBtn.scripts.OnClick(w.assistantsBtn)
         assert(w.assistantsPanel:IsShown())
+        assert(#w.assistantsPanel.candidateRows == 5, 'candidate list must be bounded to 5 visible rows')
+        assert(w.assistantsPanel.searchInput ~= nil and w.assistantsPanel.addButton ~= nil)
         -- Remove Bob via UI panel row button
         local row = w.assistantsPanel.rows[1]
         assert(row and row:IsShown() and row.remove)
         row.remove.scripts.OnClick(row.remove)
+        assert(not (_ev.assistants and _ev.assistants['Bob']))
+        -- Search 'Bo' -> select Bob -> click Add -> Bob is added back
+        w.assistantsPanel.searchInput:SetText('Bo')
+        w.assistantsPanel.searchInput.scripts.OnTextChanged(w.assistantsPanel.searchInput)
+        local c1 = w.assistantsPanel.candidateRows[1]
+        local c2 = w.assistantsPanel.candidateRows[2]
+        assert(c1:IsShown() and c1.memberName == 'Bob' and not c2:IsShown(), 'search for Bo must filter to only Bob')
+        c1.scripts.OnClick(c1)
+        w.assistantsPanel.addButton.scripts.OnClick(w.assistantsPanel.addButton)
+        assert(_ev.assistants and _ev.assistants['Bob'] == true and w.assistantsPanel.rows[1]:IsShown(), 'Add button must add selected candidate')
+        -- Remove Bob again for the remaining revocation check
+        w.assistantsPanel.rows[1].remove.scripts.OnClick(w.assistantsPanel.rows[1].remove)
         assert(not (_ev.assistants and _ev.assistants['Bob']))
         -- Oversized CEVACT (> 600B) is rejected
         local beforeRev = _ev.rev
@@ -718,10 +732,67 @@ end
     """)
 
 
+def test_create_immediate_cvnew_dirty_fallback_and_sync_on_open():
+    roster = [['Alice', True], ['Bob', True]]
+    alice = make_client('Alice', roster)
+    alice.execute("""
+        local ev = OldKraken.GuildEvents
+        local c = OldKraken.Communication
+        c.sent = {}
+
+        -- 1) Successful immediate CVNEW on Create() clears dirty/newDirty -> next ticker emits nothing
+        assert(ev:Create('Immediate Raid', 'Desc', now + 7200, 'raid', 10, 'ubrs'))
+        assert(#c.sent == 1 and c.sent[1].kind == 'CVNEW', 'Create must immediately queue CVNEW')
+        c.sent = {}
+        _t = _t + 5
+        for _, fn in ipairs(C_Timer.tickers) do fn() end
+        for _, m in ipairs(c.sent) do
+            assert(m.kind ~= 'CEVENT' and m.kind ~= 'CVNEW', 'successful immediate CVNEW must not duplicate CEVENT on next ticker')
+        end
+
+        -- 2) Failed SendProtocol on Create() preserves dirty/newDirty -> next ticker retries CVNEW
+        c.sent = {}
+        local origSend = c.SendProtocol
+        function c:SendProtocol() return false end
+        assert(ev:Create('Deferred Raid', 'Desc', now + 7200, 'raid', 10, 'ubrs'))
+        assert(#c.sent == 0)
+        c.SendProtocol = origSend
+        _t = _t + 5
+        for _, fn in ipairs(C_Timer.tickers) do fn() end
+        assert(#c.sent == 1 and c.sent[1].kind == 'CVNEW', 'dirty/newDirty must retry CVNEW on next ticker when SendProtocol failed')
+
+        -- 3) requestSyncOnOpen via Show(): first open sends CEVQUERY, <20s throttles, queue>8 skips, failed SendProtocol does not lock out retry
+        c.sent = {}
+        _t = _t + 30
+        ev:Show()
+        assert(#c.sent == 1 and c.sent[1].kind == 'CEVQUERY', 'first open must send CEVQUERY')
+        c.sent = {}
+        _t = _t + 10
+        ev:Show()
+        assert(#c.sent == 0, 're-open within 20s must be throttled')
+
+        -- Queue > 8 skips CEVQUERY
+        _t = _t + 25
+        for i = 1, 9 do c.queue[i] = {id = i} end
+        ev:Show()
+        assert(#c.sent == 0, 'CEVQUERY must be skipped when queue > 8')
+        c.queue = {}
+
+        -- Failed SendProtocol does not update lastUiQuery -> immediate retry succeeds once transport recovers
+        function c:SendProtocol() return false end
+        ev:Show()
+        assert(#c.sent == 0)
+        c.SendProtocol = origSend
+        ev:Show()
+        assert(#c.sent == 1 and c.sent[1].kind == 'CEVQUERY', 'failed SendProtocol must not block subsequent CEVQUERY retry')
+    """)
+
+
 if __name__ == '__main__':
     test_cevast_protocol_and_reload()
     test_cevact_flow_dedup_ratelimit_and_revocation()
     test_owner_online_offline_and_ui_restrictions()
     test_incomplete_guild_roster_and_limit()
     test_real_communication_cevact_cevast_integration()
+    test_create_immediate_cvnew_dirty_fallback_and_sync_on_open()
     print('GuildEvents assistants checks passed')
