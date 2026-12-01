@@ -11,7 +11,7 @@ local CARDS = {
         title = 'Мейн і твінки',
         desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
         icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'roster',
+        tab = 'settings',
     },
     {
         title = 'Асистенти подій',
@@ -23,7 +23,6 @@ local CARDS = {
         title = 'Редагування й реанонс',
         desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
         icon = 'Interface\\Icons\\INV_Letter_15',
-        tab = 'events',
     },
     {
         title = 'UBRS і чат гільдії',
@@ -35,7 +34,6 @@ local CARDS = {
         title = 'Посилання на предмети',
         desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
         icon = 'Interface\\Icons\\INV_Misc_Gear_01',
-        tab = 'settings',
     },
     {
         title = 'Швидша синхронізація',

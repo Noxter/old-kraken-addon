@@ -252,7 +252,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'roster', 'events', 'events', 'chat', 'settings' }
+    local expectedTabs = { 'settings', 'events', 'chat' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -312,7 +312,7 @@ lua.execute('''
     end
 
     -- Repeated transitions do not create duplicate cards or registrations.
-    for _, idx in ipairs({ 1, 2, 5, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    for _, idx in ipairs({ 1, 2, 3, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
     local openCount = 0
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openCount = openCount + 1 end
@@ -333,7 +333,7 @@ lua.execute('''
     OldKraken.UIHub:ShowPage('chat')
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
     assert(specialCount('OldKrakenWhatsNewFrame') == 1)
-    local pageIndex = click(openButtons[5])
+    local pageIndex = click(openButtons[1])
     assert(shownPages[pageIndex] == 'settings')
     assert(hubCreated == 1, 'a pre-existing UIHub must not be recreated')
     assertOverviewSuspended()
@@ -346,7 +346,7 @@ lua.execute('''
     local savedTimer = C_Timer
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
-    local noTimerPage = click(openButtons[4])
+    local noTimerPage = click(openButtons[3])
     assert(shownPages[noTimerPage] == 'chat')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
