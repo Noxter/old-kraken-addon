@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальний стан коду (`0.5.10.1` у `alpha`, `0.5.9` у `main`).** Обидві гілки містять повну структуру аддона (20 Lua-файлів у `main`, 24 у `alpha`, включно з `ItemLinkLocale.lua`, `GuildRosterHistory.lua`, `GuildChat.lua` і `WhatsNew.lua`); схема БД: `v3` у `main`, `v4` у `alpha`.
+> **Цей файл описує актуальний стан коду (`0.5.11-alpha.1` у `alpha`, `0.5.9` у `main`).** Обидві гілки містять повну структуру аддона (20 Lua-файлів у `main`, 24 у `alpha`, включно з `ItemLinkLocale.lua`, `GuildRosterHistory.lua`, `GuildChat.lua` і `WhatsNew.lua`); схема БД: `v3` у `main`, `v4` у `alpha`.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -34,7 +34,7 @@
 
 | Шлях | Гілка / стан | Призначення |
 |---|---|---|
-| `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.10.1`)** |
+| `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.11-alpha.1`)** |
 | `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.9`)** |
 | `~/Projects/copilot-worktrees/old-kraken-addon/copilot-prewarm-fluffy-winner` | detached worktree | службовий |
 
