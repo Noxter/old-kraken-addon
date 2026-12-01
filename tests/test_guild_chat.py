@@ -741,15 +741,16 @@ assert(OldKraken.GuildChat:RecordMessage('Без рівня', 'Veles-Forever', '
 
 local msg1 = levelFeed._messages[#levelFeed._messages - 2]
 local msg3 = levelFeed._messages[#levelFeed._messages]
-assert(msg1:find('|Hplayer:Noxter|h[59:Noxter]|h:', 1, true), 'expected [59:Noxter] with Hplayer:Noxter target, got ' .. tostring(msg1))
+assert(msg1:find('|cffc2baa8[59]|r  ', 1, true), 'expected parchment [59] badge, got ' .. tostring(msg1))
+assert(msg1:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'expected Hplayer:Noxter link, got ' .. tostring(msg1))
 assert(msg3:find('|Hplayer:Veles|h[Veles]|h:', 1, true), 'nil level must fall back to [Veles], got ' .. tostring(msg3))
 
 currentLevel = 60
 eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
 assert(OldKraken.GuildChat:RecordMessage('Апнув 60', 'Noxter-Forever', 'Player-1', 1700000103))
 local msg4 = levelFeed._messages[#levelFeed._messages]
-assert(msg4:find('|Hplayer:Noxter|h[60:Noxter]|h:', 1, true), 'GUILD_ROSTER_UPDATE must refresh levelCache to 60')
-assert(msg1:find('[59:Noxter]', 1, true), 'historical snapshot entry must keep its recorded level 59')
+assert(msg4:find('|cffc2baa8[60]|r  ', 1, true) and msg4:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'GUILD_ROSTER_UPDATE must refresh levelCache to 60')
+assert(msg1:find('|cffc2baa8[59]|r  ', 1, true), 'historical snapshot entry must keep its recorded level 59')
 
 -- Secret numeric level from GetGuildRosterInfo must fail closed without Lua comparison errors
 local origRosterInfo = GetGuildRosterInfo

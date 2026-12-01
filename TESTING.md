@@ -2,7 +2,7 @@
 
 Документ описує ручні та автоматизовані перевірки Old Kraken для WoW Forever `1.60.1 (70938)`. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (картки «Що нового», чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11-alpha.1`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
 
-Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Поточна версія `0.5.11-alpha.1` використовує схему SavedVariables v4. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Поточна версія `0.5.11-alpha.1` використовує схему SavedVariables v5. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
 
 ## Інтегрований hotfix 0.5.10.1 — «Що нового» (у складі `0.5.11-alpha.1`)
 
@@ -159,7 +159,7 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Станом на 1 грудня 2026 він містить 76 тестових файлів; останній локальний запуск на `alpha` завершився успішно (`76/76` тестових файлів, включно з `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`):
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Станом на 1 грудня 2026 він містить 77 тестових файлів; останній локальний запуск на `alpha` завершився успішно (`77/77` тестових файлів, включно з `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`):
 
 | Область | Що перевіряється автоматично |
 |---|---|

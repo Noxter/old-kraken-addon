@@ -510,7 +510,7 @@ end
 local function formatFeedLine(e)
     local author = e.a or '?'
     local lvl = type(e.l) == 'number' and e.l > 0 and e.l or nil
-    local displayName = lvl and (tostring(lvl) .. ':' .. author) or author
+    local levelPrefix = lvl and ('|cffc2baa8[' .. tostring(lvl) .. ']|r  ') or ''
     local msg = localizeLinks(e.m or '', true)
     local gfc = OldKraken.GroupFinderChat
     if gfc and type(gfc.FormatAnnouncement) == 'function' then
@@ -520,11 +520,12 @@ local function formatFeedLine(e)
         end
     end
     return string.format(
-        '|cff8b96a8%s|r |cff%s|Hplayer:%s|h[%s]|h:|r %s',
+        '|cff8b96a8%s|r  %s|cff%s|Hplayer:%s|h[%s]|h:|r %s',
         timeLabelFor(e.t),
+        levelPrefix,
         classHex(e.c),
         author,
-        displayName,
+        author,
         msg
     )
 end
@@ -694,7 +695,7 @@ local function createPage(parent)
     feed:SetPoint('TOPLEFT', feedPanel, 'TOPLEFT', 14, -12)
     feed:SetPoint('BOTTOMRIGHT', feedPanel, 'BOTTOMRIGHT', -22, 12)
     if feed.SetFont then feed:SetFont(UIStyle.FontPath('regular'), 13, '') end
-    if feed.SetSpacing then feed:SetSpacing(4) end
+    if feed.SetSpacing then feed:SetSpacing(5) end
     if feed.SetTextColor then
         local gc = type(ChatTypeInfo) == 'table' and ChatTypeInfo.GUILD
         feed:SetTextColor(gc and gc.r or 0.25, gc and gc.g or 1.0, gc and gc.b or 0.25)

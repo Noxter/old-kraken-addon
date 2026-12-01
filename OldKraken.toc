@@ -14,6 +14,7 @@ UIHub.lua
 Communication.lua
 GuildRoster.lua
 GuildRosterHistory.lua
+GuildRosterAlts.lua
 GuildChat.lua
 ActivityCatalog.lua
 GroupFinder.lua

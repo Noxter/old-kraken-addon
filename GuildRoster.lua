@@ -527,11 +527,13 @@ local function CreateRosterWindow(parent)
         historySubTab:SetActive(false)
 
         local function showRosterTab()
+            if CloseMemberProfile then CloseMemberProfile() end
             if frame.historyPanel then frame.historyPanel:Hide() end
             rosterSubTab:SetActive(true)
             historySubTab:SetActive(false)
         end
         local function showHistoryTab()
+            if CloseMemberProfile then CloseMemberProfile() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
                 OldKraken.GuildRosterHistory:RequestLog()
@@ -799,6 +801,12 @@ local function CreateRosterWindow(parent)
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(addonText, 12) end
         panel.addonText = addonText
 
+        local altSummaryText = panel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        altSummaryText:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -32, -96)
+        altSummaryText:SetJustifyH('RIGHT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altSummaryText, 12) end
+        panel.altSummaryText = altSummaryText
+
         local specTitle = panel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
         specTitle:SetPoint('TOPLEFT', panel, 'TOPLEFT', 32, -188)
         specTitle:SetText(T('Спеціалізація'))
@@ -918,6 +926,114 @@ local function CreateRosterWindow(parent)
         panel.copyButton = makeActionBtn(T("Скопіювати ім'я"), 730, 140, nil, function()
             if panel.member then CopyName(panel.member.name) end
         end)
+        panel.makeMainButton = makeActionBtn(T('Зробити мейном'), 412, 160, nil, function()
+            if panel.member and OldKraken.GuildRosterAlts and type(OldKraken.GuildRosterAlts.SetMain) == 'function' then
+                OldKraken.GuildRosterAlts:SetMain(panel.member.name)
+            end
+        end)
+        panel.makeMainButton:Hide()
+
+        local altsPanel = CreateFrame('Frame', nil, panel)
+        altsPanel:SetPoint('TOPLEFT', panel, 'TOPLEFT', 14, -412)
+        altsPanel:SetSize(872, 134)
+        if OldKraken.UIStyle.Panel then
+            OldKraken.UIStyle.Panel(altsPanel, 0, 0, 872, 134)
+        end
+        local altsTitle = altsPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        altsTitle:SetPoint('TOPLEFT', altsPanel, 'TOPLEFT', 18, -12)
+        altsTitle:SetText(T('Персонажі гравця'))
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsTitle, 14, true) end
+        if colors.brandGold then altsTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
+
+        local altsPrev = CreateFrame('Button', nil, altsPanel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(altsPrev, nil, {rounded = true})
+        altsPrev:SetSize(24, 20)
+        altsPrev:SetPoint('TOPRIGHT', altsPanel, 'TOPRIGHT', -82, -10)
+        altsPrev:SetText('<')
+        altsPrev:Hide()
+        panel.altsPrev = altsPrev
+
+        local altsPageText = altsPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        altsPageText:SetPoint('LEFT', altsPrev, 'RIGHT', 6, 0)
+        altsPageText:SetWidth(30)
+        altsPageText:SetJustifyH('CENTER')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsPageText, 11) end
+        if colors.mutedText then altsPageText:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+        altsPageText:Hide()
+        panel.altsPageText = altsPageText
+
+        local altsNext = CreateFrame('Button', nil, altsPanel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(altsNext, nil, {rounded = true})
+        altsNext:SetSize(24, 20)
+        altsNext:SetPoint('LEFT', altsPageText, 'RIGHT', 6, 0)
+        altsNext:SetText('>')
+        altsNext:Hide()
+        panel.altsNext = altsNext
+
+        panel.altsPage = 1
+        altsPrev:SetScript('OnClick', function()
+            if panel.altsPage and panel.altsPage > 1 and panel.member then
+                panel.altsPage = panel.altsPage - 1
+                populateProfilePanel(panel, panel.member)
+            end
+        end)
+        altsNext:SetScript('OnClick', function()
+            if panel.member then
+                panel.altsPage = (panel.altsPage or 1) + 1
+                populateProfilePanel(panel, panel.member)
+            end
+        end)
+
+        panel.altRows = {}
+        for i = 1, 6 do
+            local col = (i - 1) % 2
+            local rowIdx = math.floor((i - 1) / 2)
+            local x = col == 0 and 18 or 444
+            local y = -38 - rowIdx * 29
+            local card = CreateFrame('Button', nil, altsPanel)
+            card:SetSize(410, 25)
+            card:SetPoint('TOPLEFT', altsPanel, 'TOPLEFT', x, y)
+
+            local hl = card:CreateTexture(nil, 'HIGHLIGHT')
+            hl:SetAllPoints(card)
+            hl:SetColorTexture(1, 1, 1, 0.06)
+
+            local dot = card:CreateTexture(nil, 'OVERLAY')
+            dot:SetSize(9, 9)
+            dot:SetPoint('LEFT', card, 'LEFT', 4, 0)
+            card.dot = dot
+
+            local nameLabel = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            nameLabel:SetPoint('LEFT', dot, 'RIGHT', 7, 0)
+            nameLabel:SetWidth(160)
+            nameLabel:SetJustifyH('LEFT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(nameLabel, 12, true) end
+            card.nameLabel = nameLabel
+
+            local profLabel = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            profLabel:SetPoint('LEFT', nameLabel, 'RIGHT', 6, 0)
+            profLabel:SetWidth(165)
+            profLabel:SetJustifyH('LEFT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(profLabel, 11) end
+            if colors.mutedText then profLabel:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+            card.profLabel = profLabel
+
+            local badge = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            badge:SetPoint('RIGHT', card, 'RIGHT', -6, 0)
+            badge:SetJustifyH('RIGHT')
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(badge, 11, true) end
+            card.badge = badge
+
+            card:SetScript('OnClick', function(self)
+                if self.targetMember and OpenMemberProfile then
+                    OpenMemberProfile(self.targetMember)
+                end
+            end)
+            card:Hide()
+            panel.altRows[i] = card
+        end
+        altsPanel:Hide()
+        panel.altsPanel = altsPanel
 
         panel:Hide()
         return panel
@@ -1069,6 +1185,121 @@ RenderMemberProfile = function(member)
     if type(panel.copyButton.ClearAllPoints) == 'function' then
         panel.copyButton:ClearAllPoints()
         panel.copyButton:SetPoint('TOPLEFT', panel, 'TOPLEFT', selfMember and 222 or 730, -344)
+    end
+
+    local altsMod = OldKraken.GuildRosterAlts
+    local altGroup = nil
+    local rosterLookup = nil
+    if altsMod and type(altsMod.GetMemberGroup) == 'function' then
+        rosterLookup = {}
+        for i = 1, #rosterData do
+            local rm = rosterData[i]
+            if rm and type(rm.name) == 'string' and rm.name ~= '' then
+                local short = rm.name:match('^([^%-]+)') or rm.name
+                rosterLookup[short] = rm
+            end
+        end
+        altGroup = altsMod:GetMemberGroup(member.name, rosterLookup)
+    end
+
+    local memberShort = type(member.name) == 'string' and (member.name:match('^([^%-]+)') or member.name) or ''
+    if panel.altSummaryText then
+        if altGroup and altGroup.main then
+            local altCount = math.max(0, #altGroup.members - 1)
+            if altGroup.main == memberShort then
+                panel.altSummaryText:SetText('|cffe0b052' .. string.format(T('Мейн · %d тв.'), altCount) .. '|r')
+            else
+                panel.altSummaryText:SetText('|cff9aa5b1' .. string.format(T('Мейн: %s'), altGroup.main) .. '|r')
+            end
+        else
+            panel.altSummaryText:SetText('')
+        end
+    end
+
+    if panel.makeMainButton then
+        local showMakeMain = selfMember and altGroup and altGroup.main ~= memberShort
+        if type(panel.makeMainButton.SetShown) == 'function' then
+            panel.makeMainButton:SetShown(showMakeMain and true or false)
+        end
+    end
+
+    if panel.altsPanel and panel.altRows then
+        for _, card in ipairs(panel.altRows) do
+            card.targetMember = nil
+            card:Hide()
+        end
+        if altGroup and #altGroup.members >= 2 then
+            local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+            local gold = colors.brandGold or {0.88, 0.69, 0.32}
+            local muted = colors.mutedText or {0.63, 0.67, 0.73}
+            local perPage = #panel.altRows
+            local totalPages = math.max(1, math.ceil(#altGroup.members / perPage))
+            if panel.altsMemberName ~= member.name then
+                panel.altsMemberName = member.name
+                panel.altsPage = 1
+            end
+            local curPage = math.min(totalPages, math.max(1, panel.altsPage or 1))
+            panel.altsPage = curPage
+            local offset = (curPage - 1) * perPage
+
+            if panel.altsPrev and panel.altsNext and panel.altsPageText then
+                local showPager = totalPages > 1
+                if type(panel.altsPrev.SetShown) == 'function' then panel.altsPrev:SetShown(showPager) end
+                if type(panel.altsNext.SetShown) == 'function' then panel.altsNext:SetShown(showPager) end
+                if type(panel.altsPageText.SetShown) == 'function' then panel.altsPageText:SetShown(showPager) end
+                if showPager then
+                    panel.altsPageText:SetText(tostring(curPage) .. '/' .. tostring(totalPages))
+                    if type(panel.altsPrev.SetEnabled) == 'function' then panel.altsPrev:SetEnabled(curPage > 1) end
+                    if type(panel.altsNext.SetEnabled) == 'function' then panel.altsNext:SetEnabled(curPage < totalPages) end
+                end
+            end
+
+            for i = 1, math.min(perPage, #altGroup.members - offset) do
+                local altName = altGroup.members[offset + i]
+                local rm = rosterLookup and rosterLookup[altName]
+                local card = panel.altRows[i]
+                card.targetMember = rm
+                if rm and rm.isOnline then
+                    card.dot:SetTexture('Interface\\AddOns\\OldKraken\\Media\\StatusOnline.tga')
+                else
+                    card.dot:SetTexture('Interface\\AddOns\\OldKraken\\Media\\StatusOffline.tga')
+                end
+                local lvlText = (rm and tonumber(rm.level) and rm.level > 0) and (tostring(rm.level) .. ' ') or ''
+                card.nameLabel:SetText(lvlText .. altName)
+                local cc = rm and rm.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[rm.classFile]
+                if cc then
+                    card.nameLabel:SetTextColor(cc.r, cc.g, cc.b)
+                else
+                    card.nameLabel:SetTextColor(0.93, 0.94, 0.96)
+                end
+
+                local profText = ''
+                if workshopReady and rm then
+                    local aprofs = OldKraken.Workshop:GetMemberProfessions(rm.name)
+                    if type(aprofs) == 'table' and #aprofs > 0 then
+                        local names = {}
+                        for pIdx = 1, math.min(2, #aprofs) do
+                            local pn = OldKraken.Workshop:ProfessionInfo(aprofs[pIdx].id)
+                            if pn and pn ~= '' then names[#names + 1] = pn end
+                        end
+                        profText = table.concat(names, ', ')
+                    end
+                end
+                card.profLabel:SetText(profText)
+
+                local isMainAlt = (altName == altGroup.main)
+                card.badge:SetText(isMainAlt and T('Мейн') or T('Твінк'))
+                if isMainAlt then
+                    card.badge:SetTextColor(gold[1], gold[2], gold[3])
+                else
+                    card.badge:SetTextColor(muted[1], muted[2], muted[3])
+                end
+                card:Show()
+            end
+            panel.altsPanel:Show()
+        else
+            panel.altsPanel:Hide()
+        end
     end
 end
 
@@ -1628,6 +1859,11 @@ eventFrame:SetScript('OnEvent', function() Roster:ScheduleRefresh(true) end)
 if type(OldKraken.On)=='function' then
     OldKraken:On('ROSTER_ADDON_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() Roster:ScheduleRefresh(false) end)
+    OldKraken:On('GUILD_ROSTER_ALTS_UPDATED',function()
+        if rosterFrame and rosterFrame.profilePanel and rosterFrame.profilePanel.IsVisible and rosterFrame.profilePanel:IsVisible() and rosterFrame.profilePanel.member then
+            populateProfilePanel(rosterFrame.profilePanel, rosterFrame.profilePanel.member)
+        end
+    end)
 end
 
 SLASH_OLDKRAKEN1 = "/okr"

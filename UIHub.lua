@@ -519,6 +519,7 @@ local function createSettings(parent)
     if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
         OldKraken.UIStyle.Panel(page, 0, -48, 560, 166)
         OldKraken.UIStyle.Panel(page, 0, -230, 560, 316)
+        OldKraken.UIStyle.Panel(page, 576, -48, 324, 316)
     end
 
     local label = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
@@ -729,7 +730,159 @@ local function createSettings(parent)
         if finder and type(finder.ResetAlertPositions) == 'function' then finder:ResetAlertPositions()
         elseif OldKraken.DB and type(OldKraken.DB.settings) == 'table' then OldKraken.DB.settings.alertPositions = {} end
     end)
+    local altsLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    altsLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -64)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsLabel, 15, true) end
+    altsLabel:SetText(T('Персонажі акаунта'))
+
+    local altsHint = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altsHint:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -88)
+    altsHint:SetWidth(288)
+    altsHint:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsHint, 12) end
+    if colors and colors.mutedText then altsHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    altsHint:SetText(T("Усі персонажі акаунта в гільдії автоматично зв'язані. Клікніть по персонажу, щоб обрати мейна:"))
+
+    local altButtons = {}
+    local altPage = 1
+    local mutedColor = colors and colors.mutedText or {0.63, 0.67, 0.73}
+    for i = 1, 6 do
+        local btn = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(btn, nil, {rounded = true})
+        btn:SetSize(288, 28)
+        btn:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -132 - (i - 1) * 34)
+        btn:SetText('')
+
+        local nameText = btn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        nameText:SetPoint('LEFT', btn, 'LEFT', 10, 0)
+        nameText:SetWidth(180)
+        nameText:SetJustifyH('LEFT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(nameText, 12, true) end
+        btn.nameText = nameText
+
+        local badgeText = btn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        badgeText:SetPoint('RIGHT', btn, 'RIGHT', -10, 0)
+        badgeText:SetJustifyH('RIGHT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(badgeText, 11, true) end
+        btn.badgeText = badgeText
+
+        btn:SetScript('OnEnter', function(self)
+            if not self.isMain then self.badgeText:SetTextColor(0.93, 0.94, 0.96) end
+        end)
+        btn:SetScript('OnLeave', function(self)
+            if not self.isMain then self.badgeText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3]) end
+        end)
+        btn:SetScript('OnClick', function(self)
+            local alts = OldKraken.GuildRosterAlts
+            if self.charName and alts and type(alts.SetMain) == 'function' then
+                alts:SetMain(self.charName)
+            end
+        end)
+
+        btn:Hide()
+        altButtons[i] = btn
+    end
+
+    local altPrev = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(altPrev, nil, {rounded = true})
+    altPrev:SetSize(24, 20)
+    altPrev:SetPoint('TOPRIGHT', page, 'TOPRIGHT', -92, -62)
+    altPrev:SetText('<')
+    altPrev:Hide()
+
+    local altPageText = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altPageText:SetPoint('LEFT', altPrev, 'RIGHT', 6, 0)
+    altPageText:SetWidth(28)
+    altPageText:SetJustifyH('CENTER')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altPageText, 11) end
+    altPageText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+    altPageText:Hide()
+
+    local altNext = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(altNext, nil, {rounded = true})
+    altNext:SetSize(24, 20)
+    altNext:SetPoint('LEFT', altPageText, 'RIGHT', 6, 0)
+    altNext:SetText('>')
+    altNext:Hide()
+
+    local altsEmpty = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altsEmpty:SetPoint('TOPLEFT', page, 'TOPLEFT', 594, -136)
+    altsEmpty:SetWidth(288)
+    altsEmpty:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(altsEmpty, 12) end
+    if colors and colors.mutedText then altsEmpty:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
+    altsEmpty:SetText(T('Немає даних'))
+    altsEmpty:Hide()
+
+    local function refreshMainDropdown()
+        local alts = OldKraken.GuildRosterAlts
+        local chars = (alts and type(alts.GetOwnCharacters) == 'function') and alts:GetOwnCharacters() or {}
+        for i = 1, #altButtons do
+            altButtons[i].charName = nil
+            altButtons[i]:Hide()
+        end
+        if #chars == 0 then
+            altsEmpty:Show()
+            altPrev:Hide()
+            altNext:Hide()
+            altPageText:Hide()
+            return
+        end
+        altsEmpty:Hide()
+        local perPage = #altButtons
+        local totalPages = math.max(1, math.ceil(#chars / perPage))
+        altPage = math.min(totalPages, math.max(1, altPage))
+        local offset = (altPage - 1) * perPage
+        local showPager = totalPages > 1
+        if type(altPrev.SetShown) == 'function' then altPrev:SetShown(showPager) end
+        if type(altNext.SetShown) == 'function' then altNext:SetShown(showPager) end
+        if type(altPageText.SetShown) == 'function' then altPageText:SetShown(showPager) end
+        if showPager then
+            altPageText:SetText(tostring(altPage) .. '/' .. tostring(totalPages))
+            if type(altPrev.SetEnabled) == 'function' then altPrev:SetEnabled(altPage > 1) end
+            if type(altNext.SetEnabled) == 'function' then altNext:SetEnabled(altPage < totalPages) end
+        end
+
+        local gold = colors and colors.brandGold or {0.88, 0.69, 0.32}
+        for i = 1, math.min(perPage, #chars - offset) do
+            local c = chars[offset + i]
+            local btn = altButtons[i]
+            btn.charName = c.name
+            btn.isMain = c.isMain
+            local lvlPrefix = (c.level and c.level > 0) and (tostring(c.level) .. ' ') or ''
+            btn.nameText:SetText(lvlPrefix .. c.name)
+            local cc = c.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[c.classFile]
+            if cc then
+                btn.nameText:SetTextColor(cc.r, cc.g, cc.b)
+            else
+                btn.nameText:SetTextColor(0.93, 0.94, 0.96)
+            end
+            btn.badgeText:SetText(c.isMain and T('Мейн') or T('Обрати мейном'))
+            if c.isMain then
+                btn.badgeText:SetTextColor(gold[1], gold[2], gold[3])
+            else
+                btn.badgeText:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+            end
+            if OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
+                OldKraken.UIStyle.ApplySelection(btn, c.isMain)
+            end
+            btn:Show()
+        end
+    end
+
+    altPrev:SetScript('OnClick', function()
+        if altPage > 1 then
+            altPage = altPage - 1
+            refreshMainDropdown()
+        end
+    end)
+    altNext:SetScript('OnClick', function()
+        altPage = altPage + 1
+        refreshMainDropdown()
+    end)
+
     if type(OldKraken.On) == 'function' then
+        OldKraken:On('GUILD_ROSTER_ALTS_UPDATED', refreshMainDropdown)
         OldKraken:On('GROUP_FINDER_ALERT_SETTING', refreshAlertButtons)
         OldKraken:On('GUILD_EVENTS_ALERT_SETTING', refreshAlertButtons)
         OldKraken:On('WORKSHOP_ALERT_SETTING', refreshAlertButtons)
@@ -762,10 +915,11 @@ local function createSettings(parent)
         settings.language = selected
         ReloadUI()
     end)
-    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons() end)
+    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons(); refreshMainDropdown() end)
     selectLanguage(active)
     refreshSmartButton()
     refreshAlertButtons()
+    refreshMainDropdown()
     return page
 end
 

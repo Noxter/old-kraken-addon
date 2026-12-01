@@ -31,7 +31,7 @@ local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
     ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
-local UNICAST_KINDS = { WRGET = true, WRPAGE = true }
+local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true }
 local PART_BYTES = 80
 local MAX_PARTS = 32
 local MAX_ASSEMBLIES = 1024
@@ -116,7 +116,8 @@ local VALID_TYPES = { ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = tr
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
-    WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true }
+    WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
+    GRALT = true, GRALTQ = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
@@ -230,6 +231,10 @@ function Communication:SendProtocol(kind, payload, target)
     if type(guild)~='string' or guild=='' then return false,'transport unavailable' end
     if #self.queue==0 then self.pendingTransmissions={} end
     local channel, dest = resolveChannel(self, kind, target)
+    if kind == 'GRALT' and type(target) == 'string' and target ~= '' and channel ~= 'WHISPER' then
+        recordTxDrop(self, kind, 'whisper_unavailable')
+        return false, 'whisper unavailable'
+    end
     local pendingKey=guild..'\001'..kind..'\001'..channel..'\001'..(dest or '')..'\001'..payload
     local pending=self.pendingTransmissions[pendingKey]
     if pending then self.stats.deduplicated=self.stats.deduplicated+1; recordTraffic(self, kind, 'txDedup', 1); return true,pending.id end
