@@ -8,39 +8,39 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Історія подій гільдії',
-        desc = 'Вступи, виходи, виключення та зміни рангів учасників у вкладці «Ростер».',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = HISTORY_TAB,
+        title = 'Мейн і твінки',
+        desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+        tab = 'roster',
     },
     {
-        title = 'Історія гільдійного чату',
-        desc = 'Окрема вкладка: перегляд, пошук, копіювання, надсилання. Ліміт — 2000 повідомлень або 7 днів.',
+        title = 'Асистенти подій',
+        desc = 'Делегування прав модерації учасникам: підтвердження, відхилення та ротація заявок.',
+        icon = 'Interface\\Icons\\INV_Shield_06',
+        tab = 'events',
+    },
+    {
+        title = 'Редагування й реанонс',
+        desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
         icon = 'Interface\\Icons\\INV_Letter_15',
+        tab = 'events',
+    },
+    {
+        title = 'UBRS і чат гільдії',
+        desc = 'Верхній Чорногірський шпиль у рейдах та показ рівня автора поруч із ніком у чаті.',
+        icon = 'Interface\\Icons\\INV_Misc_Head_Dragon_01',
         tab = 'chat',
     },
     {
-        title = 'Переклад назв предметів',
-        desc = 'Експериментально: назви предметів у чаті відображаються мовою клієнта.',
+        title = 'Посилання на предмети',
+        desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
         icon = 'Interface\\Icons\\INV_Misc_Gear_01',
         tab = 'settings',
     },
     {
-        title = 'Вікно «Що нового»',
-        desc = 'Огляд змін із переходами до відповідних розділів аддона.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-    },
-    {
-        title = 'Сторінка довідки',
-        desc = 'Корисні команди /okr, підказки та інформація про версію аддона.',
-        icon = 'Interface\\Icons\\INV_Misc_QuestionMark',
-        tab = 'help',
-    },
-    {
-        title = 'Швидкий доступ',
-        desc = 'Old Kraken відкривається з меню Esc і через кнопку у вікні гільдії.',
-        icon = 'Interface\\Icons\\INV_Shield_06',
-        tab = 'settings',
+        title = 'Швидша синхронізація',
+        desc = 'Прискорене оновлення подій після входу, компактніший мережевий трафік і захист від secret-рядків.',
+        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
     },
 }
 

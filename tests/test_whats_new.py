@@ -91,7 +91,7 @@ lua.execute('''
         rosterTabState = 'history'
     end
     OldKraken = {
-        version = '0.5.11-alpha.1',
+        version = '0.5.11',
         DB = { settings = { language = 'ukUA' } },
         UIStyle = {
             Colors = {
@@ -173,7 +173,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
@@ -184,59 +184,59 @@ lua.execute('''
     -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Історія подій гільдії',
-            desc = 'Вступи, виходи, виключення та зміни рангів учасників у вкладці «Ростер».',
-            enTitle = 'Guild Event History',
-            enDesc = 'Joins, leaves, removals, and rank changes in the Roster tab.',
+            title = 'Мейн і твінки',
+            desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
+            enTitle = 'Main & Alts',
+            enDesc = 'Link account characters in settings, share automatically in guild, and view cards in profiles.',
             tab = 'roster',
         },
         {
-            title = 'Історія гільдійного чату',
-            desc = 'Окрема вкладка: перегляд, пошук, копіювання, надсилання. Ліміт — 2000 повідомлень або 7 днів.',
-            enTitle = 'Guild Chat History',
-            enDesc = 'Separate tab: browse, search, copy, and send. Limit: 2000 messages or 7 days.',
+            title = 'Асистенти подій',
+            desc = 'Делегування прав модерації учасникам: підтвердження, відхилення та ротація заявок.',
+            enTitle = 'Event Assistants',
+            enDesc = 'Delegate moderation rights to members: confirm, decline, and rotate signups.',
+            tab = 'events',
+        },
+        {
+            title = 'Редагування й реанонс',
+            desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
+            enTitle = 'Edit & Reannounce',
+            enDesc = 'Update event time, format, or notes while keeping signups, plus a reannounce button.',
+            tab = 'events',
+        },
+        {
+            title = 'UBRS і чат гільдії',
+            desc = 'Верхній Чорногірський шпиль у рейдах та показ рівня автора поруч із ніком у чаті.',
+            enTitle = 'UBRS & Guild Chat',
+            enDesc = 'Upper Blackrock Spire moved to raids and author level shown next to names in chat.',
             tab = 'chat',
         },
         {
-            title = 'Переклад назв предметів',
-            desc = 'Експериментально: назви предметів у чаті відображаються мовою клієнта.',
-            enTitle = 'Item Name Translation',
-            enDesc = 'Experimental: item names in chat are shown in your client language.',
+            title = 'Посилання на предмети',
+            desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
+            enTitle = 'Item Link Translation',
+            enDesc = 'Item name translation setting works reliably with chat history and Chattynator.',
             tab = 'settings',
         },
         {
-            title = 'Вікно «Що нового»',
-            desc = 'Огляд змін із переходами до відповідних розділів аддона.',
-            enTitle = "What's New Window",
-            enDesc = 'Overview of changes with links to the relevant addon sections.',
-        },
-        {
-            title = 'Сторінка довідки',
-            desc = 'Корисні команди /okr, підказки та інформація про версію аддона.',
-            enTitle = 'Help Page',
-            enDesc = 'Useful /okr commands, tips, and addon version info.',
-            tab = 'help',
-        },
-        {
-            title = 'Швидкий доступ',
-            desc = 'Old Kraken відкривається з меню Esc і через кнопку у вікні гільдії.',
-            enTitle = 'Quick Access',
-            enDesc = 'Open Old Kraken from the Esc menu or the button in the guild window.',
-            tab = 'settings',
+            title = 'Швидша синхронізація',
+            desc = 'Прискорене оновлення подій після входу, компактніший мережевий трафік і захист від secret-рядків.',
+            enTitle = 'Faster Sync & Stability',
+            enDesc = 'Faster event sync after login, leaner guild traffic, and protection against secret chat strings.',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, 'hotfix must show exactly six 0.5.10 cards')
+    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.11 cards')
     local stale = {
-        'Нові перемикачі', 'Автозакриття групи', 'Швидша Майстерня',
-        'Чистіший чат', 'Події та сповіщення',
+        'Історія подій гільдії', 'Вікно «Що нового»', 'Сторінка довідки',
+        'Швидкий доступ', 'Нові перемикачі',
     }
     for i, card in ipairs(cards) do
         assert(card.title == expected[i].title, 'unexpected card title at ' .. i)
         assert(card.desc == expected[i].desc, 'unexpected card description at ' .. i)
         for _, old in ipairs(stale) do
-            assert(not string.find(card.title, old, 1, true), 'stale 0.5.9 title: ' .. old)
-            assert(not string.find(card.desc, old, 1, true), 'stale 0.5.9 description: ' .. old)
+            assert(not string.find(card.title, old, 1, true), 'stale title: ' .. old)
+            assert(not string.find(card.desc, old, 1, true), 'stale description: ' .. old)
         end
     end
 
@@ -252,7 +252,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'roster', 'chat', 'settings', 'help', 'settings' }
+    local expectedTabs = { 'roster', 'events', 'events', 'chat', 'settings' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -294,24 +294,12 @@ lua.execute('''
 
     -- First transition also creates UIHub for the first time.
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
-    rosterTabState = 'roster'
     markSeenCalls = 0
-    local historyPage = click(openButtons[1])
-    assert(shownPages[historyPage] == 'roster', 'history card must open the Roster page')
-    assert(historyShowCalls == 1, 'history card must use GuildRosterHistory:Show()')
-    assert(historyActivatedCalls == 1, 'history card must invoke the embedded showHistoryTab() callback')
-    assert(rosterTabState == 'history', 'history card must select the Journal tab')
+    local firstPage = click(openButtons[1])
+    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Roster page')
+    assert(historyShowCalls == 0, 'roster card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
     assert(raiseCalls == 1, 'UIHub must be raised above the overview')
-    assertOverviewSuspended()
-
-    -- A previously selected Journal tab does not replace the explicit activation.
-    rosterTabState = 'history'
-    historyPage = click(openButtons[1])
-    assert(shownPages[historyPage] == 'roster')
-    assert(historyShowCalls == 2 and historyActivatedCalls == 2)
-    assert(rosterTabState == 'history')
-    assert(hubCreated == 1)
     assertOverviewSuspended()
 
     -- Other cards route to their own pages and never touch history.
@@ -319,7 +307,7 @@ lua.execute('''
         local historyBefore = historyShowCalls
         local pageIndex = click(openButtons[i])
         assert(shownPages[pageIndex] == expectedTabs[i], 'wrong page for Open button ' .. i)
-        assert(historyShowCalls == historyBefore, 'non-history cards must not call History:Show()')
+        assert(historyShowCalls == historyBefore, 'cards must not call History:Show()')
         assertOverviewSuspended()
     end
 
@@ -358,7 +346,7 @@ lua.execute('''
     local savedTimer = C_Timer
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
-    local noTimerPage = click(openButtons[2])
+    local noTimerPage = click(openButtons[4])
     assert(shownPages[noTimerPage] == 'chat')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
@@ -374,7 +362,7 @@ lua.execute('''
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
     assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
 
