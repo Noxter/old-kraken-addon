@@ -485,9 +485,21 @@ local function invalidateChatWaits(id, success)
     end
 end
 
+local function chattynatorMayBeActive()
+    -- The public modifier API exposes no identity for the frame invoking a
+    -- filter. Protect the backing store even if the API is not ready yet.
+    if Chattynator ~= nil then return true end
+    local isLoaded = type(C_AddOns) == 'table' and C_AddOns.IsAddOnLoaded
+    if type(isLoaded) ~= 'function' then isLoaded = IsAddOnLoaded end
+    if type(isLoaded) ~= 'function' then return false end
+    local ok, loaded = pcall(isLoaded, 'Chattynator')
+    return not ok or loaded and true or false
+end
+
 local function filterChat(chatFrame, event, message, ...)
     if not isEnabled() then clearChatWaits(); return false end
     if not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then return false end
+    if chattynatorMayBeActive() then return false end
     local localized = Module:LocalizeMessage(message)
     if localized then return false, localized, ... end
     return false

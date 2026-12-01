@@ -944,4 +944,86 @@ render('msg')
 assert(#wrappers == 1)
 ''')
 
+# Exercise the actual order: filter, ingestion/backing store, copied display.
+lua_pipeline = make_client(CHATTY_SETUP)
+lua_pipeline.execute('''
+local entries, eventCalls = 0, 0
+local frame = { MessageEventHandler = function() error('unexpected replay') end }
+local function receive(id, text)
+    eventCalls = eventCalls + 1
+    local drop, filtered, sender = registered.CHAT_MSG_GUILD(frame, 'CHAT_MSG_GUILD', text, 'Alice')
+    assert(not drop)
+    -- Chattynator uses original args when the filter supplies no replacement.
+    local ingested = filtered or text
+    backing[id] = { id = id, text = ingested, typeInfo = {
+        type = 'GUILD', event = 'CHAT_MSG_GUILD', player = { name = sender or 'Alice' },
+        channel = { name = 'Guild', index = 2 } }, extra = 17 }
+    entries = entries + 1
+    render(id)
+end
+local cached = '|Hitem:810:0:0:0:0:0:0:0|h[Original]|h'
+itemNames[810] = 'Cached name'
+receive('cached', cached)
+assert(backing.cached.text == cached and display.cached.text:find('[Cached name]', 1, true))
+assert(display.cached.typeInfo.type == 'GUILD' and display.cached.typeInfo.event == 'CHAT_MSG_GUILD')
+assert(display.cached.typeInfo.player.name == 'Alice' and display.cached.typeInfo.channel.index == 2 and display.cached.extra == 17)
+assert(#invalidations == 0 and eventCalls == 1 and entries == 1)
+
+local original = '|Hitem:811:0:0:0:0:0:0:0|h[First]|h / |Hitem:812:0:0:0:0:0:0:0|h[Second]|h'
+receive('uncached', original)
+assert(backing.uncached.text == original and display.uncached.text == original)
+itemNames[811] = 'First local'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 811, true)
+assert(#invalidations == 1 and invalidations[1] == 'uncached')
+assert(display.uncached.text:find('[First local]', 1, true) and display.uncached.text:find('[Second]', 1, true))
+assert(backing.uncached.text == original)
+itemNames[812] = 'Second local'
+eventHandler(nil, 'ITEM_DATA_LOAD_RESULT', 812, true)
+assert(#invalidations == 2 and invalidations[2] == 'uncached')
+assert(display.uncached.text:find('[First local]', 1, true) and display.uncached.text:find('[Second local]', 1, true))
+assert(backing.uncached.text == original and backing.cached.text == cached)
+assert(display.uncached.typeInfo.type == 'GUILD' and display.uncached.typeInfo.event == 'CHAT_MSG_GUILD')
+assert(entries == 2 and eventCalls == 2 and #wrappers == 1)
+
+-- Already processed Chattynator displays are cached: changing the setting
+-- alone does not invalidate them. A subsequent render starts from backing data.
+OldKraken.DB.settings.localizeItemLinks = false
+assert(display.cached.text:find('[Cached name]', 1, true))
+render('cached')
+assert(display.cached.text == cached and backing.cached.text == cached)
+OldKraken.DB.settings.localizeItemLinks = true
+render('cached')
+assert(display.cached.text:find('[Cached name]', 1, true) and backing.cached.text == cached)
+
+local hidden = '|Hitem:813:0:0:0:0:0:0:0|h[Secret]|h'
+secretValues[hidden] = true
+receive('secret', hidden)
+assert(backing.secret.text == hidden and display.secret.text == hidden and #wrappers == 1)
+function canaccessvalue() error('inaccessible') end
+receive('inaccessible', '|Hitem:814:0:0:0:0:0:0:0|h[Bad]|h')
+assert(backing.inaccessible.text == display.inaccessible.text and #wrappers == 1)
+''')
+
+# While Chattynator is loaded but its public API is missing, fail safe. The
+# public addon-load checks cover initialization and the legacy client API.
+lua_check = make_client('''
+C_AddOns = { IsAddOnLoaded = function(name) return name == 'Chattynator' end }
+''')
+lua_check.execute('''
+itemNames[900] = 'Localized'
+local text = '|Hitem:900:0:0:0:0:0:0:0|h[Original]|h'
+local drop, replacement = registered.CHAT_MSG_GUILD(nil, 'CHAT_MSG_GUILD', text, 'Alice')
+assert(drop == false and replacement == nil and getInfoCalls == 0)
+C_AddOns.IsAddOnLoaded = function() error('unavailable') end
+drop, replacement = registered.CHAT_MSG_GUILD(nil, 'CHAT_MSG_GUILD', text, 'Alice')
+assert(drop == false and replacement == nil)
+C_AddOns = nil
+function IsAddOnLoaded(name) return name == 'Chattynator' end
+drop, replacement = registered.CHAT_MSG_GUILD(nil, 'CHAT_MSG_GUILD', text, 'Alice')
+assert(drop == false and replacement == nil)
+IsAddOnLoaded = function() return false end
+drop, replacement = registered.CHAT_MSG_GUILD(nil, 'CHAT_MSG_GUILD', text, 'Alice')
+assert(drop == false and replacement:find('[Localized]', 1, true))
+''')
+
 print('ItemLinkLocale checks passed')
