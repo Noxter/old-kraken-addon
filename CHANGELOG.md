@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.11
+## 0.5.11-alpha.2
 - **Інтегрований hotfix `0.5.10.1`:** усі виправлення підготовленого внутрішнього hotfix `0.5.10.1` (див. нижче) включені до поточного циклу `0.5.11` без окремої публікації.
 - **Локалізація item-посилань і Chattynator (`ItemLinkLocale.lua`, `tests/test_item_link_locale.py`):** прибрано hold/replay; переведено інтеграцію на публічний `Chattynator.API.AddModifier` та адресний `InvalidateMessage` зі збереженням маршрутизації у вкладку Guild та оригінальних посилань у backing history Chattynator (`f1b348b`, `04a05ed`).
 - **Налаштування локалізації в GuildChat (`GuildChat.lua`, `tests/test_guild_chat.py`):** `localizeLinks()` тепер перевіряє `localizeItemLinks == true`, а підписка на `ITEM_LINK_LOCALE_SETTING` одразу перемальовує відкриту вкладку чату, позначає приховану як `dirty` та очищає `pendingItemIds` при вимкненні (`69fd7cd`).
