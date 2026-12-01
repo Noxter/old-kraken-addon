@@ -42,18 +42,18 @@ local function UpdateReannounceButton(control)
 end
 local dungeonOptions = catalog.dungeon
 local dungeonLabels, dungeonLevels, dungeonCategories = {}, {}, {}
-for category, list in pairs({
-    dungeon = {catalog.dungeon, catalog.legacy and catalog.legacy.dungeon},
-    raid = {catalog.raid, catalog.legacy and catalog.legacy.raid},
+for _, source in ipairs({
+    {category = 'dungeon', options = catalog.legacy and catalog.legacy.dungeon},
+    {category = 'raid', options = catalog.legacy and catalog.legacy.raid},
+    {category = 'dungeon', options = catalog.dungeon},
+    {category = 'raid', options = catalog.raid},
 }) do
-    for _, options in ipairs(list) do
-        if options then
-            for _, entry in ipairs(options) do
-                dungeonLabels[entry.value] = entry.label
-                if entry.min and entry.max then
-                    dungeonLevels[entry.value] = entry
-                    dungeonCategories[entry.value] = category
-                end
+    if source.options then
+        for _, entry in ipairs(source.options) do
+            dungeonLabels[entry.value] = entry.label
+            if entry.min and entry.max then
+                dungeonLevels[entry.value] = entry
+                dungeonCategories[entry.value] = source.category
             end
         end
     end

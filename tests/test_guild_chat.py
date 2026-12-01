@@ -711,6 +711,72 @@ assert(OldKraken.GuildChat:RecordMessage(throwingText, 'Noxter-Forever', nil, 17
 assert(OldKraken.GuildChat:RecordMessage('normal text', throwingSender, nil, 1700000000) == false)
 canaccessvalue = nil
 assert(select(2, OldKraken.GuildChat:GetEntries()) == entriesBefore, 'secret values must not be recorded')
+
+-- Character level prefix ([lvl:Name]) with Hplayer link preservation, nil fallback, and GUILD_ROSTER_UPDATE refresh
+local currentLevel = 59
+GetGuildRosterInfo = function(i)
+    _G._rosterScans = _G._rosterScans + 1
+    if i == 1 then return 'Noxter-Forever', nil, nil, currentLevel, nil, nil, nil, nil, true, nil, 'WARRIOR' end
+    return 'Veles-Forever', nil, nil, nil, nil, nil, nil, nil, false, nil, 'MAGE'
+end
+OldKraken.GuildChat:ClearHistory()
+page2:Show()
+if page2._scripts and page2._scripts.OnShow then page2._scripts.OnShow(page2) end
+local levelFeed
+for i = #_G._createdFrames, 1, -1 do
+    if _G._createdFrames[i]._kind == 'ScrollingMessageFrame' then
+        levelFeed = _G._createdFrames[i]
+        break
+    end
+end
+assert(levelFeed ~= nil)
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+_G._rosterScans = 0
+assert(OldKraken.GuildChat:RecordMessage('Перше повідомлення', 'Noxter-Forever', 'Player-1', 1700000100))
+local scans1 = _G._rosterScans
+assert(scans1 > 0)
+assert(OldKraken.GuildChat:RecordMessage('Друге повідомлення', 'Noxter-Forever', 'Player-1', 1700000101))
+assert(_G._rosterScans == scans1, 'levelCache must avoid repeated roster scans for same author')
+assert(OldKraken.GuildChat:RecordMessage('Без рівня', 'Veles-Forever', 'Player-2', 1700000102))
+
+local msg1 = levelFeed._messages[#levelFeed._messages - 2]
+local msg3 = levelFeed._messages[#levelFeed._messages]
+assert(msg1:find('|Hplayer:Noxter|h[59:Noxter]|h:', 1, true), 'expected [59:Noxter] with Hplayer:Noxter target, got ' .. tostring(msg1))
+assert(msg3:find('|Hplayer:Veles|h[Veles]|h:', 1, true), 'nil level must fall back to [Veles], got ' .. tostring(msg3))
+
+currentLevel = 60
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+assert(OldKraken.GuildChat:RecordMessage('Апнув 60', 'Noxter-Forever', 'Player-1', 1700000103))
+local msg4 = levelFeed._messages[#levelFeed._messages]
+assert(msg4:find('|Hplayer:Noxter|h[60:Noxter]|h:', 1, true), 'GUILD_ROSTER_UPDATE must refresh levelCache to 60')
+assert(msg1:find('[59:Noxter]', 1, true), 'historical snapshot entry must keep its recorded level 59')
+
+-- Secret numeric level from GetGuildRosterInfo must fail closed without Lua comparison errors
+local origRosterInfo = GetGuildRosterInfo
+GetGuildRosterInfo = function(i)
+    if i == 1 then return 'Noxter-Forever', nil, nil, 777, nil, nil, nil, nil, true, nil, 'WARRIOR' end
+    return origRosterInfo(i)
+end
+function issecretvalue(value) return value == 777 end
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+assert(OldKraken.GuildChat:RecordMessage('Секретний рівень', 'Noxter-Forever', 'Player-1', 1700000104))
+issecretvalue = nil
+GetGuildRosterInfo = origRosterInfo
+local msg5 = levelFeed._messages[#levelFeed._messages]
+assert(msg5:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'secret numeric level must be ignored safely')
+
+-- Out-of-range level (> 60 for WoW Forever 1.60.1) must be rejected
+GetGuildRosterInfo = function(i)
+    if i == 1 then return 'Noxter-Forever', nil, nil, 61, nil, nil, nil, nil, true, nil, 'WARRIOR' end
+    return origRosterInfo(i)
+end
+eventFrame._scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+assert(OldKraken.GuildChat:RecordMessage('Рівень вище 60', 'Noxter-Forever', 'Player-1', 1700000105))
+GetGuildRosterInfo = origRosterInfo
+local msg6 = levelFeed._messages[#levelFeed._messages]
+assert(msg6:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'level 61 must not be displayed')
+local entries6 = OldKraken.GuildChat:GetEntries()
+assert(entries6[#entries6].l == nil, 'level 61 must not be stored in history')
 ''')
 
 print('GuildChat checks passed')

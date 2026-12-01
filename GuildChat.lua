@@ -26,7 +26,7 @@ local function serverTime()
     return 0
 end
 
-local function isUsableString(value)
+local function isAccessibleValue(value)
     if type(issecretvalue) == 'function' then
         local ok, secret = pcall(issecretvalue, value)
         if not ok or secret then return false end
@@ -35,7 +35,15 @@ local function isUsableString(value)
         local ok, accessible = pcall(canaccessvalue, value)
         if not ok or not accessible then return false end
     end
-    return type(value) == 'string' and value ~= ''
+    return true
+end
+
+local function isUsableString(value)
+    return isAccessibleValue(value) and type(value) == 'string' and value ~= ''
+end
+
+local function isValidLevel(value)
+    return isAccessibleValue(value) and type(value) == 'number' and value >= 1 and value <= 60 and math.floor(value) == value
 end
 
 local function shortName(name)
@@ -123,8 +131,13 @@ local function currentScopeKey()
     return realm .. '\001' .. guild
 end
 
+local classCache, levelCache, lastCacheScope = {}, {}, nil
+
 local function ensureScopeBucket(createIfMissing)
     local key = currentScopeKey()
+    if key ~= lastCacheScope then
+        classCache, levelCache, lastCacheScope = {}, {}, key
+    end
     local db = OldKraken.DB
     if not key or type(db) ~= 'table' then return nil, nil end
     if type(db.guildChat) ~= 'table' then
@@ -173,7 +186,25 @@ local function pruneEntries(entries, now)
     return drop
 end
 
-local classCache = {}
+local function scanRosterCache(author)
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and isUsableString(author) then
+        local total = GetNumGuildMembers() or 0
+        for i = 1, total do
+            local name, _, _, level, _, _, _, _, _, _, classFileName = GetGuildRosterInfo(i)
+            local short = name and shortName(name) or ''
+            if isUsableString(short) then
+                if isUsableString(classFileName) then
+                    classCache[short] = classFileName
+                end
+                if isValidLevel(level) then
+                    levelCache[short] = level
+                end
+            end
+        end
+        if classCache[author] == nil then classCache[author] = false end
+        if levelCache[author] == nil then levelCache[author] = false end
+    end
+end
 
 local function resolveClassFile(guid, author)
     if isUsableString(guid) and type(GetPlayerInfoByGUID) == 'function' then
@@ -186,19 +217,21 @@ local function resolveClassFile(guid, author)
     if isUsableString(author) and classCache[author] ~= nil then
         return classCache[author] or nil
     end
-    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and isUsableString(author) then
-        local total = GetNumGuildMembers() or 0
-        for i = 1, total do
-            local name, _, _, _, _, _, _, _, _, _, classFileName = GetGuildRosterInfo(i)
-            local short = name and shortName(name) or ''
-            if isUsableString(short) and isUsableString(classFileName) then
-                classCache[short] = classFileName
-            end
-        end
-        if classCache[author] ~= nil then
-            return classCache[author] or nil
-        end
-        classCache[author] = false
+    scanRosterCache(author)
+    if isUsableString(author) and classCache[author] ~= nil then
+        return classCache[author] or nil
+    end
+    return nil
+end
+
+local function resolveLevel(author)
+    if not isUsableString(author) then return nil end
+    if levelCache[author] ~= nil then
+        return levelCache[author] or nil
+    end
+    scanRosterCache(author)
+    if levelCache[author] ~= nil then
+        return levelCache[author] or nil
     end
     return nil
 end
@@ -256,6 +289,7 @@ function GuildChat:RecordMessage(text, sender, guid, timestamp)
         a = author,
         m = text,
         c = resolveClassFile(guid, author),
+        l = resolveLevel(author),
     }
     entries[#entries + 1] = entry
     local dropped = pruneEntries(entries, now)
@@ -475,6 +509,8 @@ end
 
 local function formatFeedLine(e)
     local author = e.a or '?'
+    local lvl = type(e.l) == 'number' and e.l > 0 and e.l or nil
+    local displayName = lvl and (tostring(lvl) .. ':' .. author) or author
     local msg = localizeLinks(e.m or '', true)
     local gfc = OldKraken.GroupFinderChat
     if gfc and type(gfc.FormatAnnouncement) == 'function' then
@@ -488,7 +524,7 @@ local function formatFeedLine(e)
         timeLabelFor(e.t),
         classHex(e.c),
         author,
-        author,
+        displayName,
         msg
     )
 end
@@ -855,6 +891,7 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
         GuildChat:RecordMessage(arg1, arg2, guid)
     elseif event == 'GUILD_ROSTER_UPDATE' then
         classCache = {}
+        levelCache = {}
         if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
             updateOnlineCount()
         end

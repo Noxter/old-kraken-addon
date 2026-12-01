@@ -54,6 +54,8 @@ assert(raids==#OldKraken.ActivityCatalog.raid-1 and picker.offset==0)
 assert(picker.heading.text=='Оберіть рейд')
 picker.cards[1].scripts.OnClick(picker.cards[1])
 assert(picker:IsShown() and ui.minBox:GetText()=='60' and ui.maxLevelBox:GetText()=='60')
+for _,card in ipairs(picker.cards) do if type(card.entry)=='table' and card.entry.value=='ubrs' then card.scripts.OnClick(card) end end
+assert(ui.minBox:GetText()=='58' and ui.maxLevelBox:GetText()=='60' and ui.maxBox:GetText()=='10')
 selectDropdown(ui.categoryButton,'quest')
 assert(not picker:IsShown())
 selectDropdown(ui.categoryButton,'dungeon')

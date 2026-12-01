@@ -117,7 +117,7 @@ WhatsNew.lua
 | Гільдійський чат | `realm..'\001'..guild` (**спільний на гільдію**) | `DB.guildChat.guilds[key].entries` |
 | Налаштування | — | `DB.settings.*` |
 
-**Важливо:** `Workshop`, `WorkshopRecipes`, `WorkshopSync`, `WorkshopOrders` пишуть в **той самий** `workshop.guilds[key]` — це один спільний скоуп. Додаючи поле, використовуй унікальний префікс (наявні серед інших: `records`, `recipes`, `recipeTombstones`, `recipeSources`, `order*`, `pending*`, `migrationConflicts`, `legacyMigrations`, `orderDrafts`), щоб не зіткнутися.
+**Важливо:** `Workshop`, `WorkshopRecipes`, `WorkshopSync`, `WorkshopOrders` пишуть в **той самий** `workshop.guilds[key]` — це один спільний скоуп. Додаючи поле, використовуй унікальний префікс (наявні серед інших: `records`, `recipes`, `recipeTombstones`, `recipeSources`, `order*`, `pending*`, `orderDrafts`), щоб не зіткнутися.
 
 ### Ключі `DB.settings`
 
@@ -139,8 +139,8 @@ WhatsNew.lua
   `MAX_GROUPS = 100`, ролі тільки з API, LFG-probe read-only.
 - **§8 Guild Events** — релейні копії display-only, змінює лише власник,
   ≤ 100 живих подій.
-- **§9 Майстерня** — спільний скоуп `workshop.guilds[realm\001guild]`, міграція
-  ручна (`/okr workshop migrate`), `WOACT`/`WOPAYR` — свідомі no-op,
+- **§9 Майстерня** — спільний скоуп `workshop.guilds[realm\001guild]`,
+  `WOACT`/`WOPAYR` — свідомі no-op,
   `WorkshopDeliveries` — пасивний хук.
 - **§10 Ростер / Minimap / UIHub / ActivityCatalog** — сортування за локацією
   регістронезалежне, кнопки «Оновити» немає (`/okr refresh`), сторінки

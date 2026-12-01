@@ -1647,7 +1647,7 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         assert(rv.detailInfo:GetText():find('Майстри: 2', 1, true))
         assert(not rv.whisper:IsShown(), 'selectedRecipeMaster (Carol Mon) must reset after tombstone removes master')
 
-        -- 6. Guild scope migration / index reset via WORKSHOP_SCOPE_MIGRATED -> UI must not fallback-scan while index rebuilds, then recovers
+        -- 6. Snapshot import / index reset -> UI must not fallback-scan while index rebuilds, then recovers
         OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
             { recipe = 2002, item = 99002, profession = 164, seen = 1700000030, name = 'BS Axe', product = 'BS Axe' }
         }, false, true)
