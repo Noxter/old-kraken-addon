@@ -383,6 +383,7 @@ local MAX_ASSISTANT_SEEN = 500
 local ASSISTANT_SEEN_TTL = 86400
 local CEVACT_WINDOW = 10
 local CEVACT_MAX_PER_WINDOW = 10
+local REANNOUNCE_DELAY = 300
 
 local function nextRequestID()
     actSeq = actSeq + 1
@@ -423,6 +424,31 @@ end
 
 local function canManageSignups(e, actor)
     return canEditDescription(e, actor)
+end
+
+local function canReannounce(e, actor)
+    return canEditDescription(e, actor)
+        and type(e.when) == 'number' and e.when > GetServerTime()
+end
+
+local function sendGuildAnnouncement(title, when, size)
+    if type(IsInGuild) ~= 'function' or not IsInGuild() then
+        return false, 'no_guild'
+    end
+    local sendChat = (type(SendChatMessage) == 'function' and SendChatMessage)
+        or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
+    if not sendChat then
+        return false, 'no_api'
+    end
+    local cleanTitle = (tostring(title or ''):match('^%s*(.-)%s*$') or '')
+    local maxSize = tonumber(size)
+    local sizePart = (maxSize and maxSize > 0) and (' (' .. maxSize .. T(' місць)')) or ''
+    local msg = (T('[Old Kraken] Івент: ') .. cleanTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+    local sent, err = pcall(sendChat, msg, 'GUILD')
+    if not sent then
+        return false, tostring(err)
+    end
+    return true
 end
 
 local function applyDescription(e, key, newDesc)
@@ -809,6 +835,36 @@ function Events:RequestAssistantDecision(key, name, status)
     return comm:SendProtocol('CEVACT', payload) == true
 end
 
+function Events:GetReannounceRemaining(key)
+    if not active or not storage or type(key) ~= 'string' or key == '' then return 0 end
+    if type(storage.lastReannounce) ~= 'table' then return 0 end
+    local last = tonumber(storage.lastReannounce[key])
+    local now = GetServerTime()
+    if not last or last > now + REANNOUNCE_DELAY or last + REANNOUNCE_DELAY <= now then
+        storage.lastReannounce[key] = nil
+        return 0
+    end
+    return math.max(0, math.ceil(last + REANNOUNCE_DELAY - now))
+end
+
+function Events:Reannounce(key)
+    local e = events[key]
+    if not active or not storage or not canReannounce(e, identity) then
+        return false, 'forbidden', 0
+    end
+    local remaining = self:GetReannounceRemaining(key)
+    if remaining > 0 then
+        return false, 'cooldown', remaining
+    end
+    local ok, err = sendGuildAnnouncement(e.title, e.when, e.size)
+    if not ok then
+        return false, err or 'chat_failed', 0
+    end
+    if type(storage.lastReannounce) ~= 'table' then storage.lastReannounce = {} end
+    storage.lastReannounce[key] = GetServerTime()
+    return true, nil, REANNOUNCE_DELAY
+end
+
 local function restoreAssistants(dst, src)
     local out = {}
     if type(src.assistants) == 'table' then
@@ -847,7 +903,16 @@ local function connect()
     active,identity,profile,storage=true,name,key,root.guildCalendarV1[key]
     if type(storage.cancelledSeen)~='table' then storage.cancelledSeen={} end
     if type(storage.relays)~='table' then storage.relays={} end
+    if type(storage.lastReannounce)~='table' then storage.lastReannounce={} end
     for k,expiry in pairs(storage.cancelledSeen) do if type(expiry)~='number' or expiry<GetServerTime() then storage.cancelledSeen[k]=nil end end
+    do
+        local now = GetServerTime()
+        for k, ts in pairs(storage.lastReannounce) do
+            if type(k) ~= 'string' or type(ts) ~= 'number' or ts > now + REANNOUNCE_DELAY or ts + REANNOUNCE_DELAY <= now then
+                storage.lastReannounce[k] = nil
+            end
+        end
+    end
     events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}
     actRate = {}
     assistantSeen = {}
@@ -1358,6 +1423,7 @@ refresh=function()
             window.editDesc:SetShown(isAssistant)
             window.editDesc:SetEnabled(isAssistant and ownerOnline)
         end
+        if window.UpdateReannounceControl then window.UpdateReannounceControl() end
         window.roleSelector:Update()
         local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
         window.join:SetShown(canJoin)
@@ -1394,7 +1460,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(false) end
         window.detailsContent:SetHeight(250)
@@ -1634,7 +1700,7 @@ local function createWindow(parent)
     f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 450 + shift - 12, -103)
     f.detailPanel:SetSize(detailsWidth + 24, embedded and 504 or 428)
 
-    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth,embedded and 432 or 320)
+    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth,embedded and 394 or 320)
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
     f.detailsContent=CreateFrame('Frame',nil,scroll); f.detailsContent:SetSize(detailsWidth,250); scroll:SetScrollChild(f.detailsContent); f.signupRows={}
     f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
@@ -1683,6 +1749,58 @@ local function createWindow(parent)
     f.leaveY = embedded and -562 or -395
     f.leave=action(f,T('Виписатися'),f.leaveBaseX+140,f.leaveY,116,function() if selected then Events:Signup(selected,'leave') end end,nil,{rounded=true,height=34})
     f.cancel=action(f,T('Скасувати подію'),450+shift+262,embedded and -562 or -395,138,function() if selected then Events:Cancel(selected) end end,'danger',{rounded=true,height=34})
+    local reannounceElapsed = 0
+    local function onReannounceUpdate(self, elapsed)
+        reannounceElapsed = reannounceElapsed + (elapsed or 0)
+        if reannounceElapsed < 0.5 then return end
+        reannounceElapsed = 0
+        if f.UpdateReannounceControl then f.UpdateReannounceControl() end
+    end
+    f.reannounce=action(f,T('Реанонс'),450+shift,embedded and -522 or -434,160,function()
+        if not selected then return end
+        local ok, reason, seconds = Events:Reannounce(selected)
+        if ok then
+            chatInfo(T('Old Kraken: анонс події надіслано в чат гільдії.'))
+        elseif reason == 'cooldown' then
+            chatError(string.format(T('Old Kraken: зачекайте %02d:%02d перед повторним анонсом.'), math.floor((seconds or 0) / 60), (seconds or 0) % 60))
+        else
+            chatError(T('Old Kraken: не вдалося надіслати реанонс; перевірте права, час події та чи автор онлайн.'))
+        end
+        if f.UpdateReannounceControl then f.UpdateReannounceControl() end
+    end,nil,{rounded=true,height=32})
+    f.reannounce:SetScript('OnEnter',function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self,'ANCHOR_TOP')
+            GameTooltip:SetText(T('Повторно опублікувати анонс події в чат гільдії. Інтервал — 5 хвилин.'))
+            GameTooltip:Show()
+        end
+    end)
+    f.reannounce:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+    f.reannounce:Hide()
+    function f.UpdateReannounceControl()
+        local e = selected and events[selected]
+        local canShow = active and not f.creationMode and type(e) == 'table' and not e.cancelled and not e.relayed
+            and (e.owner == identity or (type(e.assistants) == 'table' and e.assistants[identity] == true))
+        f.reannounce:SetShown(canShow)
+        if not canShow then
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', nil)
+            return
+        end
+        local rem = Events:GetReannounceRemaining(selected)
+        if rem > 0 then
+            f.reannounce:SetText(string.format(T('Анонс через %02d:%02d'), math.floor(rem / 60), rem % 60))
+            f.reannounce:SetEnabled(false)
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', onReannounceUpdate)
+        else
+            f.reannounce:SetText(T('Реанонс'))
+            local inGuild = type(IsInGuild) == 'function' and IsInGuild()
+            f.reannounce:SetEnabled(inGuild and canReannounce(e, identity))
+            reannounceElapsed = 0
+            f.reannounce:SetScript('OnUpdate', nil)
+        end
+    end
     f.inviteAll=action(f,T('Запросити всіх у рейд'),450+shift+detailsWidth-180,-47,180,function() if selected then Events:InviteAll(selected) end end,'primary',{rounded=true,height=32})
     f.inviteAll:Hide()
     f.editBaseX = 450 + shift + detailsWidth - 110
@@ -1790,7 +1908,7 @@ local function createWindow(parent)
         end
     end
     astPanel:Hide()
-    f:HookScript('OnHide', function() astPanel:Hide() end)
+    f:HookScript('OnHide', function() astPanel:Hide(); if f.reannounce then f.reannounce:SetScript('OnUpdate', nil) end end)
     f.assistantsPanel = astPanel
 
     -- =========================================================================
@@ -2241,16 +2359,13 @@ local function createWindow(parent)
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
         if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
-                local sendChat = (type(SendChatMessage) == 'function' and SendChatMessage)
-                    or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
-                local maxSize = tonumber(f.size:GetText())
-                local sizePart = (maxSize and maxSize > 0) and (' (' .. maxSize .. T(' місць)')) or ''
-                local msg = (T('[Old Kraken] Івент: ') .. eventTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
-                if sendChat then
-                    local sent, err = pcall(sendChat, msg, 'GUILD')
-                    if not sent then chatError(T('|cffff5555Old Kraken|r: не вдалося надіслати анонс у гільд-чат: ') .. tostring(err)) end
-                else
-                    chatError(T('|cffff5555Old Kraken|r: API відправки в гільд-чат недоступне.'))
+                local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText())
+                if not sent then
+                    if err == 'no_api' then
+                        chatError(T('|cffff5555Old Kraken|r: API відправки в гільд-чат недоступне.'))
+                    else
+                        chatError(T('|cffff5555Old Kraken|r: не вдалося надіслати анонс у гільд-чат: ') .. tostring(err))
+                    end
                 end
             end
             resetDraft(); refresh()
@@ -2273,7 +2388,7 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel}
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel}
     f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
     f:HookScript('OnShow',refresh)
     f:Hide(); return f
