@@ -57,6 +57,7 @@ lua.execute('''
         function w:SetJustifyV() end
         function w:SetWordWrap() end
         function w:SetTexture(p) self.texture = p end
+        function w:Raise() self.raiseCalls = (self.raiseCalls or 0) + 1 end
         function w:CreateFontString()
             local fs = makeWidget()
             w.children[#w.children + 1] = fs
@@ -92,7 +93,7 @@ lua.execute('''
         rosterTabState = 'history'
     end
     OldKraken = {
-        version = '0.5.11',
+        version = '0.5.12-alpha.1',
         DB = { settings = { language = 'ukUA' } },
         UIStyle = {
             Colors = {
@@ -174,61 +175,64 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.12-alpha.1')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
-    -- 4. Force show (/okr new) still opens after version was marked seen
+    -- 4. Force show (/okr new) still opens after version was marked seen and raises the frame
+    local prevRaise = OldKrakenWhatsNewFrame.raiseCalls or 0
     assert(wn:Show(true) == true)
     assert(OldKrakenWhatsNewFrame:IsShown() == true)
+    assert(OldKrakenWhatsNewFrame.raiseCalls == prevRaise + 1, 'Show() must raise OldKrakenWhatsNewFrame')
 
     -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Мейн і твінки',
-            desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
-            enTitle = 'Main & Alts',
-            enDesc = 'Link account characters in settings, share automatically in guild, and view cards in profiles.',
-            tab = 'settings',
-        },
-        {
-            title = 'Асистенти подій',
-            desc = 'Делегування прав модерації учасникам: підтвердження, відхилення та ротація заявок.',
-            enTitle = 'Event Assistants',
-            enDesc = 'Delegate moderation rights to members: confirm, decline, and rotate signups.',
+            title = 'Нова форма подій',
+            desc = 'Швидкий вибір дати й часу, шаблони «Збору гільдії», відлік до старту та дублювання.',
+            enTitle = 'New Event Form',
+            enDesc = 'Quick date and time presets, Guild Gathering templates, countdowns, and duplication.',
             tab = 'events',
         },
         {
-            title = 'Редагування й реанонс',
-            desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
-            enTitle = 'Edit & Reannounce',
-            enDesc = 'Update event time, format, or notes while keeping signups, plus a reannounce button.',
+            title = 'Статуси участі й нотатки',
+            desc = 'Позначки «Йду», «Можливо» чи «Спізнюсь», нотатки до 40 байтів, авто-резерв і фільтр ролей.',
+            enTitle = 'Attendance & Notes',
+            enDesc = 'Going, Maybe, and Late statuses, notes up to 40 bytes, auto-reserve, and role filtering.',
         },
         {
-            title = 'UBRS і чат гільдії',
-            desc = 'Верхній Чорногірський шпиль у рейдах та показ рівня автора поруч із ніком у чаті.',
-            enTitle = 'UBRS & Guild Chat',
-            enDesc = 'Upper Blackrock Spire moved to raids and author level shown next to names in chat.',
-            tab = 'chat',
+            title = 'PvP та пошук активностей',
+            desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
+            enTitle = 'PvP & Activity Picker',
+            enDesc = 'New PvP category (AV, WSG, AB, World PvP) with custom art and level-based dungeon filtering.',
+            tab = 'groups',
         },
         {
-            title = 'Посилання на предмети',
-            desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
-            enTitle = 'Item Link Translation',
-            enDesc = 'Item name translation setting works reliably with chat history and Chattynator.',
+            title = 'Майстерня і замовлення',
+            desc = "Оновлений вбудований режим замовлень і прев'ю, кешування рецептів та зручніший пошук.",
+            enTitle = 'Workshop & Orders',
+            enDesc = 'Updated embedded orders and preview mode, recipe caching, and smoother search.',
+            tab = 'workshop',
         },
         {
-            title = 'Швидша синхронізація',
-            desc = 'Прискорене оновлення подій після входу, компактніший мережевий трафік і захист від secret-рядків.',
-            enTitle = 'Faster Sync & Stability',
-            enDesc = 'Faster event sync after login, leaner guild traffic, and protection against secret chat strings.',
+            title = 'Ростер і профілі альтів',
+            desc = 'Виправлено кліки по альтах у ростері та стабільнішу роботу вбудованих карток гравців.',
+            enTitle = 'Roster & Alt Profiles',
+            enDesc = 'Fixed alt clicks in the roster and improved stability of embedded player cards.',
+            tab = 'roster',
+        },
+        {
+            title = 'Прокрутка, скролбари й підказки',
+            desc = 'Виправлено бігунки скролбарів, прокрутку історії колесом миші та підказки в полях вводу.',
+            enTitle = 'Scrolling, Scrollbars & Hints',
+            enDesc = 'Fixed scrollbar thumbs, mouse-wheel history scrolling, and input field hints.',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.11 cards')
+    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.12-alpha.1 cards')
     local stale = {
-        'Історія подій гільдії', 'Вікно «Що нового»', 'Сторінка довідки',
-        'Швидкий доступ', 'Нові перемикачі',
+        'Мейн і твінки', 'Асистенти подій', 'Редагування й реанонс',
+        'UBRS і чат гільдії', 'Посилання на предмети', 'Швидша синхронізація',
     }
     for i, card in ipairs(cards) do
         assert(card.title == expected[i].title, 'unexpected card title at ' .. i)
@@ -251,7 +255,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'settings', 'events', 'chat' }
+    local expectedTabs = { 'events', 'groups', 'workshop', 'roster' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -311,7 +315,7 @@ lua.execute('''
     end
 
     -- Repeated transitions do not create duplicate cards or registrations.
-    for _, idx in ipairs({ 1, 2, 3, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    for _, idx in ipairs({ 1, 2, 3, 4, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
     local openCount = 0
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openCount = openCount + 1 end
@@ -333,7 +337,7 @@ lua.execute('''
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
     assert(specialCount('OldKrakenWhatsNewFrame') == 1)
     local pageIndex = click(openButtons[1])
-    assert(shownPages[pageIndex] == 'settings')
+    assert(shownPages[pageIndex] == 'events')
     assert(hubCreated == 1, 'a pre-existing UIHub must not be recreated')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
@@ -345,8 +349,8 @@ lua.execute('''
     local savedTimer = C_Timer
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
-    local noTimerPage = click(openButtons[3])
-    assert(shownPages[noTimerPage] == 'chat')
+    local noTimerPage = click(openButtons[4])
+    assert(shownPages[noTimerPage] == 'roster')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
     assert(not OldKraken.UIHub.frame:IsShown())
@@ -361,7 +365,7 @@ lua.execute('''
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
     assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.11')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.12-alpha.1')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
 

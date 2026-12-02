@@ -8,37 +8,38 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Мейн і твінки',
-        desc = "Зв'язування персонажів акаунта у налаштуваннях, автоматичний обмін у гільдії та картки в профілі.",
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'settings',
-    },
-    {
-        title = 'Асистенти подій',
-        desc = 'Делегування прав модерації учасникам: підтвердження, відхилення та ротація заявок.',
-        icon = 'Interface\\Icons\\INV_Shield_06',
+        title = 'Нова форма подій',
+        desc = 'Швидкий вибір дати й часу, шаблони «Збору гільдії», відлік до старту та дублювання.',
+        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
         tab = 'events',
     },
     {
-        title = 'Редагування й реанонс',
-        desc = 'Зміна опису, часу чи формату подій зі збереженням заявок і кнопка повторного анонсу.',
+        title = 'Статуси участі й нотатки',
+        desc = 'Позначки «Йду», «Можливо» чи «Спізнюсь», нотатки до 40 байтів, авто-резерв і фільтр ролей.',
         icon = 'Interface\\Icons\\INV_Letter_15',
     },
     {
-        title = 'UBRS і чат гільдії',
-        desc = 'Верхній Чорногірський шпиль у рейдах та показ рівня автора поруч із ніком у чаті.',
-        icon = 'Interface\\Icons\\INV_Misc_Head_Dragon_01',
-        tab = 'chat',
+        title = 'PvP та пошук активностей',
+        desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
+        icon = 'Interface\\Icons\\INV_Shield_06',
+        tab = 'groups',
     },
     {
-        title = 'Посилання на предмети',
-        desc = 'Налаштування перекладу назв предметів працює стабільно з історією чату та Chattynator.',
+        title = 'Майстерня і замовлення',
+        desc = 'Оновлений вбудований режим замовлень і прев\'ю, кешування рецептів та зручніший пошук.',
         icon = 'Interface\\Icons\\INV_Misc_Gear_01',
+        tab = 'workshop',
     },
     {
-        title = 'Швидша синхронізація',
-        desc = 'Прискорене оновлення подій після входу, компактніший мережевий трафік і захист від secret-рядків.',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
+        title = 'Ростер і профілі альтів',
+        desc = 'Виправлено кліки по альтах у ростері та стабільнішу роботу вбудованих карток гравців.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+        tab = 'roster',
+    },
+    {
+        title = 'Прокрутка, скролбари й підказки',
+        desc = 'Виправлено бігунки скролбарів, прокрутку історії колесом миші та підказки в полях вводу.',
+        icon = 'Interface\\Icons\\INV_Misc_Map_01',
     },
 }
 
@@ -269,6 +270,7 @@ function WhatsNew:Show(force)
         titleText:SetText(string.format(T('Оновлення Old Kraken %s'), ver))
     end
     f:Show()
+    if type(f.Raise) == 'function' then f:Raise() end
     return true
 end
 
