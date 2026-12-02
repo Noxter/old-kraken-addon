@@ -28,17 +28,16 @@
 
 ---
 
-## 2. Три робочі копії одного репо (перевіряй, де ти)
+## 2. Гілки репозиторію (перевіряй, де ти)
 
-`https://github.com/Noxter/old-kraken-addon.git` має щонайменше три checkout-и на цій машині:
+Репозиторій `https://github.com/Noxter/old-kraken-addon.git` використовує такі основні гілки:
 
-| Шлях | Гілка / стан | Призначення |
-|---|---|---|
-| `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.12`)** |
-| `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.12`)** |
-| `~/Projects/copilot-worktrees/old-kraken-addon/copilot-prewarm-fluffy-winner` | detached worktree | службовий |
+| Гілка | Призначення |
+|---|---|
+| `alpha` | **актуальна розробка** (також може бути розгорнута в окремій робочій копії / worktree) |
+| `main` | **релізна гілка** (`0.5.12`) |
 
-**Перед початком роботи завжди:** `git status -sb` + `git log --oneline -1` у `old-kraken-alpha`. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
+**Перед початком роботи завжди:** перевіряй `git status -sb` + `git log --oneline -1` у поточній робочій копії. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
 
 ---
 
