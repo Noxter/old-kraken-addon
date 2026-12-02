@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-24 Lua-файли. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
+25 Lua-файлів. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
 
 ---
 
@@ -89,9 +89,9 @@ WhatsNew.lua
 
 `## SavedVariables: OldKrakenDB` — один глобальний SavedVariables, `OldKraken.DB` — живий хендл.
 
-**`SCHEMA_VERSION = 4`** у `Database.lua`.
+**`SCHEMA_VERSION = 5`** у `Database.lua`.
 
-Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4:
+Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5:
 
 | Порог | Що додає |
 |---|---|
@@ -99,6 +99,7 @@ WhatsNew.lua
 | `< 2` | `groupFinder` |
 | `< 3` | `workshop` |
 | `< 4` | `guildChat` |
+| `< 5` | `roster.altLinks` та секції альтів |
 
 Правила:
 - **Ніколи не видаляй і не перейменовуй поля** в міграціях — «Schema migrations must preserve existing SavedVariables wherever possible». Додавай `EnsureTable` для нової секції + новий `schemaVersion`.
@@ -121,7 +122,7 @@ WhatsNew.lua
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 

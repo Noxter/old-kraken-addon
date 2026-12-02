@@ -51,3 +51,24 @@
   - перевіряє повний цикл `WorkshopSync` (`WRQ → WRIDX → WRGET → WRPAGE`) включно з імпортом рецепта в store отримувача, а також окремо `WHISPER` для `alpha ↔ alpha`.
 - `test_workshop_orders_compat.py`:
   - ізолює `encode()`/`decode()` і handler `WorkshopOrders` на реальних файлах `v0.4.0`, `0.5.7` і `alpha` (зі stub-транспортом замість повного `Communication`), включно з `rewardSilver = 0` та `50`.
+
+---
+
+## 5. Compatibility Gate (`OKP^GATE^`) та режим очікування `0.5.12`
+
+Починаючи з `0.5.12` у `Communication.lua` та `UIHub.lua` закладено механізм керованого оновлення клієнтів:
+
+- **Стан у `0.5.12` (режим очікування):**
+  - `COMPATIBILITY_GATE_ENABLED = false`
+  - `MIN_SUPPORTED_VERSION = nil`
+  - `GATE_RECEIVER_ENABLED = true`
+  - `0.5.12` **не розсилає** `OKP^GATE^` і **не блокує жодну попередню версію** (`GetCompatibilityGateState()` за `COMPATIBILITY_GATE_ENABLED ~= true` завжди повертає `{blocked = false}`, ігноруючи будь-які локальні чи збережені віддалені політики).
+- **Формат та авторизація (`OKP^GATE^<senderVersion>^<minSupported>`):**
+  - Приймається лише в каналі `GUILD` (`WHISPER` відхиляється); лічильник трафіку — `OKP_GATE`.
+  - Відправник повинен мати підтверджений `OKP^HERE^` presence у поточній гільдії з точним збігом `rosterVersions[key] == senderVersion`, стабільну версію (`IsStableVersion`), вищу за локальну, та ранг у гільдії `rankIndex <= 1` (`0` = GM, `1` = офіцер; підтверджено в WoW Forever `1.60.1`).
+  - `minSupported` має бути стабільною версією `<= senderVersion`.
+  - Пріоритет повноважень: GM (`rankIndex = 0`) може встановлювати, підвищувати, знижувати або знімати політику (включно з перевизначенням політики офіцера); офіцер (`rankIndex = 1`) не може знизити поточну політику або перевизначити політику GM.
+- **Життєвий цикл у активному режимі (`COMPATIBILITY_GATE_ENABLED = true` у майбутніх релізах):**
+  - Політика зберігається у `DB.settings.compatibilityGates[realm\001guild]` з TTL `14` днів (`GATE_POLICY_TTL`).
+  - При кожному зверненні `GetCompatibilityGateState()` перевіряє `IsStoredGateAuthorStillAuthorized()` за завантаженим ростером (якщо автор вийшов із гільдії або втратив потрібний ранг — політика знімається fail-open; до завантаження ростера збережена політика тимчасово лишається чинною до TTL).
+  - При оновленні клієнта до `localVersion >= minVersion` збережена політика очищується автоматично.

@@ -318,10 +318,71 @@ lua_hotfix.execute('''
     assert(comm:GetNewestKnownVersion() == '0.5.11', '0.5.11 must be newer than 0.5.10.1')
 ''')
 
-# 12. Passive Remote Compatibility Gate (OKP^GATE^): auth, conflicts, guild scope, TTL, auto-clear, fail-safe
+# 12a. Standby mode (0.5.12): COMPATIBILITY_GATE_ENABLED = false never blocks any local version string (0.5.8..0.5.12)
+for standby_ver in ('0.5.8', '0.5.9', '0.5.10', '0.5.10.1', '0.5.11', '0.5.12'):
+    lua_standby = make_runtime(standby_ver)
+    lua_standby.execute('''
+        local comm, hub = OldKraken.Communication, OldKraken.UIHub
+        assert(comm.COMPATIBILITY_GATE_ENABLED == false)
+        assert(comm.MIN_SUPPORTED_VERSION == nil)
+
+        local rosterCalls = 0
+        local roster = {
+            { name = 'Member-Forever', rank = 2 },
+            { name = 'Officer-Forever', rank = 1 },
+            { name = 'Leader-Forever', rank = 0 },
+        }
+        function GetNumGuildMembers() return #roster end
+        function GetGuildRosterInfo(i)
+            rosterCalls = rosterCalls + 1
+            local r = roster[i]
+            if not r then return nil end
+            return r.name, 'Rank', r.rank
+        end
+
+        -- 0.5.12 must not broadcast OKP^GATE^
+        comm.queue = {}
+        comm:OnAddonMessage(comm.PREFIX, 'OKP^QUERY', 'GUILD', 'Member-Forever')
+        for _, item in ipairs(comm.queue) do
+            assert(not (type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^'), 'Standby mode must not send OKP^GATE^')
+        end
+
+        -- Pre-existing stored policy in SavedVariables must not block
+        OldKraken.DB.settings.compatibilityGates = {
+            ['Forever\\001Old Kraken'] = { minVersion = '0.5.13', sender = 'Leader-Forever', senderRank = 0, senderVersion = '0.5.13', updatedAt = GetServerTime() }
+        }
+        assert(not comm:GetCompatibilityGateState().blocked, 'Pre-existing stored policy must not block in standby mode')
+        assert(rosterCalls == 0, 'Standby GetCompatibilityGateState must not scan Guild Roster')
+
+        -- Valid OKP^GATE^ from officer and GM must not block UI in standby mode
+        local page = hub:ShowPage('settings')
+        assert(page:IsShown() and not hub.gateOverlay:IsShown())
+        comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.13', 'GUILD', 'Officer-Forever')
+        comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'GUILD', 'Officer-Forever')
+        comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Leader-Forever')
+        comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.14', 'GUILD', 'Leader-Forever')
+        assert(not comm:GetCompatibilityGateState().blocked, 'Valid OKP^GATE^ from officer/GM must not block in standby mode')
+        assert(page:IsShown() and not hub.gateOverlay:IsShown())
+
+        -- Simulate /reload (re-initialize DB + re-open Hub) with stored policy -> still unblocked
+        OldKraken.Database.Initialize()
+        assert(not comm:GetCompatibilityGateState().blocked, 'Reload with stored policy must not block in standby mode')
+
+        -- Temporary unavailable Guild Roster, author demotion, and author removal -> still unblocked
+        function GetNumGuildMembers() return 0 end
+        assert(not comm:GetCompatibilityGateState().blocked)
+        function GetNumGuildMembers() return #roster end
+        roster[3].rank = 2
+        assert(not comm:GetCompatibilityGateState().blocked)
+        table.remove(roster, 3)
+        assert(not comm:GetCompatibilityGateState().blocked)
+    ''')
+
+# 12b. Active mode (future release, COMPATIBILITY_GATE_ENABLED = true): auth, conflicts, guild scope, TTL, auto-clear, fail-safe
 lua_remote_gate = make_runtime('0.5.12')
 lua_remote_gate.execute('''
     local comm, hub = OldKraken.Communication, OldKraken.UIHub
+    comm.COMPATIBILITY_GATE_ENABLED = true
     local now = 1700000000
     local guildName = 'Old Kraken'
     local roster = {

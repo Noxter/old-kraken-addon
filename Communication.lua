@@ -887,8 +887,11 @@ end
 
 function Communication:GetCompatibilityGateState()
     local localVersion = self:GetLocalVersion()
+    if self.COMPATIBILITY_GATE_ENABLED ~= true then
+        return {blocked = false, localVersion = localVersion, minVersion = nil}
+    end
     local minVersion = nil
-    if self.COMPATIBILITY_GATE_ENABLED == true and type(self.MIN_SUPPORTED_VERSION) == 'string' and self.MIN_SUPPORTED_VERSION ~= '' then
+    if type(self.MIN_SUPPORTED_VERSION) == 'string' and self.MIN_SUPPORTED_VERSION ~= '' then
         if VersionParts(self.MIN_SUPPORTED_VERSION) then
             minVersion = self.MIN_SUPPORTED_VERSION
         end

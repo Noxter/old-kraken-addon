@@ -94,7 +94,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>` — розбираються через `strsplit("^")`.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.12` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
 
 ### Ідентичність — найризикованіше місце
 
@@ -206,10 +206,10 @@
 
 ### ActivityCatalog (`ActivityCatalog.lua`, 120 рядків)
 
-Єдине джерело істини для назв і арту підземель/рейдів.
+Єдине джерело істини для назв і арту підземель/рейдів/PvP-активностей.
 
-- 37 підземель + порожній варіант «Усі / не вибрано»; 3 рейди (`barrowdeeps`, `hyjalsummit`, `onyxia`), усі `min=max=60`.
-- `SetArtwork(texture, activity)`: рейди — з `Media/Raids/<Name>.tga`; решта — за fileID з fallback `7963779`. Для fileID ≥ 7000000 інший `SetTexCoord`.
+- 36 підземель + порожній варіант; 4 рейди (`barrowdeeps`, `hyjalsummit`, `onyxia`, `ubrs`) + порожній варіант; 4 PvP-активності (`av`, `wsg`, `ab`, `wpvp`) + порожній варіант.
+- `SetArtwork(texture, activity)`: рейди — з `Media/Raids/<Name>.tga`, PvP — з `Media/PvP/<Name>.tga`; решта — за fileID з fallback `7963779`. Для fileID ≥ 7000000 інший `SetTexCoord`.
 - `validActivity` у `GuildEvents` **виводиться з каталогу** — додаючи активність, онови лише каталог + (за потреби) мапінг арту.
 
 ### ItemLinkLocale (`ItemLinkLocale.lua`)
@@ -255,6 +255,7 @@ GUILD_EVENTS_CHANGED            GUILD_EVENTS_NEW              GUILD_EVENTS_NEW_S
 GUILD_EVENTS_CANCELLED          GUILD_EVENTS_ALERT_SETTING    ROSTER_ADDON_CHANGED
 WORKSHOP_INDEX_CHANGED        WORKSHOP_ITEM_DATA_CHANGED    WORKSHOP_ORDER_NOTICE
 WORKSHOP_PROFESSIONS_CHANGED    WORKSHOP_RECIPES_CHANGED      WORKSHOP_ALERT_SETTING
+VERSION_STATUS_CHANGED          VERSION_SETTING_CHANGED       COMPATIBILITY_GATE_CHANGED
 MINIMAP_BUTTON_SETTING          COMMUNICATION_SEND_FAILED     INITIALIZED
 ```
 
@@ -271,7 +272,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **77 файлів** `tests/test_*.py`.
+- **79 файлів** `tests/test_*.py`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.
