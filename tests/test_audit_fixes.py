@@ -784,13 +784,14 @@ def run_task3_4_5_guild_events():
         -- Simulate keyboard typing (bypassing SetText hook, triggering OnTextChanged directly)
         page.title._text = 'Custom Guild Raid'
         page.title:GetScript('OnTextChanged')(page.title)
-        -- Trigger syncAutoTitle via noLocationButton
-        page.noLocationButton:GetScript('OnClick')(page.noLocationButton)
+        -- Trigger syncAutoTitle via the 'No specific location' tile (cards[1])
+        local noLocCard = page.activityCards and page.activityCards.cards[1]
+        noLocCard:GetScript('OnClick')(noLocCard)
         assert(page.title:GetText() == 'Custom Guild Raid', 'Manual title must not be overwritten on activity change')
         -- Clear field via keyboard and trigger OnTextChanged
         page.title._text = ''
         page.title:GetScript('OnTextChanged')(page.title)
-        page.noLocationButton:GetScript('OnClick')(page.noLocationButton)
+        noLocCard:GetScript('OnClick')(noLocCard)
         assert(page.title:GetText() ~= '', 'Clearing manual title must allow auto-title to resume')
         -- Simulate submit reset and re-opening creation mode
         page.title._text = 'Old Custom Event'

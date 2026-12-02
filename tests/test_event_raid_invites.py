@@ -50,7 +50,7 @@ ui:SetCreationMode(true); for _,card in ipairs(ui.activityCards.cards) do if typ
 assert(ui.title:GetText()=='Лігво Оніксії (Ony)')
 selectOption(ui.kindMenu,'dungeon')
 ui:SetCreationMode(true)
-assert(ui.activityCards:IsShown() and #ui.activityCards.cards==#OldKraken.ActivityCatalog.dungeon-1)
+assert(ui.activityCards:IsShown() and #ui.activityCards.cards==#OldKraken.ActivityCatalog.dungeon)
 ui.activityCards.scripts.OnMouseWheel(ui.activityCards,-1)
 assert(ui.activityCards.offset==70)
 for _,card in ipairs(ui.activityCards.cards) do if type(card.entry)=='table' and card.entry.value=='wc' then card.scripts.OnClick(card) end end
@@ -59,7 +59,7 @@ local allocated=#createdFrames
 selectOption(ui.kindMenu,'raid')
 ui:SetCreationMode(true)
 local shown=0
-for _,card in ipairs(ui.activityCards.cards) do if card:IsShown() and card.entry then shown=shown+1 end end
+for _,card in ipairs(ui.activityCards.cards) do if card:IsShown() and card.entry and not card.entry.isAny then shown=shown+1 end end
 assert(shown==#OldKraken.ActivityCatalog.raid-1 and #createdFrames==allocated)
 for _,card in ipairs(ui.activityCards.cards) do if type(card.entry)=='table' and card.entry.value=='onyxia' then card.scripts.OnClick(card) end end
 assert(events:Create(ui.title:GetText(),'',GetServerTime()+3600,'raid',40,'onyxia'))
@@ -81,7 +81,7 @@ for _,row in ipairs(ui.signupRows) do
     if row:IsShown() then
         assert(e.people[row.member]=='dps')
         if row.member=='Reserve' then foundReserve=true end
-        assert(row.roleStatus.text:find(':26:26:',1,true))
+        assert(row.roleStatus.text:find(':18:18:',1,true))
     end
 end
 assert(foundReserve,'role filter must include reserve and pending applicants')

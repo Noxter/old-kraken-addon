@@ -896,6 +896,9 @@ function OldKraken.UIStyle.Chip(parent, text, options)
             for _, t in ipairs(self.fillParts or {}) do if t.Hide then t:Hide() end end
             for _, t in ipairs(self.ringParts or {}) do if t.Hide then t:Hide() end end
         end
+        function chip:SetShown(v)
+            if v then self:Show() else self:Hide() end
+        end
     else
         chip.fill = solid(chip, 'BACKGROUND', colors.button)
         chip.fill:SetAllPoints(chip)

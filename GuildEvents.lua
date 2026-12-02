@@ -23,6 +23,19 @@ local roleColors = {tank='ff66b3ff', healer='ff69dc8c', dps='ffff7a6e', flex='ff
 local statusColors = {pending='ffffc36b', accepted='ff69dc8c', reserve='ff66b3ff', rejected='ffff7a6e'}
 local statusCode = {pending='P',accepted='A',reserve='R',rejected='D'}
 local codeStatus = {P='pending',A='accepted',R='reserve',D='rejected'}
+local attCode = {going='G', maybe='M', late='L'}
+local codeAtt = {G=nil, M='maybe', L='late'}
+local function trimNote(s)
+    if type(s) ~= 'string' then return '' end
+    if type(issecretvalue) == 'function' and issecretvalue(s) then return '' end
+    s = s:match('^%s*(.-)%s*$') or ''
+    if s == '' or s:find('[%z\1-\31\127]') then return '' end
+    if #s <= 40 then return s end
+    local cut = 40
+    while cut > 0 and s:byte(cut) >= 128 and s:byte(cut) <= 191 do cut = cut - 1 end
+    if cut > 0 and s:byte(cut) >= 192 then cut = cut - 1 end
+    return s:sub(1, cut)
+end
 local active, identity, profile, storage = false, nil, nil, nil
 local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty, astDirty = {}, {}, {}, {}, {}, {}, {}, {}
 local sequence, lastQuery, nextRetry, lastUiQuery = 0, 0, 0, -30
@@ -42,7 +55,7 @@ StaticPopupDialogs.OLDKRAKEN_EVENT_DELETE={
     timeout=0, whileDead=true, hideOnEscape=true, preferredIndex=3,
     OnAccept=function(_,callback) if type(callback)=='function' then callback() end end,
 }
-for _,options in ipairs({catalog.dungeon,catalog.raid,catalog.legacy and catalog.legacy.dungeon,catalog.legacy and catalog.legacy.raid}) do
+for _,options in ipairs({catalog.dungeon,catalog.raid,catalog.pvp,catalog.legacy and catalog.legacy.dungeon,catalog.legacy and catalog.legacy.raid}) do
     if options then
         for _,entry in ipairs(options) do if entry.value~='' then activityLabels[entry.value]=entry.label end end
     end
@@ -91,6 +104,9 @@ local function validID(s) return validText(s, 1, 64) and s:match('^[%w%-]+$') ~=
 local function count(t) local n=0; for _ in pairs(t) do n=n+1 end; return n end
 local function acceptedCount(e)
     local n=0; for name in pairs(e.people) do if (e.statuses[name] or 'accepted')=='accepted' then n=n+1 end end; return n
+end
+local function statusCount(e, st)
+    local n=0; for name in pairs(e.people) do if (e.statuses[name] or 'accepted')==st then n=n+1 end end; return n
 end
 local function character()
     if type(UnitName) ~= 'function' then return nil end
@@ -204,10 +220,29 @@ local function encode(e)
     f[#f+1]=e.activity or ''
     local codes={}; for _,name in ipairs(names) do codes[#codes+1]=statusCode[(e.statuses or {})[name] or 'accepted'] end
     f[#f+1]=table.concat(codes)
+    local hasAtt, attList = false, {}
+    local noteParts = {}
+    local attMap = type(e.attendance) == 'table' and e.attendance or {}
+    local noteMap = type(e.notes) == 'table' and e.notes or {}
+    for idx, name in ipairs(names) do
+        local a = attMap[name]
+        if a == 'maybe' or a == 'late' then hasAtt = true end
+        attList[idx] = attCode[a] or 'G'
+        local note = noteMap[name]
+        if type(note) == 'string' and note ~= '' then
+            noteParts[#noteParts + 1] = idx .. '\003' .. note
+        end
+    end
+    if hasAtt or #noteParts > 0 then
+        f[#f + 1] = hasAtt and table.concat(attList) or ''
+    end
+    if #noteParts > 0 then
+        f[#f + 1] = table.concat(noteParts, '\002')
+    end
     return codec._pack(f)
 end
 local function decode(sender, payload, isRelay)
-    local f = codec._unpackFields(payload, 212)
+    local f = codec._unpackFields(payload, 214)
     if not f or #f < 10 then return nil end
     local id, owner, rev, when, kind, size, cancelled, title, description, n = unpack(f,1,10)
     rev, when, size, n = tonumber(rev), tonumber(when), tonumber(size), tonumber(n)
@@ -216,23 +251,49 @@ local function decode(sender, payload, isRelay)
         or not when or when % 1 ~= 0 or when < GetServerTime()-172800 or when > GetServerTime()+31622400
         or not kinds[kind] or not size or size % 1 ~= 0 or size < 2 or size > 40
         or (cancelled ~= '0' and cancelled ~= '1') or not validText(title,1,100)
-        or not validText(description,0,400) or not n or n % 1 ~= 0 or n < 0 or n > 100 or (#f ~= 10 + n*2 and #f ~= 11 + n*2 and #f ~= 12 + n*2) then return nil end
+        or not validText(description,0,400) or not n or n % 1 ~= 0 or n < 0 or n > 100 or (#f < 10 + n*2 or #f > 14 + n*2) then return nil end
     local activity=f[11+n*2] or ''
     if not validActivity(kind,activity) then return nil end
     local codes=f[12+n*2]
     if codes and (#codes~=n or codes:find('[^PARD]')) then return nil end
-    local people,personStatuses = {},{}
+    local attCodes = f[13 + n*2]
+    if attCodes and attCodes ~= '' and (#attCodes ~= n or attCodes:find('[^GML]')) then return nil end
+    local packedNotes = f[14 + n*2]
+    local people, personStatuses, attendance, notes = {}, {}, {}, {}
+    local orderedNames = {}
     for i=1,n do
         local name, role = f[9+i*2], f[10+i*2]
         if not validText(name,1,128) or not roles[role] or people[name] then return nil end
         people[name] = role
+        orderedNames[i] = name
         personStatuses[name]=codes and codeStatus[codes:sub(i,i)] or 'accepted'
+        if attCodes and attCodes ~= '' then
+            local a = codeAtt[attCodes:sub(i, i)]
+            if a then attendance[name] = a end
+        end
     end
-    local e={id=id,owner=owner,rev=rev,when=when,kind=kind,size=size,cancelled=cancelled=='1',title=title,description=description,people=people,statuses=personStatuses,activity=activity}
+    if type(packedNotes) == 'string' and packedNotes ~= '' then
+        for chunk in packedNotes:gmatch('[^\002]+') do
+            local idxStr, note = chunk:match('^(%d+)\003(.*)$')
+            local idx = tonumber(idxStr)
+            local name = idx and orderedNames[idx]
+            if not name or notes[name] ~= nil or not validText(note, 1, 40) then return nil end
+            notes[name] = note
+        end
+    end
+    local e={id=id,owner=owner,rev=rev,when=when,kind=kind,size=size,cancelled=cancelled=='1',title=title,description=description,people=people,statuses=personStatuses,attendance=attendance,notes=notes,activity=activity}
     if acceptedCount(e)>size then return nil end
     return e
 end
 local function fire() OldKraken:Fire('GUILD_EVENTS_CHANGED') end
+local function intentApplied(e, intent)
+    if intent.role == 'leave' then return not e.people[identity] end
+    if e.cancelled then return true end
+    if e.people[identity] ~= intent.role or e.statuses[identity] == 'rejected' then return false end
+    local curAtt = type(e.attendance) == 'table' and e.attendance[identity] or nil
+    local curNote = (type(e.notes) == 'table' and e.notes[identity]) or ''
+    return curAtt == intent.attendance and curNote == (intent.note or '')
+end
 
 local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancellationOnly)
     if not active then return end
@@ -269,9 +330,7 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
         if old.rev == e.rev then
             if encode(old) ~= payload then relayStats.rejected_direct_equivocation=relayStats.rejected_direct_equivocation+1; return end
             local intent = intents[key]
-            if intent and ((intent.role == 'leave' and not old.people[identity])
-                or (intent.role ~= 'leave' and old.people[identity] == intent.role and old.statuses[identity] ~= 'rejected')
-                or old.cancelled) then
+            if intent and intentApplied(old, intent) then
                 intents[key] = nil; save(); fire()
             end
             return
@@ -292,9 +351,7 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
     relayEvents[key], storage.relays[key] = nil, nil
 
     local intent = intents[key]
-    if intent and ((intent.role == 'leave' and not e.people[identity])
-        or (intent.role ~= 'leave' and e.people[identity] == intent.role and e.statuses[identity] ~= 'rejected')
-        or e.cancelled) then intents[key] = nil end
+    if intent and intentApplied(e, intent) then intents[key] = nil end
 
     local participant=e.people[identity] and e.statuses[identity]~='rejected'
     if not e.people[identity] and old and old.people[identity] and old.statuses[identity]~='rejected' then participant=true end
@@ -324,7 +381,7 @@ local function canDecideRole(name,role)
     local available=codec:GetGameRoles(name) or (codec.roleCapabilities and codec.roleCapabilities[name])
     return not available or role=='flex' or available[role]==true
 end
-local function updateSignup(sender, owner, id, role, version)
+local function updateSignup(sender, owner, id, role, version, att, note)
     local key = eventKey(owner,id)
     local e = events[key]
     if not e or e.owner ~= identity or e.cancelled or not validText(sender,1,128)
@@ -336,12 +393,30 @@ local function updateSignup(sender, owner, id, role, version)
     if role ~= 'leave' and not e.people[sender] and count(e.people) >= 100 then return end
     local previous = e.people[sender]
     local previousStatus=e.statuses[sender]
+    e.attendance = e.attendance or {}
+    e.notes = e.notes or {}
+    local prevAtt = e.attendance[sender]
+    local prevNote = e.notes[sender]
     if e.rev >= 2147483647 then return end
+    local defaultStatus = acceptedCount(e) >= e.size and 'reserve' or 'pending'
     e.people[sender] = role ~= 'leave' and role or nil
-    e.statuses[sender] = role~='leave' and (sender==identity and 'accepted' or ((previousStatus and previousStatus~='rejected') and previousStatus or 'pending')) or nil
-    if sender==identity and e.statuses[sender]=='accepted' and acceptedCount(e)>e.size then e.people[sender],e.statuses[sender]=previous,previousStatus; return end
+    e.statuses[sender] = role~='leave' and (sender==identity and 'accepted' or ((previousStatus and previousStatus~='rejected') and previousStatus or defaultStatus)) or nil
+    if role == 'leave' then
+        e.attendance[sender] = nil
+        e.notes[sender] = nil
+    else
+        e.attendance[sender] = (att == 'maybe' or att == 'late') and att or nil
+        local cleanNote = trimNote(note)
+        e.notes[sender] = cleanNote ~= '' and cleanNote or nil
+    end
+    if sender==identity and e.statuses[sender]=='accepted' and acceptedCount(e)>e.size then e.people[sender],e.statuses[sender],e.attendance[sender],e.notes[sender]=previous,previousStatus,prevAtt,prevNote; return end
     e.rev = e.rev + 1
-    if #encode(e) > 2560 then e.people[sender],e.statuses[sender] = previous,previousStatus; e.rev = e.rev - 1; return end
+    if #encode(e) > 2560 then
+        e.notes[sender] = nil
+        if #encode(e) > 2560 then
+            e.people[sender],e.statuses[sender],e.attendance[sender],e.notes[sender] = previous,previousStatus,prevAtt,prevNote; e.rev = e.rev - 1; return
+        end
+    end
     e.versions[sender] = version
     dirty[key] = true
     if sender == identity then intents[key] = nil end
@@ -353,15 +428,17 @@ local function updateSignup(sender, owner, id, role, version)
 end
 comm:RegisterHandler('CEVRSVP', function(sender, _, payload)
     if not active then return end
-    local f = codec._unpackFields(payload,5)
-    if not f or (#f~=4 and #f~=5) or f[1]~=identity or not validID(f[2]) then return end
-    if f[5] then
+    local f = codec._unpackFields(payload,7)
+    if not f or #f<4 or #f>7 or f[1]~=identity or not validID(f[2]) then return end
+    if f[5] and f[5] ~= '' then
         if not f[5]:match('^[01][01][01]$') then return end
         local available=codec:GetGameRoles(sender) or {tank=f[5]:sub(1,1)=='1',healer=f[5]:sub(2,2)=='1',dps=f[5]:sub(3,3)=='1'}
         if f[3]~='leave' and f[3]~='flex' and not available[f[3]] then return end
         codec.roleCapabilities=codec.roleCapabilities or {}; codec.roleCapabilities[sender]=available
     end
-    updateSignup(sender,f[1],f[2],f[3],tonumber(f[4]))
+    local att = (f[6] == 'maybe' or f[6] == 'late') and f[6] or nil
+    local note = f[7] and trimNote(f[7]) or ''
+    updateSignup(sender,f[1],f[2],f[3],tonumber(f[4]),att,note)
 end)
 comm:RegisterHandler('CEVQUERY', function(_, _, payload)
     if not active or payload ~= '' then return end
@@ -709,12 +786,14 @@ local function fitCancellation(e)
     -- Older saved events can fill the entire wire limit. Preserve the full
     -- participant list whenever possible, reducing optional details first.
     local originalDescription,originalActivity,originalTitle=e.description,e.activity,e.title
+    local originalNotes,originalAttendance=e.notes,e.attendance
     local removed={}
     local function shorten(s)
         local last=#s; while last>0 and s:byte(last)>=128 and s:byte(last)<=191 do last=last-1 end
         return s:sub(1,last-1)
     end
     while #encode(e)>2560 and #e.description>0 do e.description=shorten(e.description) end
+    if #encode(e)>2560 then e.notes, e.attendance = nil, nil end
     if #encode(e)>2560 then e.activity='' end
     while #encode(e)>2560 and #shorten(e.title)>0 do e.title=shorten(e.title) end
     if #encode(e)>2560 then
@@ -726,6 +805,7 @@ local function fitCancellation(e)
     end
     if #encode(e)>2560 then
         e.description,e.activity,e.title=originalDescription,originalActivity,originalTitle
+        e.notes,e.attendance=originalNotes,originalAttendance
         for name,entry in pairs(removed) do e.people[name],e.statuses[name]=entry.role,entry.status end
         return false
     end
@@ -737,15 +817,17 @@ function Events:Cancel(key)
     if not fitCancellation(e) then e.cancelled=false; e.rev=e.rev-1; return false end
     dirty[key]=true; save(); fire(); return true
 end
-function Events:Signup(key, role)
+function Events:Signup(key, role, attendance, note)
     local e=events[key]
     if not active or not e or e.relayed or e.cancelled or (role~='leave' and not roles[role]) then return false end
     if role~='leave' and not canPerformRole(identity,role) then return false end
     if role~='leave' and e.owner==identity and e.statuses[identity]~='accepted' and acceptedCount(e)>=e.size then return false end
+    local cleanAtt = (attendance == 'maybe' or attendance == 'late') and attendance or nil
+    local cleanNote = role ~= 'leave' and trimNote(note) or ''
     sequence=math.max(sequence+1,GetServerTime()*1000)
-    local intent={role=role,version=sequence}
+    local intent={role=role,version=sequence,attendance=cleanAtt,note=cleanNote~='' and cleanNote or nil}
     if e.owner==identity then
-        if not updateSignup(identity,e.owner,e.id,role,intent.version) then return false end
+        if not updateSignup(identity,e.owner,e.id,role,intent.version,cleanAtt,cleanNote) then return false end
     else intents[key]=intent end
     save(); nextRetry=0; fire(); return true
 end
@@ -982,7 +1064,11 @@ local function connect()
     end
     if type(storage.intents)=='table' then
         for k,v in pairs(storage.intents) do
-            if type(k)=='string' and #k<=193 and type(v)=='table' and (v.role=='leave' or roles[v.role]) and type(v.version)=='number' and v.version>0 and v.version<9000000000000000 then intents[k]={role=v.role,version=v.version} end
+            if type(k)=='string' and #k<=193 and type(v)=='table' and (v.role=='leave' or roles[v.role]) and type(v.version)=='number' and v.version>0 and v.version<9000000000000000 then
+                local att = (v.attendance == 'maybe' or v.attendance == 'late') and v.attendance or nil
+                local note = v.role ~= 'leave' and trimNote(v.note) or ''
+                intents[k]={role=v.role,version=v.version,attendance=att,note=note~='' and note or nil}
+            end
         end
     end
     lastQuery, nextRetry = -60, 0
@@ -1014,6 +1100,10 @@ local function runEventsTick()
             if e and e.owner~=identity then
                 local fields={e.owner,e.id,intent.role,string.format('%.0f',intent.version)}
                 fields[5]=codec:RoleCapabilityCode()
+                if intent.attendance or intent.note then
+                    fields[6]=intent.attendance or ''
+                    if intent.note then fields[7]=intent.note end
+                end
                 comm:SendProtocol('CEVRSVP',codec._pack(fields))
             end
         end
@@ -1117,15 +1207,86 @@ local function selectMinutes(parent,x,y,get,set)
     end)
     UIDropDownMenu_SetText(f,string.format('%02d',get())); return f
 end
+local function formatDayPrefixFromParts(d, m, y)
+    if type(date) ~= 'function' or type(time) ~= 'function' or not d or not m or not y then return nil end
+    local now = date('*t')
+    if type(now) ~= 'table' then return nil end
+    if now.day == d and now.month == m and now.year == y then return T('Сьогодні') end
+    local todayMid = time({year = now.year, month = now.month, day = now.day, hour = 12})
+    local tom = todayMid and date('*t', todayMid + 86400) or nil
+    if type(tom) == 'table' and tom.day == d and tom.month == m and tom.year == y then return T('Завтра') end
+    return nil
+end
+local function formatDayPrefix(ts)
+    if type(date) ~= 'function' or type(ts) ~= 'number' then return '' end
+    local dt = date('*t', ts)
+    local rel = type(dt) == 'table' and formatDayPrefixFromParts(dt.day, dt.month, dt.year) or nil
+    return rel or date('%d.%m', ts)
+end
+local function formatCountdown(whenTs)
+    local now = type(GetServerTime) == 'function' and GetServerTime() or 0
+    if now <= 0 or type(whenTs) ~= 'number' then return nil end
+    local diff = whenTs - now
+    if diff >= 0 then
+        if diff < 60 then return T('зараз') end
+        if diff < 3600 then return string.format(T('через %d хв'), math.floor(diff / 60)) end
+        if diff < 86400 then
+            local h = math.floor(diff / 3600)
+            local m = math.floor((diff % 3600) / 60)
+            return m >= 5 and string.format(T('через %d год %d хв'), h, m) or string.format(T('через %d год'), h)
+        end
+        return string.format(T('через %d дн.'), math.floor(diff / 86400))
+    end
+    local ago = -diff
+    if ago < 3600 then return string.format(T('почалася %d хв тому'), math.max(1, math.floor(ago / 60))) end
+    if ago < 86400 then return string.format(T('почалася %d год тому'), math.floor(ago / 3600)) end
+    return T('минула')
+end
 local function datePicker(parent, onChanged)
     local chosen, month, year
     local caption=parent:CreateFontString(nil,'OVERLAY','GameFontNormalSmall')
-    caption:SetPoint('TOPLEFT',parent,'TOPLEFT',426,-359); caption:SetText(T('Дата'))
+    caption:SetPoint('TOPLEFT',parent,'TOPLEFT',424,-388); caption:SetText(T('Дата'))
     local muted=OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText
     if muted then caption:SetTextColor(muted[1],muted[2],muted[3]) end
-    local button=action(parent,T('Обрати дату'),426,-380,150,function() end)
-    button:SetHeight(34)
+    local button=action(parent,T('Обрати дату'),586,-406,138,function() end,nil,{rounded=true,height=34})
     parent.dateButton=button; parent.dateCaption=caption
+    local function syncQuickChips()
+        if not parent.quickDateChips then return end
+        local now = type(date) == 'function' and date('*t') or nil
+        local todayTime = type(now) == 'table' and type(time) == 'function' and time({year=now.year, month=now.month, day=now.day, hour=12}) or nil
+        local tomorrow = todayTime and date('*t', todayTime + 86400) or nil
+        for _, chip in ipairs(parent.quickDateChips) do
+            local target = chip.dayOffset == 0 and now or tomorrow
+            local active = chosen and type(target) == 'table' and chosen.day == target.day and chosen.month == target.month and chosen.year == target.year
+            if chip.SetActive then chip:SetActive(active == true) end
+        end
+    end
+    local function pickOffset(dayOffset)
+        local now = type(date) == 'function' and date('*t') or nil
+        if type(now) ~= 'table' or type(time) ~= 'function' then return end
+        local t = time({year=now.year, month=now.month, day=now.day, hour=12}) + dayOffset * 86400
+        local target = date('*t', t)
+        if type(target) ~= 'table' then return end
+        chosen = {day = target.day, month = target.month, year = target.year}
+        button:SetText(string.format('%02d.%02d', chosen.day, chosen.month))
+        syncQuickChips()
+        if onChanged then onChanged() end
+    end
+    parent.quickDateChips = {}
+    local quickDefs = {{offset = 0, label = T('Сьогодні'), x = 424, w = 78}, {offset = 1, label = T('Завтра'), x = 508, w = 72}}
+    for _, qd in ipairs(quickDefs) do
+        local chip
+        if OldKraken.UIStyle.Chip then
+            chip = OldKraken.UIStyle.Chip(parent, qd.label, {width = qd.w, height = 34, fontSize = 11, rounded = true, center = true, selStyle = true, active = false})
+            chip:SetPoint('TOPLEFT', parent, 'TOPLEFT', qd.x, -406)
+        else
+            chip = action(parent, qd.label, qd.x, -410, qd.w, function() end, nil, {rounded = true, height = 34})
+            function chip:SetActive(a) self.active = a and true or false end
+        end
+        chip.dayOffset = qd.offset
+        chip:SetScript('OnClick', function() pickOffset(qd.offset) end)
+        parent.quickDateChips[#parent.quickDateChips + 1] = chip
+    end
     local popup=CreateFrame('Frame',nil,parent,'BackdropTemplate')
     parent.datePopup=popup
     popup:SetSize(242,250); popup:SetPoint('BOTTOMLEFT',button,'TOPLEFT',0,4)
@@ -1137,15 +1298,28 @@ local function datePicker(parent, onChanged)
     local cells={}
     local function render()
         title:SetText(months[month]..' '..year)
-        local first=date('*t',time({year=year,month=month,day=1,hour=12}))
+        local first=type(date)=='function' and type(time)=='function' and date('*t',time({year=year,month=month,day=1,hour=12})) or nil
+        if type(first)~='table' then return end
         local following=month==12 and 1 or month+1
         local followingYear=month==12 and year+1 or year
-        local last=date('*t',time({year=followingYear,month=following,day=1,hour=12})-86400).day
+        local lastDt=date('*t',time({year=followingYear,month=following,day=1,hour=12})-86400)
+        local last=type(lastDt)=='table' and lastDt.day or 31
         local offset=(first.wday+5)%7
+        local today = type(date) == 'function' and date('*t') or nil
+        local todayMid = type(today) == 'table' and type(time) == 'function' and time({year=today.year, month=today.month, day=today.day, hour=12}) or nil
         for i,cell in ipairs(cells) do
             local day=i-offset
             if day>0 and day<=last then
                 cell.day=day; cell:SetText(day); cell:Show()
+                local isToday = type(today) == 'table' and today.day == day and today.month == month and today.year == year
+                local cellMid = type(time) == 'function' and time({year=year, month=month, day=day, hour=12}) or nil
+                local isPast = todayMid and cellMid and cellMid < todayMid
+                if cell.SetEnabled then cell:SetEnabled(not isPast) end
+                if cell.SetAlpha then cell:SetAlpha(isPast and 0.45 or 1) end
+                local fs = type(cell.GetFontString) == 'function' and cell:GetFontString()
+                if type(fs) == 'table' and fs.SetTextColor then
+                    if isToday then fs:SetTextColor(0.88, 0.69, 0.32) else fs:SetTextColor(0.92, 0.94, 0.97) end
+                end
                 if chosen and chosen.day==day and chosen.month==month and chosen.year==year then cell:LockHighlight() else cell:UnlockHighlight() end
             else cell.day=nil; cell:UnlockHighlight(); cell:Hide() end
         end
@@ -1157,20 +1331,29 @@ local function datePicker(parent, onChanged)
     end
     for i=1,42 do
         local cell=action(popup,'',8+((i-1)%7)*32,-60-math.floor((i-1)/7)*30,30,function(self)
-            chosen={day=self.day,month=month,year=year}; button:SetText(string.format('%02d.%02d.%04d',chosen.day,chosen.month,chosen.year)); popup:Hide()
+            chosen={day=self.day,month=month,year=year}; button:SetText(string.format('%02d.%02d',chosen.day,chosen.month)); popup:Hide()
+            syncQuickChips()
             if onChanged then onChanged() end
         end)
         cells[i]=cell
     end
     button:SetScript('OnClick',function()
         if popup:IsShown() then popup:Hide(); return end
-        local current=chosen or date('*t'); month,year=current.month,current.year; render(); popup:Show()
+        local current=chosen or (type(date)=='function' and date('*t') or nil)
+        if type(current)~='table' then return end
+        month,year=current.month,current.year; render(); popup:Show()
     end)
     popup:Hide()
     parent:HookScript('OnHide',function() popup:Hide() end)
     return function() return chosen end, function(d, m, y)
-        chosen = {day = d, month = m, year = y}
-        button:SetText(string.format('%02d.%02d.%04d', d, m, y))
+        if d and m and y then
+            chosen = {day = d, month = m, year = y}
+            button:SetText(string.format('%02d.%02d', d, m))
+        else
+            chosen = nil
+            button:SetText(T('Обрати дату'))
+        end
+        syncQuickChips()
         if onChanged then onChanged() end
     end
 end
@@ -1195,12 +1378,17 @@ local function largeRoleIcon(role,size)
     return ((catalog.roleIcons[role] or ''):gsub(':16:16:',':'..size..':'..size..':',1))
 end
 local function roleColumnText(e,classes,role)
-    local count=0
+    local count,extra=0,0
     for name,memberRole in pairs(e.people) do
-        if memberRole==role and (e.statuses[name] or 'accepted')=='accepted' then count=count+1 end
+        if memberRole==role then
+            local st=e.statuses[name] or 'accepted'
+            if st=='accepted' then count=count+1
+            elseif st=='reserve' or st=='pending' then extra=extra+1 end
+        end
     end
     local labels={tank=T('Танки'),healer=T('Лікарі'),dps='DPS',flex=T('Інші')}
-    return largeRoleIcon(role,16)..' |c'..roleColors[role]..labels[role]..' ('..count..')|r',count
+    local extraStr = extra > 0 and (' |cff8fa0b5+' .. extra .. '|r') or ''
+    return '|c'..roleColors[role]..labels[role]..' ('..count..')|r'..extraStr,count+extra
 end
 refresh=function()
     if not window then return end
@@ -1227,18 +1415,26 @@ refresh=function()
         if window.SyncAutoTitle then window:SyncAutoTitle() end
         if window.UpdateSummary then window:UpdateSummary() end
         if catalog[currentKind] then window:ShowActivityCards() else window.activityCards:Hide() end
+        if window.ShowActivity then window:ShowActivity() end
         return
     end
     for _,control in ipairs(window.viewControls) do control:Show() end
     if window.datePopup then window.datePopup:Hide() end
     window.activityCards:Hide()
     local list={}
-    for key,e in pairs(events) do if not e.cancelled and e.when>=GetServerTime()-172800 then list[#list+1]={key=key,event=e} end end
+    local liveSet={}
+    for key,e in pairs(events) do if not e.cancelled and e.when>=GetServerTime()-172800 then list[#list+1]={key=key,event=e}; liveSet[key]=true end end
     table.sort(list,function(a,b) if a.event.when~=b.event.when then return a.event.when<b.event.when end return a.key<b.key end)
+    if #list > 0 then
+        if not selected or not liveSet[selected] then selected = list[1].key end
+    else
+        selected = nil
+    end
     local pageCount=math.max(1,math.ceil(#list/EVENTS_PER_PAGE))
     page=math.max(1,math.min(page,pageCount))
     window.visible=list
     window.pageLabel:SetText(page..' / '..pageCount)
+    window.pageLabel:SetShown(pageCount>1)
     window.previousPage:SetShown(pageCount>1)
     window.nextPage:SetShown(pageCount>1)
     window.empty:SetShown(#list==0)
@@ -1249,19 +1445,36 @@ refresh=function()
             local e=entry.event
             catalog.SetArtwork(row.art,e.activity)
             row.title:SetText(displayEventTitle(e))
-            row.meta:SetText((kinds[e.kind] or e.kind)..' · '..acceptedCount(e)..'/'..e.size)
-            if row.date then row.date:SetText(date('%d.%m %H:%M',e.when)) end
+            local resCount = statusCount(e, 'reserve')
+            local metaSuffix = resCount > 0 and (' |cff66b3ff(+' .. resCount .. ' ' .. T('рез.') .. ')|r') or ''
+            row.meta:SetText((kinds[e.kind] or e.kind)..' · '..acceptedCount(e)..'/'..e.size..metaSuffix)
+            if row.myBadge then
+                if e.owner == identity then
+                    row.myBadge:SetText('|cff9eb5ff' .. T('Автор') .. '|r')
+                    row.myBadge:Show()
+                elseif e.people[identity] and e.statuses[identity] ~= 'rejected' then
+                    row.myBadge:SetText('|cff69dc8c' .. T('Ви записані') .. '|r')
+                    row.myBadge:Show()
+                else
+                    row.myBadge:Hide()
+                end
+            end
+            if row.date then row.date:SetText(formatDayPrefix(e.when)..' '..date('%H:%M',e.when)) end
             if OldKraken.UIStyle.ApplySelection then OldKraken.UIStyle.ApplySelection(row, selected==entry.key) end
             if selected==entry.key then row:LockHighlight() else row:UnlockHighlight() end
             row:Show(); row.delete:SetShown(e.owner==identity)
             if row.delete.SetAlpha then row.delete:SetAlpha(0) end
-        else row:UnlockHighlight(); row.delete:Hide(); row:Hide() end
+        else row:UnlockHighlight(); if row.myBadge then row.myBadge:Hide() end; row.delete:Hide(); row:Hide() end
     end
     local e=selected and events[selected]
     for _,row in ipairs(window.signupRows) do row:Hide() end
     if e and not e.cancelled then
         local classes=participantClasses()
-        if window.filterEvent~=selected then window.filterEvent=selected; window.roleFilter=false end
+        if window.filterEvent~=selected then
+            window.filterEvent=selected; window.roleFilter=false
+            if window.detailsScroll and window.detailsScroll.SetVerticalScroll then window.detailsScroll:SetVerticalScroll(0) end
+            if window.ResetSignupDraft then window.ResetSignupDraft() end
+        end
         local names={}; for name,role in pairs(e.people) do
             if not window.roleFilter or role==window.roleFilter then names[#names+1]=name end
         end; table.sort(names)
@@ -1272,15 +1485,28 @@ refresh=function()
             lines[#lines+1]=participantLabel(name,role,e.statuses[name],classes)
         end
         local own=e.owner==identity
-        window.detailsTitle:SetText(displayEventTitle(e)); window.detailsTitle:Show()
+        local evTitle = displayEventTitle(e)
+        window.detailsTitle:SetText(evTitle); window.detailsTitle:Show()
+        if window.duplicate then window.duplicate:Show() end
         window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsTitle,'BOTTOMLEFT',0,-8)
         local description=e.description~='' and (T('\n\n|cff9ba9bcОпис:|r\n')..e.description) or ''
-        local activity=kinds[e.kind]..(e.activity~='' and ' · '..(activityLabels[e.activity] or e.activity) or '')
+        local actName = e.activity~='' and (activityLabels[e.activity] or e.activity) or nil
+        local activity=kinds[e.kind]..((actName and actName~=evTitle) and (' · '..actName) or '')
         local astList = Events:GetAssistants(selected)
         local astColored = {}
         for i = 1, #astList do astColored[i] = participantName(astList[i], classes) end
         local assistantsLine = #astColored > 0 and (T('\n|cff9ba9bcАсистенти:|r ') .. table.concat(astColored, ', ')) or ''
-        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..date('%d.%m.%Y %H:%M',e.when)..T('|r\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..assistantsLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
+        local countdown = formatCountdown(e.when)
+        local dayLabel = formatDayPrefix(e.when)
+        local isRelDay = dayLabel == T('Сьогодні') or dayLabel == T('Завтра')
+        local dateFormatted = (isRelDay and (dayLabel .. ', ') or '') .. date('%d.%m.%Y %H:%M', e.when)
+        local countdownSuffix = countdown and ('  |cff8fa0b5(' .. countdown .. ')|r') or ''
+        local resCount, pendCount = statusCount(e, 'reserve'), statusCount(e, 'pending')
+        local extraParts = {}
+        if resCount > 0 then extraParts[#extraParts + 1] = '|cff66b3ff+' .. resCount .. ' ' .. T('резерв') .. '|r' end
+        if pendCount > 0 then extraParts[#extraParts + 1] = '|cffffc36b+' .. pendCount .. ' ' .. T('очікує') .. '|r' end
+        local acceptedExtra = #extraParts > 0 and (' (' .. table.concat(extraParts, ', ') .. ')') or ''
+        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..dateFormatted..'|r'..countdownSuffix..T('\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..acceptedExtra..assistantsLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
 
         if window.detailsDivider then
             window.detailsDivider:ClearAllPoints()
@@ -1295,23 +1521,25 @@ refresh=function()
         else
             window.roleSummary:SetPoint('TOPLEFT',window.details,'BOTTOMLEFT',0,-14)
         end
-        window.roleSummary:SetText(T('Склад за ролями')); window.roleSummary:Show()
+        window.roleSummary:SetText(T('Склад за ролями')..'  |cff7d8796'..T('· клік фільтрує')..'|r'); window.roleSummary:Show()
         local columnHeight=0
         for i,role in ipairs({'tank','healer','dps'}) do
             local column=window.roleColumns[i]
-            column:ClearAllPoints(); column:SetPoint('TOPLEFT',window.roleSummary,'BOTTOMLEFT',(i-1)*window.detailsWidth/3,-8)
+            column:ClearAllPoints(); column:SetPoint('TOPLEFT',window.roleSummary,'BOTTOMLEFT',(i-1)*window.detailsWidth/3+18,-8)
             local text=roleColumnText(e,classes,role)
             column:SetText(text); column:Show()
             local button=window.roleButtons[i]
-            button:SetSize(window.detailsWidth/3-7,math.max(30,column:GetStringHeight()))
+            button:SetSize(window.detailsWidth/3-4,math.max(24,column:GetStringHeight()+8))
             button:SetShown(true)
             if window.roleFilter==role then button:LockHighlight() else button:UnlockHighlight() end
+            if button.activeBg then button.activeBg:SetShown(window.roleFilter == role) end
+            if button.activeLine then button.activeLine:SetShown(window.roleFilter == role) end
             columnHeight=math.max(columnHeight,column:GetStringHeight())
         end
         local flexText,flexCount=roleColumnText(e,classes,'flex')
-        window.roleFlex:ClearAllPoints(); window.roleFlex:SetPoint('TOPLEFT',window.roleSummary,'BOTTOMLEFT',0,-columnHeight-16)
+        window.roleFlex:ClearAllPoints(); window.roleFlex:SetPoint('TOPLEFT',window.roleSummary,'BOTTOMLEFT',18,-columnHeight-16)
         window.roleFlex:SetText(flexText); window.roleFlex:SetShown(flexCount>0)
-        window.flexButton:SetShown(flexCount>0); window.flexButton:SetHeight(math.max(30,window.roleFlex:GetStringHeight()))
+        window.flexButton:SetShown(flexCount>0); window.flexButton:SetHeight(math.max(24,window.roleFlex:GetStringHeight()+8))
         local summaryHeight=columnHeight+16+(flexCount>0 and window.roleFlex:GetStringHeight()+8 or 0)
 
         if window.participantsDivider then
@@ -1335,10 +1563,30 @@ refresh=function()
             for i,name in ipairs(names) do
                 local row=window.signupRows[i]
                 if not row then
-                    row=CreateFrame('Frame',nil,window.detailsContent); row:SetSize(window.detailsWidth,32)
-                    row.label=row:CreateFontString(nil,'OVERLAY','GameFontHighlight'); row.label:SetPoint('TOPLEFT',row,'TOPLEFT',0,0); row.label:SetSize(window.detailsWidth-224,26); row.label:SetJustifyH('LEFT'); row.label:SetWordWrap(false); readableFont(row.label,14)
-                    row.roleStatus=row:CreateFontString(nil,'OVERLAY','GameFontHighlight'); row.roleStatus:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-218,-3); row.roleStatus:SetSize(30,28); row.roleStatus:SetJustifyH('LEFT'); row.roleStatus:SetWordWrap(false)
-                    row.hover=CreateFrame('Frame',nil,row); row.hover:SetPoint('TOPLEFT'); row.hover:SetSize(window.detailsWidth-118,30); row.hover:EnableMouse(true)
+                    row=CreateFrame('Frame',nil,window.detailsContent); row:SetSize(window.detailsWidth-16,32)
+                    row.label=row:CreateFontString(nil,'OVERLAY','GameFontHighlight'); row.label:SetPoint('TOPLEFT',row,'TOPLEFT',0,0); row.label:SetSize(window.detailsWidth-260,26); row.label:SetJustifyH('LEFT'); row.label:SetWordWrap(false); readableFont(row.label,14)
+                    row.noteBtn=CreateFrame('Button',nil,row); row.noteBtn:SetSize(18,18); row.noteBtn:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-256,-5)
+                    OldKraken.UIStyle.Button(row.noteBtn, nil, {rounded=true, capWidth=4, height=18})
+                    local noteGold = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold) or {0.88, 0.69, 0.32}
+                    for lineIdx, lineW in ipairs({8, 8, 5}) do
+                        local ln = row.noteBtn:CreateTexture(nil, 'ARTWORK')
+                        ln:SetSize(lineW, 1)
+                        ln:SetPoint('TOPLEFT', row.noteBtn, 'TOPLEFT', 5, -4 - (lineIdx - 1) * 4)
+                        if ln.SetColorTexture then ln:SetColorTexture(noteGold[1], noteGold[2], noteGold[3], 0.95) end
+                    end
+                    row.noteBtn:SetScript('OnEnter',function(self)
+                        if GameTooltip and self.tooltipName then
+                            GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+                            GameTooltip:SetText(self.tooltipName)
+                            if self.tooltipAtt then GameTooltip:AddLine(self.tooltipAtt,1,0.78,0.42,true) end
+                            if self.tooltipNote and self.tooltipNote ~= '' then GameTooltip:AddLine(T('Коментар: ')..self.tooltipNote,1,1,1,true) end
+                            GameTooltip:Show()
+                        end
+                    end)
+                    row.noteBtn:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+                    row.noteBtn:Hide()
+                    row.roleStatus=row:CreateFontString(nil,'OVERLAY','GameFontHighlight'); row.roleStatus:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-232,-6); row.roleStatus:SetSize(24,20); row.roleStatus:SetJustifyH('LEFT'); row.roleStatus:SetWordWrap(false)
+                    row.hover=CreateFrame('Frame',nil,row); row.hover:SetPoint('TOPLEFT'); row.hover:SetSize(window.detailsWidth-258,30); row.hover:EnableMouse(true)
                     row.hover:SetScript('OnEnter',function(self) if GameTooltip and self.tooltipName then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.tooltipName); GameTooltip:AddLine(self.tooltipStatus,1,1,1,true); GameTooltip:Show() end end)
                     row.hover:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
                     row.accept=action(row,T('Прийняти'),0,-40,24,function(self)
@@ -1349,7 +1597,7 @@ refresh=function()
                         elseif not Events:RequestAssistantDecision(selected, target, 'accepted') then
                             chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
                         end
-                    end,nil,{rounded=true,capWidth=4,height=24})
+                    end,nil,{rounded=true,capWidth=6,height=24})
                     row.reserve=action(row,T('Резерв'),100,-40,24,function(self)
                         local target = self:GetParent().member
                         local ev = selected and events[selected]
@@ -1358,7 +1606,7 @@ refresh=function()
                         elseif not Events:RequestAssistantDecision(selected, target, 'reserve') then
                             chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
                         end
-                    end,nil,{rounded=true,capWidth=4,height=24})
+                    end,nil,{rounded=true,capWidth=6,height=24})
                     row.reject=action(row,T('Відхилити'),200,-40,24,function(self)
                         local target = self:GetParent().member
                         local ev = selected and events[selected]
@@ -1367,9 +1615,9 @@ refresh=function()
                         elseif not Events:RequestAssistantDecision(selected, target, 'rejected') then
                             chatError(T('Old Kraken: не вдалося надіслати дію автору події; перевірте, чи автор онлайн.'))
                         end
-                    end,nil,{rounded=true,capWidth=4,height=24})
-                    row.invite=action(row,T('Інвайт у рейд'),0,-68,24,function(self) Events:InviteMember(selected,self:GetParent().member) end,'primary',{rounded=true,capWidth=4,height=24})
-                    local left=window.detailsWidth-112
+                    end,nil,{rounded=true,capWidth=6,height=24})
+                    row.invite=action(row,T('Інвайт у рейд'),0,-68,24,function(self) Events:InviteMember(selected,self:GetParent().member) end,'primary',{rounded=true,capWidth=6,height=24})
+                    local left=window.detailsWidth-128
                     iconAction(row.accept,row,left,'Interface\\RaidFrame\\ReadyCheck-Ready',T('Прийняти учасника'))
                     iconAction(row.reserve,row,left+28,'Interface\\RaidFrame\\ReadyCheck-Waiting',T('Перевести в резерв'))
                     iconAction(row.reject,row,left+56,'Interface\\RaidFrame\\ReadyCheck-NotReady',T('Відхилити заявку'))
@@ -1382,17 +1630,29 @@ refresh=function()
                     plusV:SetSize(2,10); plusV:SetPoint('CENTER',row.invite,'CENTER',0,0)
                     plusV:SetColorTexture(plusColor[1],plusColor[2],plusColor[3],1)
                     row.stateText=row:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
-                    row.stateText:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-186,-5); row.stateText:SetSize(70,20); row.stateText:SetJustifyH('LEFT'); row.stateText:SetWordWrap(false); readableFont(row.stateText,12)
+                    row.stateText:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-202,-5); row.stateText:SetSize(70,20); row.stateText:SetJustifyH('LEFT'); row.stateText:SetWordWrap(false); readableFont(row.stateText,12)
                     window.signupRows[i]=row
                 end
                 row.member=name; row:ClearAllPoints(); row:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,-height-(i-1)*32)
                 local role=e.people[name]
                 local st=e.statuses[name] or 'accepted'
-                row.label:SetText(participantName(name,classes)); row.roleStatus:SetText(largeRoleIcon(role,26))
+                local att = (type(e.attendance) == 'table' and e.attendance[name]) or nil
+                local note = (type(e.notes) == 'table' and e.notes[name]) or ''
+                local showNote = note ~= '' or att == 'maybe' or att == 'late'
+                row.label:SetWidth(showNote and (window.detailsWidth - 258) or (window.detailsWidth - 236))
+                row.label:SetText(participantName(name,classes)); row.roleStatus:SetText(largeRoleIcon(role,18))
+                if row.noteBtn then
+                    row.noteBtn.tooltipName = participantName(name,classes)
+                    row.noteBtn.tooltipAtt = att == 'maybe' and T('Статус: Можливо') or (att == 'late' and T('Статус: Спізнюсь') or nil)
+                    row.noteBtn.tooltipNote = note
+                    row.noteBtn:SetShown(showNote)
+                end
                 local tint=statusColors[st] or statusColors.pending
                 row.stateText:SetText('|c'..tint..(statuses[st] or st)..'|r')
                 local specText=memberSpecText(name)
-                row.hover.tooltipName=participantName(name,classes); row.hover.tooltipStatus=participantRoleStatus(role,e.statuses[name])..(specText and (T('\nСпеціалізація: ')..specText) or '')
+                local attTooltip = att == 'maybe' and (T('\nУчасть: Можливо')) or (att == 'late' and (T('\nУчасть: Спізнюсь')) or '')
+                local noteTooltip = note ~= '' and (T('\nКоментар: ')..note) or ''
+                row.hover.tooltipName=participantName(name,classes); row.hover.tooltipStatus=participantRoleStatus(role,e.statuses[name])..attTooltip..noteTooltip..(specText and (T('\nСпеціалізація: ')..specText) or '')
                 local canModerateRow = (own or isAssistant) and name ~= e.owner and name ~= identity
                 local canInteractRow = own or (isAssistant and ownerOnline)
                 row.invite:SetShown(own and e.kind=='raid' and name~=identity and e.statuses[name]=='accepted')
@@ -1403,10 +1663,11 @@ refresh=function()
             end
             height=height+#names*32
         end
-        local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
-        if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(#names > 5) end
-        window.detailsContent:SetHeight(math.max(250,height+8))
+        window.detailsContent:SetHeight(math.max(250, height + 8))
         window.inviteAll:SetShown(own and e.kind=='raid')
+        if own and e.kind == 'raid' then
+            window.inviteAll:SetText(window.roleFilter and (T('Запросити: ') .. (roles[window.roleFilter] or window.roleFilter)) or T('Запросити всіх у рейд'))
+        end
         if window.edit then
             local canEdit = canEditEvent(e, identity)
             window.edit:SetShown(canEdit)
@@ -1437,30 +1698,85 @@ refresh=function()
         local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
         window.join:SetShown(canJoin)
         window.roleSelector:SetShown(canJoin)
+        if window.detailsScroll then
+            local viewH = window.embedded and (canJoin and 394 or 432) or (canJoin and 250 or 320)
+            window.detailsScroll:SetHeight(viewH)
+            if window.detailsScroll.UpdateScrollChildRect then window.detailsScroll:UpdateScrollChildRect() end
+            local contentH = window.detailsContent and window.detailsContent:GetHeight() or 250
+            local needsScroll = contentH > viewH + 2
+            local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
+            if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(needsScroll) end
+            if not needsScroll and window.detailsScroll.SetVerticalScroll then
+                window.detailsScroll:SetVerticalScroll(0)
+            end
+        end
         if canJoin then
             if currentRole ~= '' and canPerformRole(identity, currentRole) then window.join:Enable() else window.join:Disable() end
         end
         window.leave:SetShown(not e.relayed and ((pending and pending.role~='leave') or (not pending and e.people[identity] ~= nil and e.statuses[identity]~='rejected')))
         window.cancel:SetShown(e.owner==identity)
+        local reAtAttRow = window.embedded and canJoin and window.reannounce and window.reannounce:IsShown()
+        if window.attChips then
+            for _, chip in ipairs(window.attChips) do chip:SetShown(canJoin) end
+        end
+        if window.signupNote then
+            local dw = window.detailsWidth or 400
+            window.signupNote:SetWidth(math.max(96, dw - 210))
+            window.signupNote:SetShown(canJoin and not reAtAttRow)
+        end
         if window.leaveBaseX and window.leaveY then
+            local dw = window.detailsWidth or 400
+            local reY = window.embedded and (window.leaveY + 38) or (window.leaveY - 39)
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
-                window.join:SetWidth(116)
+                local cancelW = dw >= 380 and 138 or 118
+                local joinW = math.min(dw >= 380 and 116 or 106, dw - 140 - cancelW - 6)
+                window.join:SetWidth(joinW)
                 if canJoin then
-                    window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + 140, window.leaveY)
-                    window.leave:SetWidth(116)
+                    window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + joinW + 6, window.leaveY)
+                    window.leave:SetWidth(dw - joinW - cancelW - 12)
+                    if window.reannounce then
+                        window.reannounce:ClearAllPoints()
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, reY)
+                        window.reannounce:SetSize(cancelW, 32)
+                    end
+                    window.cancel:ClearAllPoints()
+                    window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, window.leaveY)
+                    window.cancel:SetWidth(cancelW)
                 else
-                    window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
-                    window.leave:SetWidth(256)
+                    local hasReannounce = window.reannounce and window.reannounce:IsShown()
+                    if hasReannounce then
+                        local bw = math.floor((dw - 12) / 3)
+                        window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
+                        window.leave:SetWidth(bw)
+                        window.reannounce:ClearAllPoints()
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + bw + 6, window.leaveY)
+                        window.reannounce:SetSize(bw, 34)
+                        window.cancel:ClearAllPoints()
+                        window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + (bw + 6) * 2, window.leaveY)
+                        window.cancel:SetWidth(dw - (bw + 6) * 2)
+                    else
+                        window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
+                        window.leave:SetWidth(dw - cancelW - 6)
+                        window.cancel:ClearAllPoints()
+                        window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, window.leaveY)
+                        window.cancel:SetWidth(cancelW)
+                    end
                 end
             else
-                window.join:SetWidth(260)
+                local joinW = math.max(116, dw - 140)
+                window.join:SetWidth(joinW)
+                if window.reannounce then
+                    window.reannounce:ClearAllPoints()
+                    window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - 138, reY)
+                    window.reannounce:SetSize(138, 32)
+                end
                 if canJoin then
                     window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + 140, window.leaveY)
-                    window.leave:SetWidth(260)
+                    window.leave:SetWidth(joinW)
                 else
                     window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
-                    window.leave:SetWidth(window.detailsWidth)
+                    window.leave:SetWidth(dw)
                 end
             end
         end
@@ -1469,7 +1785,10 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        if window.attChips then for _, chip in ipairs(window.attChips) do chip:Hide() end end
+        if window.signupNote then window.signupNote:Hide() end
+        if not window.embedded and window.detailsScroll then window.detailsScroll:SetHeight(320) end
         local detailsScrollBar = _G.OldKrakenEventsDetailsScrollScrollBar
         if detailsScrollBar and detailsScrollBar.SetShown then detailsScrollBar:SetShown(false) end
         window.detailsContent:SetHeight(250)
@@ -1605,6 +1924,7 @@ local function createWindow(parent)
     f:SetClampedToScreen(true)
     if not parent then OldKraken.UIStyle.Window(f) end
     f.detailsWidth=detailsWidth
+    f.embedded=embedded
     if OldKraken.BindGuildTitle then OldKraken.BindGuildTitle(f, T('Події гільдії')) end
 
     -- Right-side header controls (shared left title 'Івенти' belongs to UIHub)
@@ -1659,14 +1979,15 @@ local function createWindow(parent)
         rows[i]=action(f,'',0,-103-(i-1)*77,embedded and 450 or 420,function() local entry=f.visible and f.visible[(page-1)*EVENTS_PER_PAGE+index]; if entry then selected=entry.key; refresh() end end)
         rows[i]:SetHeight(70)
         rows[i].art=rows[i]:CreateTexture(nil,'ARTWORK'); rows[i].art:SetPoint('TOPLEFT',rows[i],'TOPLEFT',10,-11); rows[i].art:SetSize(48,48)
-        rows[i].title=rows[i]:CreateFontString(nil,'OVERLAY','GameFontNormal'); rows[i].title:SetPoint('TOPLEFT',rows[i],'TOPLEFT',68,-10); rows[i].title:SetWidth(embedded and 272 or 242); rows[i].title:SetJustifyH('LEFT'); rows[i].title:SetWordWrap(false); rows[i].title:SetHeight(22); readableFont(rows[i].title,15)
+        rows[i].title=rows[i]:CreateFontString(nil,'OVERLAY','GameFontNormal'); rows[i].title:SetPoint('TOPLEFT',rows[i],'TOPLEFT',68,-10); rows[i].title:SetWidth(embedded and 264 or 234); rows[i].title:SetJustifyH('LEFT'); rows[i].title:SetWordWrap(false); rows[i].title:SetHeight(22); readableFont(rows[i].title,15)
         local goldColor = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
         if goldColor then rows[i].title:SetTextColor(goldColor[1], goldColor[2], goldColor[3]) end
         rows[i].meta=rows[i]:CreateFontString(nil,'OVERLAY','GameFontHighlight'); rows[i].meta:SetPoint('TOPLEFT',rows[i],'TOPLEFT',68,-38); rows[i].meta:SetWidth(embedded and 230 or 200); rows[i].meta:SetJustifyH('LEFT'); rows[i].meta:SetWordWrap(false); rows[i].meta:SetHeight(20); readableFont(rows[i].meta,13)
         local mutedColor = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText
         if mutedColor then rows[i].meta:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3]) end
-        rows[i].date=rows[i]:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); rows[i].date:SetPoint('TOPRIGHT',rows[i],'TOPRIGHT',-12,-12); rows[i].date:SetWidth(98); rows[i].date:SetJustifyH('RIGHT'); rows[i].date:SetWordWrap(false); readableFont(rows[i].date,12)
+        rows[i].date=rows[i]:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); rows[i].date:SetPoint('TOPRIGHT',rows[i],'TOPRIGHT',-12,-12); rows[i].date:SetWidth(106); rows[i].date:SetJustifyH('RIGHT'); rows[i].date:SetWordWrap(false); readableFont(rows[i].date,12)
         if mutedColor then rows[i].date:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3]) end
+        rows[i].myBadge=rows[i]:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); rows[i].myBadge:SetPoint('BOTTOMRIGHT',rows[i],'BOTTOMRIGHT',-38,10); rows[i].myBadge:SetWidth(90); rows[i].myBadge:SetJustifyH('RIGHT'); rows[i].myBadge:SetWordWrap(false); readableFont(rows[i].myBadge,11); rows[i].myBadge:Hide()
         local remove=CreateFrame('Button',nil,rows[i]); rows[i].delete=remove
         OldKraken.UIStyle.Button(remove)
         remove:SetSize(26,26); remove:SetPoint('BOTTOMRIGHT',rows[i],'BOTTOMRIGHT',-8,7)
@@ -1718,10 +2039,17 @@ local function createWindow(parent)
     f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 450 + shift - 12, -103)
     f.detailPanel:SetSize(detailsWidth + 24, embedded and 504 or 428)
 
-    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth,embedded and 394 or 320)
+    local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth-16,embedded and 432 or 320)
+    f.detailsScroll = scroll
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
     f.detailsContent=CreateFrame('Frame',nil,scroll); f.detailsContent:SetSize(detailsWidth,250); scroll:SetScrollChild(f.detailsContent); f.signupRows={}
-    f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
+    f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth - 122); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
+    f.duplicate=action(f.detailsContent,T('Дублювати'),detailsWidth-114,0,96,function() if selected and f.OpenDuplicate then f:OpenDuplicate(selected) end end,'primary',{rounded=true,height=24})
+    f.duplicate:SetScript('OnEnter',function(self)
+        if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_TOP'); GameTooltip:SetText(T('Дублювати подію')); GameTooltip:AddLine(T('Створити нову подію на основі цієї'),1,1,1,true); GameTooltip:Show() end
+    end)
+    f.duplicate:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+    f.duplicate:Hide()
 
     local function makeDivider(parent)
         if OldKraken.UIStyle.Divider then return OldKraken.UIStyle.Divider(parent) end
@@ -1737,32 +2065,115 @@ local function createWindow(parent)
 
     f.roleSummary=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.roleSummary:SetWidth(detailsWidth); f.roleSummary:SetJustifyH('LEFT'); f.roleSummary:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.roleSummary,15)
     f.roleColumns={}; f.roleButtons={}
+    local roleCoords = {tank={0,0.25}, healer={0.25,0.5}, dps={0.5,0.75}, flex={0.75,1}}
     local function roleButton(column,role)
         local button=CreateFrame('Button',nil,f.detailsContent)
-        button:SetPoint('TOPLEFT',column,'TOPLEFT',0,0)
-        button:SetHighlightTexture('Interface\\QuestFrame\\UI-QuestTitleHighlight')
+        button:SetPoint('TOPLEFT',column,'TOPLEFT',-22,4)
+        button.roleIcon = button:CreateTexture(nil, 'ARTWORK')
+        button.roleIcon:SetSize(14, 14)
+        button.roleIcon:SetPoint('LEFT', column, 'LEFT', -18, 0)
+        button.roleIcon:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\RoleIcons.tga')
+        local tc = roleCoords[role] or roleCoords.flex
+        if button.roleIcon.SetTexCoord then button.roleIcon:SetTexCoord(tc[1], tc[2], 0, 1) end
+        local hl = button:CreateTexture(nil, 'HIGHLIGHT')
+        hl:SetAllPoints()
+        if hl.SetColorTexture then hl:SetColorTexture(0.28, 0.42, 0.78, 0.14) end
+        button:SetHighlightTexture(hl)
+        button.activeBg = button:CreateTexture(nil, 'BACKGROUND')
+        button.activeBg:SetAllPoints()
+        if button.activeBg.SetColorTexture then button.activeBg:SetColorTexture(0.20, 0.31, 0.56, 0.24) end
+        button.activeBg:Hide()
+        button.activeLine = button:CreateTexture(nil, 'ARTWORK')
+        button.activeLine:SetPoint('BOTTOMLEFT', button, 'BOTTOMLEFT', 0, 0)
+        button.activeLine:SetPoint('BOTTOMRIGHT', button, 'BOTTOMRIGHT', 0, 0)
+        button.activeLine:SetHeight(2)
+        if button.activeLine.SetColorTexture then button.activeLine:SetColorTexture(0.478, 0.541, 0.980, 1) end
+        button.activeLine:Hide()
         button:SetScript('OnClick',function()
             f.roleFilter=f.roleFilter~=role and role or false
             scroll:SetVerticalScroll(0); refresh()
         end)
         button:SetScript('OnEnter',function(self)
-            if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(T('Фільтр: ')..roles[role]); GameTooltip:AddLine(T('Повторний клік — показати всіх'),1,1,1); GameTooltip:Show() end
+            if GameTooltip then
+                GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+                GameTooltip:SetText(T('Фільтр: ')..roles[role])
+                GameTooltip:AddLine(T('Повторний клік — показати всіх'),1,1,1,true)
+                GameTooltip:AddLine(T('Також фільтрує масовий інвайт у рейд'),0.62,0.71,1,true)
+                GameTooltip:Show()
+            end
         end)
         button:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
         return button
     end
     for i=1,3 do
         local column=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight')
-        column:SetWidth(math.floor(detailsWidth/3)-4); column:SetJustifyH('LEFT'); column:SetWordWrap(true); column:SetSpacing(6); readableFont(column,13)
+        column:SetWidth(math.floor(detailsWidth/3)-22); column:SetJustifyH('LEFT'); column:SetWordWrap(true); column:SetSpacing(6); readableFont(column,13)
         f.roleColumns[i]=column
         f.roleButtons[i]=roleButton(column,({'tank','healer','dps'})[i])
     end
-    f.roleFlex=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.roleFlex:SetWidth(detailsWidth); f.roleFlex:SetJustifyH('LEFT'); readableFont(f.roleFlex,13)
+    f.roleFlex=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.roleFlex:SetWidth(detailsWidth-22); f.roleFlex:SetJustifyH('LEFT'); readableFont(f.roleFlex,13)
     f.flexButton=roleButton(f.roleFlex,'flex'); f.flexButton:SetWidth(detailsWidth)
     f.participantHeader=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormal'); f.participantHeader:SetWidth(detailsWidth); f.participantHeader:SetJustifyH('LEFT'); f.participantHeader:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.participantHeader,15)
-    f.details=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.details:SetPoint('TOPLEFT',f.detailsContent,'TOPLEFT',0,0); f.details:SetWidth(detailsWidth); f.details:SetJustifyH('LEFT'); f.details:SetJustifyV('TOP'); f.details:SetWordWrap(true); f.details:SetSpacing(4); readableFont(f.details,15)
+    f.details=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.details:SetPoint('TOPLEFT',f.detailsContent,'TOPLEFT',0,0); f.details:SetWidth(detailsWidth-18); f.details:SetJustifyH('LEFT'); f.details:SetJustifyV('TOP'); f.details:SetWordWrap(true); f.details:SetSpacing(4); readableFont(f.details,15)
+    local currentAttendance = nil
+    local attY = embedded and -524 or -360
+    f.attChips = {}
+    local attDefs = {
+        {key = nil, label = T('Йду'), x = 450 + shift, w = 52},
+        {key = 'maybe', label = T('Можливо'), x = 450 + shift + 56, w = 72},
+        {key = 'late', label = T('Спізнюсь'), x = 450 + shift + 132, w = 74},
+    }
+    for _, ad in ipairs(attDefs) do
+        local chip
+        if OldKraken.UIStyle.Chip then
+            chip = OldKraken.UIStyle.Chip(f, ad.label, {width = ad.w, height = 26, fontSize = 11, rounded = true, center = true, selStyle = true, active = ad.key == nil})
+            chip:SetPoint('TOPLEFT', f, 'TOPLEFT', ad.x, attY)
+        else
+            chip = action(f, ad.label, ad.x, attY, ad.w, function() end, nil, {rounded = true, height = 26})
+            function chip:SetActive(a) self.active = a and true or false end
+        end
+        chip.attKey = ad.key
+        chip:SetScript('OnClick', function()
+            currentAttendance = ad.key
+            for _, c in ipairs(f.attChips) do if c.SetActive then c:SetActive(c.attKey == currentAttendance) end end
+        end)
+        chip:Hide()
+        f.attChips[#f.attChips + 1] = chip
+    end
+    f.signupNote = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(f.signupNote, {rounded = true})
+    f.signupNote:SetPoint('TOPLEFT', f, 'TOPLEFT', 450 + shift + 210, attY)
+    f.signupNote:SetSize(detailsWidth - 210, 26)
+    f.signupNote:SetAutoFocus(false); f.signupNote:SetTextInsets(8, 8, 0, 0); f.signupNote:SetText('')
+    if f.signupNote.SetMaxBytes then f.signupNote:SetMaxBytes(40) end
+    f.signupNote:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    local signupNoteHint = f.signupNote:CreateFontString(nil, 'OVERLAY', 'GameFontDisableSmall')
+    signupNoteHint:SetPoint('LEFT', f.signupNote, 'LEFT', 8, 0)
+    signupNoteHint:SetText(T('Примітка...'))
+    f.signupNote:SetScript('OnEditFocusGained', function() signupNoteHint:Hide() end)
+    f.signupNote:SetScript('OnEditFocusLost', function(self) signupNoteHint:SetShown((self:GetText() or '') == '') end)
+    f.signupNote:SetScript('OnTextChanged', function(self)
+        local hasText = (self:GetText() or '') ~= ''
+        if self.HasFocus and self:HasFocus() then signupNoteHint:Hide() else signupNoteHint:SetShown(not hasText) end
+    end)
+    f.signupNote:Hide()
+    local function resetSignupDraft()
+        currentAttendance = nil
+        for _, c in ipairs(f.attChips) do if c.SetActive then c:SetActive(c.attKey == nil) end end
+        if f.signupNote then f.signupNote:SetText(''); f.signupNote:ClearFocus() end
+    end
+    f.ResetSignupDraft = resetSignupDraft
     f.roleSelector=createRoleSelector(f,450+shift,embedded and -562 or -395,134)
-    f.join=action(f,T('Записатися'),450+shift+140,embedded and -562 or -395,116,function() if selected and currentRole~='' and not Events:Signup(selected,currentRole) then chatError(T('Old Kraken: не вдалося записатися; перевірте місця та зв’язок.')) end end,'primary',{rounded=true,height=34})
+    f.join=action(f,T('Записатися'),450+shift+140,embedded and -562 or -395,116,function()
+        if selected and currentRole~='' then
+            local noteText = f.signupNote and f.signupNote:GetText() or ''
+            if Events:Signup(selected, currentRole, currentAttendance, noteText) then
+                resetSignupDraft()
+            else
+                chatError(T('Old Kraken: не вдалося записатися; перевірте місця та зв’язок.'))
+            end
+        end
+    end,'primary',{rounded=true,height=34})
     f.leaveBaseX = 450 + shift
     f.leaveY = embedded and -562 or -395
     f.leave=action(f,T('Виписатися'),f.leaveBaseX+140,f.leaveY,116,function() if selected then Events:Signup(selected,'leave') end end,nil,{rounded=true,height=34})
@@ -2102,8 +2513,10 @@ local function createWindow(parent)
     local autoFilledTitle=nil
     local manualTitle=false
     local settingAutoTitle=false
-    local hour,minute=0,0
+    local hour,minute=20,0
     local getDate, setDate
+    local showAllDungeons = false
+    local layoutCreateForm
 
     local function createStepHeader(num, text, yPos)
         if OldKraken.UIStyle.StepIndicator then
@@ -2120,17 +2533,17 @@ local function createWindow(parent)
     end
 
     f.step1 = createStepHeader(1, T('Тип події'), -103)
-    f.step2 = createStepHeader(2, T('Оберіть рейд'), -191)
-    f.step3 = createStepHeader(3, T('Деталі'), -321)
+    f.step2 = createStepHeader(2, T('Оберіть рейд'), -186)
+    f.step3 = createStepHeader(3, T('Деталі'), -362)
 
-    -- Step 3 fields: Назва, Дата, Час (hour : minute), Місць stepper (2-40), Опис
+    -- Step 3 fields: Row 1 (Назва, Дата, Місць), Row 2 (Час, Опис)
     local titleCaption = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    titleCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -359)
+    titleCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -388)
     titleCaption:SetText(T('Назва · заповнюється автоматично'))
     if muted then titleCaption:SetTextColor(muted[1], muted[2], muted[3]) end
     f.title = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
     OldKraken.UIStyle.Input(f.title)
-    f.title:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -380); f.title:SetSize(414, 34)
+    f.title:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -406); f.title:SetSize(400, 34)
     f.title:SetAutoFocus(false); f.title:SetTextInsets(10, 10, 0, 0); f.title:SetText('')
     f.title.label = titleCaption
     f.title:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
@@ -2171,15 +2584,23 @@ local function createWindow(parent)
         local kindName = kinds[currentKind] or currentKind
         local titleText = (self.title:GetText() or '') ~= '' and self.title:GetText() or ((activity ~= '' and activityLabels[activity]) or kindName)
         local day = getDate and getDate()
-        local dateStr = day and string.format('%02d.%02d.%04d %02d:%02d', day.day, day.month, day.year, hour, minute) or string.format(T('дату не вибрано %02d:%02d'), hour, minute)
+        local dayPrefix = day and formatDayPrefixFromParts(day.day, day.month, day.year) or nil
+        local dateStr = day and (dayPrefix and string.format('%s, %02d:%02d', dayPrefix, hour, minute) or string.format('%02d.%02d.%04d %02d:%02d', day.day, day.month, day.year, hour, minute)) or string.format(T('дату не вибрано %02d:%02d'), hour, minute)
         local sizeNum = math.max(2, math.min(40, tonumber(self.size:GetText()) or 10))
-        self.summaryLine:SetText(string.format(T('%s · %s · %s · %d місць'), kindName, titleText, dateStr, sizeNum))
+        if titleText == kindName then
+            self.summaryLine:SetText(string.format(T('%s · %s · %d місць'), titleText, dateStr, sizeNum))
+        else
+            self.summaryLine:SetText(string.format(T('%s · %s · %s · %d місць'), kindName, titleText, dateStr, sizeNum))
+        end
     end
 
     f.title:SetScript('OnTextChanged', function(self)
+        local value = self:GetText() or ''
         if not settingAutoTitle then
-            local value = self:GetText() or ''
             manualTitle = f.creationMode and value ~= '' and value ~= autoFilledTitle or false
+        end
+        for _, c in ipairs(f.guildPresetChips or {}) do
+            if c.SetActive then c:SetActive(value == c.presetLabel) end
         end
         f:UpdateSummary()
     end)
@@ -2190,21 +2611,85 @@ local function createWindow(parent)
     local hourValues,hourLabels={},{}
     for value=0,23 do hourValues[#hourValues+1]=value; hourLabels[value]=string.format('%02d',value) end
     local timeLabel=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall')
-    timeLabel:SetPoint('TOPLEFT',f,'TOPLEFT',588,-359); timeLabel:SetText(T('Час'))
+    timeLabel:SetPoint('TOPLEFT',f,'TOPLEFT',0,-452); timeLabel:SetText(T('Час (місцевий)'))
     if muted then timeLabel:SetTextColor(muted[1],muted[2],muted[3]) end
     local minuteLabel=f:CreateFontString(nil,'OVERLAY','GameFontNormalSmall')
-    minuteLabel:SetPoint('TOPLEFT',f,'TOPLEFT',668,-390); minuteLabel:SetText(':')
+    minuteLabel:SetPoint('TOPLEFT',f,'TOPLEFT',43,-479); minuteLabel:SetText(':')
     f.hourMenu=selectMenu(f,'OldKrakenEventsHour',588,-380,82,hourValues,hourLabels,function() return hour end,function(v) hour=v; f:UpdateSummary() end)
     f.minuteMenu=selectMinutes(f,680,-380,function() return minute end,function(v) minute=v; f:UpdateSummary() end)
+    f.hourMenu:Hide(); f.minuteMenu:Hide()
+
+    f.hourInput = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(f.hourInput)
+    f.hourInput:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -470); f.hourInput:SetSize(40, 34)
+    f.hourInput:SetAutoFocus(false); f.hourInput:SetTextInsets(2, 2, 0, 0); f.hourInput:SetJustifyH('CENTER'); f.hourInput:SetText('20')
+    if type(f.hourInput.SetMaxLetters) == 'function' then f.hourInput:SetMaxLetters(2) end
+    f.minuteInput = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(f.minuteInput)
+    f.minuteInput:SetPoint('TOPLEFT', f, 'TOPLEFT', 52, -470); f.minuteInput:SetSize(40, 34)
+    f.minuteInput:SetAutoFocus(false); f.minuteInput:SetTextInsets(2, 2, 0, 0); f.minuteInput:SetJustifyH('CENTER'); f.minuteInput:SetText('00')
+    if type(f.minuteInput.SetMaxLetters) == 'function' then f.minuteInput:SetMaxLetters(2) end
+    f.timePresetChips = {}
+    local function syncTimeUI(updateInputs)
+        if updateInputs then
+            if f.hourInput then f.hourInput:SetText(string.format('%02d', hour)) end
+            if f.minuteInput then f.minuteInput:SetText(string.format('%02d', minute)) end
+        end
+        for _, chip in ipairs(f.timePresetChips or {}) do
+            if chip.SetActive then chip:SetActive(hour == chip.presetHour and minute == 0) end
+        end
+    end
+    local function setTimeValues(h, m, updateInputs)
+        hour = math.max(0, math.min(23, math.floor(tonumber(h) or 0)))
+        minute = math.max(0, math.min(59, math.floor(tonumber(m) or 0)))
+        syncTimeUI(updateInputs)
+        f:UpdateSummary()
+    end
+    f.hourInput:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.minuteInput:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.hourInput:SetScript('OnTextChanged', function(self)
+        local n = tonumber(self:GetText())
+        if n then setTimeValues(n, minute, false) end
+    end)
+    f.minuteInput:SetScript('OnTextChanged', function(self)
+        local n = tonumber(self:GetText())
+        if n then setTimeValues(hour, n, false) end
+    end)
+    f.hourInput:SetScript('OnEditFocusLost', function() syncTimeUI(true) end)
+    f.minuteInput:SetScript('OnEditFocusLost', function() syncTimeUI(true) end)
+    if type(f.hourInput.EnableMouseWheel) == 'function' then f.hourInput:EnableMouseWheel(true) end
+    f.hourInput:SetScript('OnMouseWheel', function(_, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        setTimeValues((hour + (delta > 0 and 1 or -1) + 24) % 24, minute, true)
+    end)
+    if type(f.minuteInput.EnableMouseWheel) == 'function' then f.minuteInput:EnableMouseWheel(true) end
+    f.minuteInput:SetScript('OnMouseWheel', function(_, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        setTimeValues(hour, (minute + (delta > 0 and 5 or -5) + 60) % 60, true)
+    end)
+    for idx, ph in ipairs({19, 20, 21, 22}) do
+        local px = 102 + (idx - 1) * 56
+        local chip
+        if OldKraken.UIStyle.Chip then
+            chip = OldKraken.UIStyle.Chip(f, string.format('%02d:00', ph), {width = 50, height = 34, fontSize = 11, rounded = true, center = true, selStyle = true, active = (ph == 20)})
+            chip:SetPoint('TOPLEFT', f, 'TOPLEFT', px, -470)
+        else
+            chip = action(f, string.format('%02d:00', ph), px, -470, 50, function() end, nil, {rounded = true, height = 34})
+            function chip:SetActive(a) self.active = a and true or false end
+        end
+        chip.presetHour = ph
+        chip:SetScript('OnClick', function() setTimeValues(ph, 0, true) end)
+        f.timePresetChips[idx] = chip
+    end
 
     -- Місць stepper (2-40)
     local sizeCaption = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    sizeCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 770, -359); sizeCaption:SetText(T('Місць · 2–40'))
+    sizeCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 748, -388); sizeCaption:SetText(T('Місць · 2–40'))
     if muted then sizeCaption:SetTextColor(muted[1], muted[2], muted[3]) end
     f.size = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
     OldKraken.UIStyle.Input(f.size)
-    f.size:SetPoint('TOPLEFT', f, 'TOPLEFT', 806, -380); f.size:SetSize(58, 34)
-    f.size:SetAutoFocus(false); f.size:SetJustifyH('CENTER'); f.size:SetText('10')
+    f.size:SetPoint('TOPLEFT', f, 'TOPLEFT', 788, -406); f.size:SetSize(72, 34)
+    f.size:SetAutoFocus(false); f.size:SetJustifyH('CENTER'); f.size:SetText('20')
     f.size.label = sizeCaption
     f.size:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
     f.size:SetScript('OnTextChanged', function() f:UpdateSummary() end)
@@ -2214,16 +2699,16 @@ local function createWindow(parent)
         f.size:SetText(tostring(nextVal))
         f:UpdateSummary()
     end
-    f.sizeMinus = action(f, '-', 770, -380, 34, function() stepSize(-1) end, nil, {rounded = true, height = 34})
-    f.sizePlus = action(f, '+', 866, -380, 34, function() stepSize(1) end, nil, {rounded = true, height = 34})
+    f.sizeMinus = action(f, '-', 748, -406, 36, function() stepSize(-1) end, nil, {rounded = true, height = 34})
+    f.sizePlus = action(f, '+', 864, -406, 36, function() stepSize(1) end, nil, {rounded = true, height = 34})
 
-    -- Row 2: Опис (full width 900)
+    -- Row 2 right: Опис
     local descCaption = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    descCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -430); descCaption:SetText(T('Опис · необов’язково'))
+    descCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 344, -452); descCaption:SetText(T('Опис · необов’язково'))
     if muted then descCaption:SetTextColor(muted[1], muted[2], muted[3]) end
     f.description = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
     OldKraken.UIStyle.Input(f.description)
-    f.description:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -451); f.description:SetSize(900, 34)
+    f.description:SetPoint('TOPLEFT', f, 'TOPLEFT', 344, -470); f.description:SetSize(556, 34)
     f.description:SetAutoFocus(false); f.description:SetTextInsets(10, 10, 0, 0); f.description:SetText('')
     f.description.label = descCaption
     f.descriptionHint = f.description:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
@@ -2241,42 +2726,98 @@ local function createWindow(parent)
         end
     end)
 
-    -- Step 2: Location cards + 'Без конкретної локації' button
+    -- Step 2: Location cards + 'Без конкретної локації' button + 'Усі підземелля'
     local activityButton = f:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    activityButton:SetPoint('TOPLEFT', f, 'TOPLEFT', 210, -196); activityButton:SetSize(280, 20); activityButton:SetJustifyH('LEFT')
+    activityButton:SetPoint('TOPLEFT', f, 'TOPLEFT', 210, -190); activityButton:SetSize(280, 20); activityButton:SetJustifyH('LEFT')
+    activityButton:Hide()
     f.activityButton = activityButton
 
     local function chooseActivity(value)
         activity = value
+        if value ~= '' then
+            for _, entry in ipairs(catalog[currentKind] or {}) do
+                if entry.value == value and entry.size and f.size then
+                    f.size:SetText(tostring(entry.size))
+                    break
+                end
+            end
+        end
         syncAutoTitle()
         activityButton:SetText(value ~= '' and activityLabels[value] or T('Без конкретної локації'))
-        if f.noLocationButton and f.noLocationButton.SetActive then
-            f.noLocationButton:SetActive(value == '')
-        end
         if catalog[currentKind] then f:ShowActivityCards() end
         f:UpdateSummary()
     end
 
     if OldKraken.UIStyle.Chip then
-        f.noLocationButton = OldKraken.UIStyle.Chip(f, T('Без конкретної локації'), {width = 182, height = 34, center = true, active = true, selStyle = true})
-        f.noLocationButton:SetPoint('TOPLEFT', f, 'TOPLEFT', 718, -187)
-        f.noLocationButton:SetScript('OnClick', function() chooseActivity('') end)
+        f.allDungeonsChip = OldKraken.UIStyle.Chip(f, T('Усі підземелля'), {width = 136, height = 28, fontSize = 11, rounded = true, center = true, active = false, selStyle = true})
+        f.allDungeonsChip:SetPoint('TOPLEFT', f, 'TOPLEFT', 764, -182)
+        f.allDungeonsChip:SetScript('OnClick', function() showAllDungeons = not showAllDungeons; if f.activityCards then f.activityCards.offset = 0 end; f:ShowActivityCards() end)
     else
-        f.noLocationButton = action(f, T('Без конкретної локації'), 718, -187, 182, function() chooseActivity('') end)
-        f.noLocationButton:SetHeight(34)
+        f.allDungeonsChip = action(f, T('Усі підземелля'), 764, -182, 136, function() showAllDungeons = not showAllDungeons; if f.activityCards then f.activityCards.offset = 0 end; f:ShowActivityCards() end, nil, {rounded = true, height = 28})
+    end
+    f.allDungeonsChip:Hide()
+
+    f.guildPresetLabel = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    f.guildPresetLabel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -184); f.guildPresetLabel:SetText(T('Швидкі шаблони (необов’язково)'))
+    if muted then f.guildPresetLabel:SetTextColor(muted[1], muted[2], muted[3]) end
+    f.guildPresetLabel:Hide()
+    f.guildPresetChips = {}
+    local guildPresets = {
+        {label = T('Зібрання гільдії'), width = 148},
+        {label = T('Гільд-банкет / Роздача'), width = 180},
+        {label = T('Допомога з квестами'), width = 166},
+    }
+    local gpx = 0
+    for idx, gp in ipairs(guildPresets) do
+        local chip
+        if OldKraken.UIStyle.Chip then
+            chip = OldKraken.UIStyle.Chip(f, gp.label, {width = gp.width, height = 30, fontSize = 11, rounded = true, center = true, selStyle = true, active = false})
+            chip:SetPoint('TOPLEFT', f, 'TOPLEFT', gpx, -204)
+        else
+            chip = action(f, gp.label, gpx, -204, gp.width, function() end, nil, {rounded = true, height = 30})
+            function chip:SetActive(a) self.active = a and true or false end
+        end
+        chip.presetLabel = gp.label
+        chip:SetScript('OnClick', function()
+            f.title:SetText(gp.label)
+            for _, c in ipairs(f.guildPresetChips) do if c.SetActive then c:SetActive(c == chip) end end
+            f:UpdateSummary()
+        end)
+        chip:Hide()
+        f.guildPresetChips[idx] = chip
+        gpx = gpx + gp.width + 8
     end
 
     local grid = CreateFrame('Frame', nil, f)
-    grid:SetSize(900, 74); grid:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -232)
+    grid:SetSize(900, 140); grid:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -216)
     grid:SetFrameLevel(f:GetFrameLevel() + 5); grid:EnableMouse(true); grid:EnableMouseWheel(true)
     grid.heading = f.step2.title
-    local clip = CreateFrame('Frame', nil, grid); clip:SetPoint('TOPLEFT', grid, 'TOPLEFT', 0, 0); clip:SetSize(900, 70)
+    local clip = CreateFrame('Frame', nil, grid); clip:SetPoint('TOPLEFT', grid, 'TOPLEFT', 0, 0); clip:SetSize(888, 136)
     if clip.SetClipsChildren then pcall(clip.SetClipsChildren, clip, true) end
-    local body = CreateFrame('Frame', nil, clip); body:SetSize(900, 1)
+    local body = CreateFrame('Frame', nil, clip); body:SetSize(888, 1)
+    local colors = OldKraken.UIStyle.Colors or {}
+    local scrollTrack = grid:CreateTexture(nil, 'BACKGROUND')
+    scrollTrack:SetSize(6, 134); scrollTrack:SetPoint('TOPRIGHT', grid, 'TOPRIGHT', 0, 0)
+    if scrollTrack.SetColorTexture then scrollTrack:SetColorTexture(unpack(colors.scrollTrack or {0.035, 0.045, 0.068, 0.9})) end
+    scrollTrack:Hide()
+    local scrollThumb = grid:CreateTexture(nil, 'OVERLAY')
+    scrollThumb:SetSize(6, 36); scrollThumb:SetPoint('TOP', scrollTrack, 'TOP', 0, 0)
+    if scrollThumb.SetColorTexture then scrollThumb:SetColorTexture(unpack(colors.scrollThumb or {0.34, 0.41, 0.56, 0.95})) end
+    scrollThumb:Hide()
     grid.cards = {}; grid.offset = 0; grid.full = 1
     function grid:ScrollTo(value)
-        self.offset = math.max(0, math.min(math.max(0, self.full - 70), value))
+        local maxOff = math.max(0, self.full - 136)
+        self.offset = math.max(0, math.min(maxOff, value))
         body:ClearAllPoints(); body:SetPoint('TOPLEFT', clip, 'TOPLEFT', 0, self.offset)
+        if maxOff > 0 then
+            local thumbH = math.max(24, math.floor(134 * 136 / self.full))
+            local thumbY = -math.floor((134 - thumbH) * (self.offset / maxOff))
+            scrollThumb:SetHeight(thumbH)
+            scrollThumb:ClearAllPoints(); scrollThumb:SetPoint('TOP', scrollTrack, 'TOP', 0, thumbY)
+            scrollTrack:Show(); scrollThumb:Show()
+        else
+            scrollTrack:Hide(); scrollThumb:Hide()
+        end
     end
     local function wheel(_, delta)
         if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
@@ -2285,39 +2826,85 @@ local function createWindow(parent)
     grid:SetScript('OnMouseWheel', wheel); clip:EnableMouseWheel(true); clip:SetScript('OnMouseWheel', wheel)
     f.activityCards = grid
     function f:ShowActivityCards()
-        f.step2:SetTitle(currentKind == 'raid' and T('Оберіть рейд') or (currentKind == 'dungeon' and T('Оберіть підземелля') or T('Локація')))
-        local width = 292
+        f.step2:SetTitle(currentKind == 'raid' and T('Оберіть рейд') or (currentKind == 'dungeon' and T('Оберіть підземелля') or (currentKind == 'pvp' and T('Поле бою / PvP') or T('Локація'))))
+        local width = 288
         local level = type(UnitLevel) == 'function' and tonumber((UnitLevel('player'))) or 0; level = level or 0
-        local count = 0
-        local gold = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
-        for _, entry in ipairs(catalog[currentKind] or {}) do
-            if entry.value ~= '' then
-                count = count + 1
-                local card = grid.cards[count]
-                if not card then
-                    card = CreateFrame('Button', nil, body); OldKraken.UIStyle.Button(card)
-                    card:SetSize(width, 64); card:SetPoint('TOPLEFT', body, 'TOPLEFT', ((count - 1) % 3) * (width + 12), -math.floor((count - 1) / 3) * 70)
-                    card.art = card:CreateTexture(nil, 'ARTWORK'); card.art:SetSize(44, 44); card.art:SetPoint('TOPLEFT', card, 'TOPLEFT', 11, -10)
-                    card.title = card:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); card.title:SetPoint('TOPLEFT', card, 'TOPLEFT', 67, -13); card.title:SetSize(width - 75, 20); card.title:SetJustifyH('LEFT'); card.title:SetWordWrap(false)
-                    if gold then card.title:SetTextColor(gold[1], gold[2], gold[3]) end
-                    card.levels = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall'); card.levels:SetPoint('TOPLEFT', card, 'TOPLEFT', 67, -34); card.levels:SetWidth(width - 75); card.levels:SetJustifyH('LEFT')
-                    if muted then card.levels:SetTextColor(muted[1], muted[2], muted[3]) end
-                    card:SetScript('OnClick', function(self) if self.entry then chooseActivity(self.entry.value) end end)
-                    card:EnableMouseWheel(true); card:SetScript('OnMouseWheel', wheel)
-                    grid.cards[count] = card
-                end
-                card.entry = entry
-                local fits = level == 0 or (level >= entry.min - 2 and level <= entry.max + 2)
-                catalog.SetArtwork(card.art, entry.value); card.art:SetDesaturated(not fits); card.art:SetAlpha(fits and 1 or 0.55)
-                card.title:SetText(entry.label)
-                card.levels:SetText(T('рівень ') .. (entry.min == entry.max and tostring(entry.min) or (entry.min .. '–' .. entry.max)) .. (fits and T('  |cff69dc8cпід ваш рівень|r') or ''))
-                if OldKraken.UIStyle.ApplySelection then OldKraken.UIStyle.ApplySelection(card, entry.value == activity) end
-                card:UnlockHighlight()
-                card:Show()
+        local isDungeon = currentKind == 'dungeon'
+        local hasFit = false
+        if isDungeon and level > 0 then
+            for _, entry in ipairs(catalog.dungeon or {}) do
+                if entry.value ~= '' and level >= entry.min - 2 and level <= entry.max + 2 then hasFit = true; break end
             end
         end
+        if f.allDungeonsChip then
+            f.allDungeonsChip:SetShown(f.creationMode and isDungeon and (level == 0 or hasFit))
+            if f.allDungeonsChip.SetActive then f.allDungeonsChip:SetActive(showAllDungeons) end
+        end
+        local filterByLevel = isDungeon and (not showAllDungeons) and level > 0 and hasFit
+        local count = 0
+        local gold = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
+        local items = {{value = '', label = T('Без конкретної локації'), isAny = true}}
+        for _, entry in ipairs(catalog[currentKind] or {}) do
+            if entry.value ~= '' then
+                local fits = currentKind == 'pvp' or level == 0 or (level >= entry.min - 2 and level <= entry.max + 2)
+                if (not filterByLevel) or fits or entry.value == activity then
+                    items[#items + 1] = entry
+                end
+            end
+        end
+        for _, entry in ipairs(items) do
+            count = count + 1
+            local fits = entry.isAny or currentKind == 'pvp' or level == 0 or (level >= entry.min - 2 and level <= entry.max + 2)
+            local card = grid.cards[count]
+            if not card then
+                card = CreateFrame('Button', nil, body); OldKraken.UIStyle.Button(card)
+                card:SetSize(width, 64); card:SetPoint('TOPLEFT', body, 'TOPLEFT', ((count - 1) % 3) * (width + 12), -math.floor((count - 1) / 3) * 70)
+                card.art = card:CreateTexture(nil, 'ARTWORK'); card.art:SetSize(44, 44); card.art:SetPoint('TOPLEFT', card, 'TOPLEFT', 11, -10)
+                card.title = card:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); card.title:SetPoint('TOPLEFT', card, 'TOPLEFT', 67, -8); card.title:SetSize(width - 75, 28); card.title:SetJustifyH('LEFT'); card.title:SetWordWrap(true)
+                if gold then card.title:SetTextColor(gold[1], gold[2], gold[3]) end
+                card.levels = card:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall'); card.levels:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 67, 8); card.levels:SetWidth(width - 75); card.levels:SetJustifyH('LEFT')
+                if muted then card.levels:SetTextColor(muted[1], muted[2], muted[3]) end
+                card:SetScript('OnClick', function(self) if self.entry then chooseActivity(self.entry.value) end end)
+                card:SetScript('OnEnter', function(self)
+                    if GameTooltip and self.entry then
+                        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+                        GameTooltip:SetText(self.entry.label)
+                        if self.entry.isAny then
+                            GameTooltip:AddLine(T('Будь-яка локація'), 1, 1, 1, true)
+                        elseif self.entry.min and self.entry.max then
+                            GameTooltip:AddLine(T('Рекомендовані рівні: ') .. (self.entry.min == self.entry.max and tostring(self.entry.min) or (self.entry.min .. '–' .. self.entry.max)), 1, 1, 1, true)
+                        end
+                        GameTooltip:Show()
+                    end
+                end)
+                card:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+                card:EnableMouseWheel(true); card:SetScript('OnMouseWheel', wheel)
+                grid.cards[count] = card
+            end
+            card.entry = entry
+            if entry.isAny then
+                card.art:SetTexture('Interface\\Icons\\INV_Misc_Map_01')
+                card.art:SetDesaturated(false); card.art:SetAlpha(1)
+                card.title:SetText(entry.label)
+                card.levels:SetText(T('Будь-яка локація'))
+            else
+                catalog.SetArtwork(card.art, entry.value); card.art:SetDesaturated(not fits); card.art:SetAlpha(fits and 1 or 0.55)
+                card.title:SetText(entry.label)
+                local lvlText = T('рівень ') .. (entry.min == entry.max and tostring(entry.min) or (entry.min .. '–' .. entry.max))
+                if currentKind == 'pvp' and entry.size then
+                    lvlText = (entry.min .. '–' .. entry.max) .. ' · ' .. entry.size .. T(' місць')
+                elseif fits then
+                    lvlText = lvlText .. T('  |cff69dc8cпід ваш рівень|r')
+                end
+                card.levels:SetText(lvlText)
+            end
+            if OldKraken.UIStyle.ApplySelection then OldKraken.UIStyle.ApplySelection(card, entry.value == activity) end
+            card:UnlockHighlight()
+            card:Show()
+        end
         for i = count + 1, #grid.cards do grid.cards[i]:Hide(); grid.cards[i].entry = nil end
-        grid.full = math.max(1, math.ceil(count / 3) * 70); body:SetHeight(grid.full)
+        local rows = math.ceil(count / 3)
+        grid.full = rows > 0 and (rows * 70 - 6) or 1; body:SetHeight(grid.full)
         if grid.kind ~= currentKind then grid.offset = 0; grid.kind = currentKind end
         grid:ScrollTo(grid.offset); grid:Show()
     end
@@ -2332,33 +2919,73 @@ local function createWindow(parent)
         {key = 'pvp', label = kinds.pvp, width = 76},
         {key = 'guild', label = kinds.guild, width = 128},
     }
+    layoutCreateForm = function()
+        local shiftY = currentKind == 'guild' and 120 or 0
+        f.step3:ClearAllPoints(); f.step3:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -362 + shiftY)
+        f.title.label:ClearAllPoints(); f.title.label:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -388 + shiftY)
+        f.title:ClearAllPoints(); f.title:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -406 + shiftY)
+        f.dateCaption:ClearAllPoints(); f.dateCaption:SetPoint('TOPLEFT', f, 'TOPLEFT', 424, -388 + shiftY)
+        if f.quickDateChips then
+            local qx = {424, 508}
+            for idx, chip in ipairs(f.quickDateChips) do
+                chip:ClearAllPoints(); chip:SetPoint('TOPLEFT', f, 'TOPLEFT', qx[idx] or 424, -406 + shiftY)
+            end
+        end
+        f.dateButton:ClearAllPoints(); f.dateButton:SetPoint('TOPLEFT', f, 'TOPLEFT', 586, -406 + shiftY)
+        f.size.label:ClearAllPoints(); f.size.label:SetPoint('TOPLEFT', f, 'TOPLEFT', 748, -388 + shiftY)
+        f.sizeMinus:ClearAllPoints(); f.sizeMinus:SetPoint('TOPLEFT', f, 'TOPLEFT', 748, -406 + shiftY)
+        f.size:ClearAllPoints(); f.size:SetPoint('TOPLEFT', f, 'TOPLEFT', 788, -406 + shiftY)
+        f.sizePlus:ClearAllPoints(); f.sizePlus:SetPoint('TOPLEFT', f, 'TOPLEFT', 864, -406 + shiftY)
+        timeLabel:ClearAllPoints(); timeLabel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -452 + shiftY)
+        minuteLabel:ClearAllPoints(); minuteLabel:SetPoint('TOPLEFT', f, 'TOPLEFT', 43, -479 + shiftY)
+        f.hourInput:ClearAllPoints(); f.hourInput:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -470 + shiftY)
+        f.minuteInput:ClearAllPoints(); f.minuteInput:SetPoint('TOPLEFT', f, 'TOPLEFT', 52, -470 + shiftY)
+        for idx, chip in ipairs(f.timePresetChips or {}) do
+            chip:ClearAllPoints(); chip:SetPoint('TOPLEFT', f, 'TOPLEFT', 102 + (idx - 1) * 56, -470 + shiftY)
+        end
+        f.description.label:ClearAllPoints(); f.description.label:SetPoint('TOPLEFT', f, 'TOPLEFT', 344, -452 + shiftY)
+        f.description:ClearAllPoints(); f.description:SetPoint('TOPLEFT', f, 'TOPLEFT', 344, -470 + shiftY)
+    end
     local function showActivity()
         local enabled = catalog[currentKind] ~= nil
         for key, chip in pairs(f.kindChips) do
             if chip.SetActive then chip:SetActive(key == currentKind) end
         end
-        f.step2:SetTitle(currentKind == 'raid' and T('Оберіть рейд') or (currentKind == 'dungeon' and T('Оберіть підземелля') or T('Локація')))
-        activityButton:SetShown(f.creationMode)
-        activityButton:SetText(activity ~= '' and activityLabels[activity] or T('Без конкретної локації'))
-        if f.noLocationButton and f.noLocationButton.SetActive then f.noLocationButton:SetActive(activity == '') end
+        f.step2:SetShown(f.creationMode and enabled)
+        f.step2:SetTitle(currentKind == 'raid' and T('Оберіть рейд') or (currentKind == 'dungeon' and T('Оберіть підземелля') or (currentKind == 'pvp' and T('Поле бою / PvP') or T('Локація'))))
+        if f.allDungeonsChip then f.allDungeonsChip:SetShown(f.creationMode and currentKind == 'dungeon') end
+        if f.guildPresetLabel then f.guildPresetLabel:SetShown(f.creationMode and not enabled) end
+        for _, chip in ipairs(f.guildPresetChips or {}) do
+            chip:SetShown(f.creationMode and not enabled)
+            if chip.SetActive then chip:SetActive((f.title:GetText() or '') == chip.presetLabel) end
+        end
+        activityButton:Hide()
         if f.creationMode and enabled then f:ShowActivityCards() else grid:Hide() end
+        layoutCreateForm()
         f:UpdateSummary()
+    end
+    f.ShowActivity = showActivity
+    local function defaultSizeForKind(kindKey)
+        if kindKey == 'dungeon' then return '5'
+        elseif kindKey == 'raid' then return '20'
+        end
+        return '10'
     end
     local chipX = 0
     for _, item in ipairs(chipOrder) do
         local kindKey = item.key
         local chip
         if OldKraken.UIStyle.Chip then
-            chip = OldKraken.UIStyle.Chip(f, item.label, {width = item.width, height = 34, center = true, active = (kindKey == currentKind), selStyle = true})
+            chip = OldKraken.UIStyle.Chip(f, item.label, {width = item.width, height = 34, rounded = true, center = true, active = (kindKey == currentKind), selStyle = true})
             chip:SetPoint('TOPLEFT', f, 'TOPLEFT', chipX, -138)
         else
-            chip = action(f, item.label, chipX, -138, item.width, function() end)
-            chip:SetHeight(34)
+            chip = action(f, item.label, chipX, -138, item.width, function() end, nil, {rounded = true, height = 34})
             function chip:SetActive(a) self.active = a and true or false end
         end
         chip:SetScript('OnClick', function()
             currentKind = kindKey
             activity = ''
+            if f.size then f.size:SetText(defaultSizeForKind(kindKey)) end
             syncAutoTitle()
             showActivity()
         end)
@@ -2369,6 +2996,7 @@ local function createWindow(parent)
         if not kinds[kindKey] then return false end
         currentKind = kindKey
         activity = ''
+        if f.size then f.size:SetText(defaultSizeForKind(kindKey)) end
         syncAutoTitle()
         showActivity()
         return true
@@ -2406,16 +3034,17 @@ local function createWindow(parent)
 
     local function setNonDescControlsEnabled(enabled)
         local flag = enabled == true
-        if f.title then
-            if f.title.SetEnabled then f.title:SetEnabled(flag) end
-            if f.title.EnableMouse then f.title:EnableMouse(flag) end
+        for _, box in ipairs({f.title, f.size, f.hourInput, f.minuteInput}) do
+            if box and box.SetEnabled then box:SetEnabled(flag) end
+            if box and box.EnableMouse then box:EnableMouse(flag) end
         end
-        if f.size then
-            if f.size.SetEnabled then f.size:SetEnabled(flag) end
-            if f.size.EnableMouse then f.size:EnableMouse(flag) end
-        end
-        for _, btn in ipairs({f.dateButton, f.sizeMinus, f.sizePlus, f.noLocationButton}) do
+        for _, btn in ipairs({f.dateButton, f.sizeMinus, f.sizePlus, f.allDungeonsChip}) do
             if btn and btn.SetEnabled then btn:SetEnabled(flag) end
+        end
+        for _, list in ipairs({f.quickDateChips, f.timePresetChips, f.guildPresetChips}) do
+            for _, btn in ipairs(list or {}) do
+                if btn and btn.SetEnabled then btn:SetEnabled(flag) end
+            end
         end
         for _, menu in ipairs({f.hourMenu, f.minuteMenu}) do
             if menu then
@@ -2445,8 +3074,18 @@ local function createWindow(parent)
     end
 
     local function resetDraft()
+        local wasEditing = editingKey ~= nil
         editingKey = nil
         editingMode = nil
+        if wasEditing then
+            currentKind = 'raid'
+            activity = ''
+            showAllDungeons = false
+            setTimeValues(20, 0, true)
+            if f.size then f.size:SetText('20') end
+        end
+        highlightDateMissing(false)
+        if f.assistantsPanel then f.assistantsPanel:Hide() end
         autoFilledTitle = nil
         manualTitle = false
         settingAutoTitle = true
@@ -2454,6 +3093,7 @@ local function createWindow(parent)
         settingAutoTitle = false
         f.description:SetText('')
         if f.descriptionHint then f.descriptionHint:SetShown(false) end
+        for _, c in ipairs(f.guildPresetChips or {}) do if c.SetActive then c:SetActive(false) end end
         if f.submit then f.submit:SetText(T('Створити івент')) end
         if f.announceGuild then f.announceGuild:SetShown(true) end
         setNonDescControlsEnabled(true)
@@ -2471,6 +3111,7 @@ local function createWindow(parent)
             minute = dt.min or 0
             if f.hourMenu then UIDropDownMenu_SetText(f.hourMenu, string.format('%02d', hour)) end
             if f.minuteMenu then UIDropDownMenu_SetText(f.minuteMenu, string.format('%02d', minute)) end
+            syncTimeUI(true)
         end
         if f.size then f.size:SetText(tostring(e.size or 10)) end
         settingAutoTitle = true
@@ -2492,6 +3133,23 @@ local function createWindow(parent)
         populateFormFromEvent(e)
         setNonDescControlsEnabled(true)
         if f.submit then f.submit:SetText(T('Зберегти зміни')) end
+        f.creationMode = true
+        showActivity()
+        refresh()
+        return true
+    end
+
+    function f:OpenDuplicate(key)
+        local e = events[key]
+        if not active or type(e) ~= 'table' then return false end
+        editingKey = nil
+        editingMode = nil
+        populateFormFromEvent(e)
+        setDate(nil)
+        highlightDateMissing(false)
+        setNonDescControlsEnabled(true)
+        if f.announceGuild then f.announceGuild:SetShown(true) end
+        if f.submit then f.submit:SetText(T('Створити івент')) end
         f.creationMode = true
         showActivity()
         refresh()
@@ -2528,6 +3186,7 @@ local function createWindow(parent)
     end
 
     f.submit = action(f.summaryBar, T('Створити івент'), 713, -13, 170, function()
+        syncTimeUI(true)
         local day = getDate()
         if not day then
             highlightDateMissing(true)
@@ -2583,14 +3242,18 @@ local function createWindow(parent)
     f.formControls = {
         f.step1, f.step2, f.step3,
         f.kindChips.raid, f.kindChips.dungeon, f.kindChips.pvp, f.kindChips.guild,
-        f.noLocationButton, activityButton,
+        f.allDungeonsChip, f.guildPresetLabel,
+        f.guildPresetChips[1], f.guildPresetChips[2], f.guildPresetChips[3],
         f.title, f.title.label, f.dateButton, f.dateCaption,
-        timeLabel, minuteLabel, f.hourMenu, f.minuteMenu,
+        f.quickDateChips[1], f.quickDateChips[2],
+        timeLabel, minuteLabel, f.hourInput, f.minuteInput,
+        f.timePresetChips[1], f.timePresetChips[2], f.timePresetChips[3], f.timePresetChips[4],
         f.size, f.size.label, f.sizeMinus, f.sizePlus,
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel}
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
+    for _, chip in ipairs(f.attChips) do f.viewControls[#f.viewControls + 1] = chip end
     f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
     f:HookScript('OnShow', function()
         refresh()

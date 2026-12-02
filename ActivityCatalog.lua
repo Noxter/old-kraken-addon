@@ -45,6 +45,13 @@ local raids = {
     {value='onyxia', label='Лігво Оніксії (Ony)', min=60, max=60, size=40},
     {value='ubrs', label='Верхній пік Чорної гори (UBRS)', min=58, max=60, size=10},
 }
+local pvp = {
+    {value='', label='Усі / не вибрано'},
+    {value='av', label='Альтеракська долина (AV)', min=51, max=60, size=40},
+    {value='wsg', label='Ущелина Пісні Війни (WSG)', min=10, max=60, size=10},
+    {value='ab', label='Низина Араті (AB)', min=20, max=60, size=15},
+    {value='wpvp', label='World PvP / Загін', min=1, max=60, size=20},
+}
 local legacyDungeons = {
     {value='sm', label='Червоний монастир (SM)', min=30, max=46},
     {value='maraudon', label='Мародон (Mara)', min=46, max=55},
@@ -52,7 +59,7 @@ local legacyDungeons = {
     {value='ubrs', label='Верхній пік Чорної гори (UBRS)', min=58, max=60},
     {value='strat', label='Стратхольм (Strat)', min=58, max=60},
 }
-OldKraken.ActivityCatalog = {dungeon=dungeons, raid=raids, legacy={dungeon=legacyDungeons, raid={}}, roleIcons={
+OldKraken.ActivityCatalog = {dungeon=dungeons, raid=raids, pvp=pvp, legacy={dungeon=legacyDungeons, raid={}}, roleIcons={
     tank='|TInterface\\AddOns\\OldKraken\\Media\\RoleIcons.tga:16:16:0:0:64:16:0:16:0:16|t',
     healer='|TInterface\\AddOns\\OldKraken\\Media\\RoleIcons.tga:16:16:0:0:64:16:16:32:0:16|t',
     dps='|TInterface\\AddOns\\OldKraken\\Media\\RoleIcons.tga:16:16:0:0:64:16:32:48:0:16|t',
@@ -72,10 +79,17 @@ local activityArt = {
     scholo=131868, strat=131871, ['strat-live']=131871, ['strat-undead']=131871, shapers=7963783,
 }
 local raidArt = {barrowdeeps='BarrowDeeps', hyjalsummit='HyjalSummit', onyxia='Onyxia'}
+local pvpArt = {av='AlteracValley', wsg='WarsongGulch', ab='ArathiBasin', wpvp='WorldPvP'}
 function OldKraken.ActivityCatalog.SetArtwork(texture, activity)
     local raid=raidArt[activity]
     if raid then
         texture:SetTexture('Interface\\AddOns\\'..OldKraken.name..'\\Media\\Raids\\'..raid..'.tga')
+        texture:SetTexCoord(0,1,0,1)
+        return
+    end
+    local pvpTex=pvpArt[activity]
+    if pvpTex then
+        texture:SetTexture('Interface\\AddOns\\'..OldKraken.name..'\\Media\\PvP\\'..pvpTex..'.tga')
         texture:SetTexCoord(0,1,0,1)
         return
     end
@@ -86,7 +100,7 @@ function OldKraken.ActivityCatalog.SetArtwork(texture, activity)
 end
 
 local canonicalTitles = {}
-for _, list in ipairs({dungeons, raids, legacyDungeons}) do
+for _, list in ipairs({dungeons, raids, pvp, legacyDungeons}) do
     for _, entry in ipairs(list) do
         if type(entry.value) == 'string' and entry.value ~= '' and type(entry.label) == 'string' then
             local uk = entry.label
@@ -117,5 +131,6 @@ end
 if OldKraken.LocalizeTable then
     OldKraken.LocalizeTable(dungeons, 'label')
     OldKraken.LocalizeTable(raids, 'label')
+    OldKraken.LocalizeTable(pvp, 'label')
     OldKraken.LocalizeTable(legacyDungeons, 'label')
 end

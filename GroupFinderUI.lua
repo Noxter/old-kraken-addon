@@ -1932,25 +1932,18 @@ local function createWindow(parent)
     picker.showAllActive=false
     if OldKraken.UIStyle and OldKraken.UIStyle.Chip then
         picker.showAll=OldKraken.UIStyle.Chip(picker,T('Усі підземелля'),{width=132,height=26,fontSize=11,rounded=true,center=true,selStyle=true,active=false})
-        picker.showAll:SetPoint('TOPLEFT',picker,'TOPLEFT',456,-4)
+        picker.showAll:SetPoint('TOPLEFT',picker,'TOPLEFT',672,-4)
         picker.showAll:SetScript('OnClick',function()
             picker.showAllActive=not picker.showAllActive
             picker.offset=0
             f.UpdateActivityCards()
         end)
     else
-        picker.showAll=button(picker,T('Усі підземелля'),456,-4,132,function()
+        picker.showAll=button(picker,T('Усі підземелля'),672,-4,132,function()
             picker.showAllActive=not picker.showAllActive
             picker.offset=0
             f.UpdateActivityCards()
         end,26,nil,{rounded=true})
-    end
-    if OldKraken.UIStyle and OldKraken.UIStyle.Chip then
-        picker.clear=OldKraken.UIStyle.Chip(picker,T('Без конкретного підземелля'),{width=208,height=26,fontSize=11,rounded=true,center=true,selStyle=true,active=(dungeon=='')})
-        picker.clear:SetPoint('TOPLEFT',picker,'TOPLEFT',596,-4)
-        picker.clear:SetScript('OnClick',function() selectActivity('') end)
-    else
-        picker.clear=button(picker,T('Без конкретного підземелля'),596,-4,208,function() selectActivity('') end,26,nil,{rounded=true})
     end
     local clip=CreateFrame('Frame',nil,picker)
     clip:SetPoint('TOPLEFT',picker,'TOPLEFT',6,-36); clip:SetSize(808,396)
@@ -1999,47 +1992,79 @@ local function createWindow(parent)
         end
         local count=0
         local firstFit,selectedIndex
+        local items = {{value='', label=(category=='raid' and T('Без конкретного рейду') or T('Без конкретного підземелля')), isAny=true}}
         for _,entry in ipairs(catalog[category] or catalog.dungeon) do
             if entry.value~='' then
                 local fits=level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
                 if (not filterByLevel) or fits or entry.value==dungeon then
-                    count=count+1
-                    local card=picker.cards[count]
-                if not card then
-                    card=CreateFrame('Button',nil,picker.content)
-                    card:SetSize(258,64)
-                    card:SetPoint('TOPLEFT',picker.content,'TOPLEFT',((count-1)%3)*270,-math.floor((count-1)/3)*70)
-                    card.fill=card:CreateTexture(nil,'BACKGROUND'); card.fill:SetAllPoints(card)
-                    card.edges={}
-                    for _,side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'}) do
-                        local edge=card:CreateTexture(nil,'OVERLAY')
-                        if side=='TOP' or side=='BOTTOM' then
-                            edge:SetPoint(side..'LEFT',card,side..'LEFT',0,0); edge:SetPoint(side..'RIGHT',card,side..'RIGHT',0,0); edge:SetHeight(1)
-                        else
-                            edge:SetPoint('TOP'..side,card,'TOP'..side,0,0); edge:SetPoint('BOTTOM'..side,card,'BOTTOM'..side,0,0); edge:SetWidth(1)
-                        end
-                        card.edges[#card.edges+1]=edge
+                    items[#items+1]=entry
+                end
+            end
+        end
+        for _,entry in ipairs(items) do
+            count=count+1
+            local fits=entry.isAny or level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
+            local card=picker.cards[count]
+            if not card then
+                card=CreateFrame('Button',nil,picker.content)
+                card:SetSize(258,64)
+                card:SetPoint('TOPLEFT',picker.content,'TOPLEFT',((count-1)%3)*270,-math.floor((count-1)/3)*70)
+                card.fill=card:CreateTexture(nil,'BACKGROUND'); card.fill:SetAllPoints(card)
+                card.edges={}
+                for _,side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'}) do
+                    local edge=card:CreateTexture(nil,'OVERLAY')
+                    if side=='TOP' or side=='BOTTOM' then
+                        edge:SetPoint(side..'LEFT',card,side..'LEFT',0,0); edge:SetPoint(side..'RIGHT',card,side..'RIGHT',0,0); edge:SetHeight(1)
+                    else
+                        edge:SetPoint('TOP'..side,card,'TOP'..side,0,0); edge:SetPoint('BOTTOM'..side,card,'BOTTOM'..side,0,0); edge:SetWidth(1)
                     end
-                    card.art=card:CreateTexture(nil,'ARTWORK'); card.art:SetPoint('TOPLEFT',card,'TOPLEFT',1,-1); card.art:SetSize(62,62)
-                    card.title=card:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
-                    card.title:SetPoint('TOPLEFT',card,'TOPLEFT',71,-8); card.title:SetSize(177,28); card.title:SetJustifyH('LEFT')
-                    card.levels=card:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
-                    card.levels:SetPoint('BOTTOMLEFT',card,'BOTTOMLEFT',71,7); card.levels:SetSize(177,16); card.levels:SetJustifyH('LEFT')
-                    local hover=card:CreateTexture(nil,'HIGHLIGHT'); hover:SetAllPoints(card); hover:SetColorTexture(1,0.8,0.3,0.12)
-                    card:SetHighlightTexture(hover)
-                    card:EnableMouseWheel(true); card:SetScript('OnMouseWheel',scrollActivities)
-                    card:SetScript('OnClick',function(self) if self.entry then selectActivity(self.entry.value) end end)
-                    card:SetScript('OnEnter',function(self)
-                        if GameTooltip and self.entry then
-                            GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.entry.label)
+                    card.edges[#card.edges+1]=edge
+                end
+                card.art=card:CreateTexture(nil,'ARTWORK'); card.art:SetPoint('TOPLEFT',card,'TOPLEFT',1,-1); card.art:SetSize(62,62)
+                card.title=card:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+                card.title:SetPoint('TOPLEFT',card,'TOPLEFT',71,-8); card.title:SetSize(177,28); card.title:SetJustifyH('LEFT')
+                card.levels=card:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+                card.levels:SetPoint('BOTTOMLEFT',card,'BOTTOMLEFT',71,7); card.levels:SetSize(177,16); card.levels:SetJustifyH('LEFT')
+                local hover=card:CreateTexture(nil,'HIGHLIGHT'); hover:SetAllPoints(card); hover:SetColorTexture(1,0.8,0.3,0.12)
+                card:SetHighlightTexture(hover)
+                card:EnableMouseWheel(true); card:SetScript('OnMouseWheel',scrollActivities)
+                card:SetScript('OnClick',function(self) if self.entry then selectActivity(self.entry.value) end end)
+                card:SetScript('OnEnter',function(self)
+                    if GameTooltip and self.entry then
+                        GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.entry.label)
+                        if self.entry.isAny then
+                            GameTooltip:AddLine(T('Пошук групи без прив’язки до локації'),1,1,1,true)
+                        else
                             GameTooltip:AddLine(T('Рекомендовані рівні: ')..self.entry.min..'–'..self.entry.max,1,1,1,true)
                             if self.levelNote then GameTooltip:AddLine(self.levelNote,self.levelColor[1],self.levelColor[2],self.levelColor[3],true) end
-                            GameTooltip:Show()
                         end
-                    end)
-                    card:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
-                    picker.cards[count]=card
+                        GameTooltip:Show()
+                    end
+                end)
+                card:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+                picker.cards[count]=card
+            end
+            if entry.isAny then
+                card.entry=entry; card.fitsLevel=true
+                card.levelNote=nil; card.levelColor=nil
+                card.art:SetTexture('Interface\\Icons\\INV_Misc_Map_01'); if card.art.SetTexCoord then card.art:SetTexCoord(0,1,0,1) end; card.art:SetDesaturated(false); card.art:SetAlpha(1)
+                card.selected=(dungeon=='')
+                card.title:SetText(entry.label)
+                if card.selected then
+                    card.title:SetTextColor(1,1,1); card.fill:SetColorTexture(0.15,0.21,0.44,1)
+                else
+                    card.title:SetTextColor(1,0.91,0.65); card.fill:SetColorTexture(0.10,0.09,0.07,1)
                 end
+                card.levels:SetText(T('Будь-яка локація'))
+                local r,g,b=0.23,0.25,0.28
+                local thickness=1
+                if card.selected then r,g,b=0.45,0.60,1.0; thickness=2 end
+                for idx,edge in ipairs(card.edges) do
+                    edge:SetColorTexture(r,g,b,1)
+                    if idx<=2 then edge:SetHeight(thickness) else edge:SetWidth(thickness) end
+                end
+                card:Show()
+            else
                 local tooLow=level>0 and entry.min and level<entry.min-2
                 local tooHigh=level>0 and entry.max and level>entry.max+2
                 if fits and not firstFit then firstFit=count end
@@ -2054,26 +2079,25 @@ local function createWindow(parent)
                 end
                 catalog.SetArtwork(card.art,entry.value); card.art:SetDesaturated(not fits); card.art:SetAlpha(fits and 1 or 0.65)
                 card.selected=entry.value==dungeon
-                    card.title:SetText(entry.label)
-                    if card.selected then
-                        card.title:SetTextColor(1,1,1)
-                        card.fill:SetColorTexture(0.15,0.21,0.44,1)
-                    else
-                        card.title:SetTextColor(fits and 1 or 0.8,fits and 0.91 or 0.8,fits and 0.65 or 0.8)
-                        card.fill:SetColorTexture(fits and 0.14 or 0.06,fits and 0.11 or 0.065,0.06,1)
-                    end
-                    local levelBadge = fits and T('  |cff69dc8cпід ваш рівень|r') or (tooLow and T('  |cffff7a6eнизький рівень|r') or (tooHigh and T('  |cff9ba9bcвище рівня|r') or ''))
-                    card.levels:SetText(entry.min..'–'..entry.max..levelBadge)
-                    local r,g,b=0.23,0.25,0.28
-                    local thickness=1
-                    if card.selected then r,g,b=0.45,0.60,1.0; thickness=2
-                    elseif fits then r,g,b=0.55,0.42,0.16 end
-                    for idx,edge in ipairs(card.edges) do
-                        edge:SetColorTexture(r,g,b,1)
-                        if idx<=2 then edge:SetHeight(thickness) else edge:SetWidth(thickness) end
-                    end
-                    card:Show()
+                card.title:SetText(entry.label)
+                if card.selected then
+                    card.title:SetTextColor(1,1,1)
+                    card.fill:SetColorTexture(0.15,0.21,0.44,1)
+                else
+                    card.title:SetTextColor(fits and 1 or 0.8,fits and 0.91 or 0.8,fits and 0.65 or 0.8)
+                    card.fill:SetColorTexture(fits and 0.14 or 0.06,fits and 0.11 or 0.065,0.06,1)
                 end
+                local levelBadge = fits and T('  |cff69dc8cпід ваш рівень|r') or (tooLow and T('  |cffff7a6eнизький рівень|r') or (tooHigh and T('  |cff9ba9bcвище рівня|r') or ''))
+                card.levels:SetText(entry.min..'–'..entry.max..levelBadge)
+                local r,g,b=0.23,0.25,0.28
+                local thickness=1
+                if card.selected then r,g,b=0.45,0.60,1.0; thickness=2
+                elseif fits then r,g,b=0.55,0.42,0.16 end
+                for idx,edge in ipairs(card.edges) do
+                    edge:SetColorTexture(r,g,b,1)
+                    if idx<=2 then edge:SetHeight(thickness) else edge:SetWidth(thickness) end
+                end
+                card:Show()
             end
         end
         for i=count+1,#picker.cards do picker.cards[i].entry=nil; picker.cards[i]:Hide() end
@@ -2085,11 +2109,6 @@ local function createWindow(parent)
             picker.category=category
         end
         picker:ScrollTo(picker.offset)
-        if picker.clear.SetActive then
-            picker.clear:SetActive(dungeon == '')
-        elseif OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
-            OldKraken.UIStyle.ApplySelection(picker.clear, dungeon == '')
-        end
     end
     f.dungeonLabel = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
     f.dungeonLabel:SetPoint('TOPLEFT', f, 'TOPLEFT', 460, -389); f.dungeonLabel:SetText(T('Підземелля'))

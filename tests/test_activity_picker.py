@@ -15,7 +15,7 @@ assert(rawget(ui,'dungeonButton')==nil,'obsolete popup button must be removed')
 for _,name in ipairs(UISpecialFrames) do assert(name~='OldKrakenActivityPicker') end
 local filteredCount=0
 for _,card in ipairs(picker.cards) do
-    if card:IsShown() and card.entry then
+    if card:IsShown() and card.entry and not card.entry.isAny then
         filteredCount=filteredCount+1
         assert(card.fitsLevel or card.selected,'default dungeon view must show only level-matching or selected dungeons')
     end
@@ -27,7 +27,7 @@ assert(picker.showAllActive)
 local count=0
 local wc,rfc,scholo
 for _,card in ipairs(picker.cards) do
-    if card:IsShown() and card.entry then
+    if card:IsShown() and card.entry and not card.entry.isAny then
         count=count+1; assert(card.entry.value~='' and card.art.texture)
         if card.entry.value=='wc' then wc=card end
         if card.entry.value=='rfc' then rfc=card end
@@ -48,8 +48,8 @@ assert(ui.minBox:GetText()=='17' and ui.maxLevelBox:GetText()=='24')
 assert(ui.dungeonSelection.text=='Печери Стогонів (WC)')
 picker:ScrollTo(100000); assert(picker.offset==picker.fullHeight-picker.viewportHeight)
 picker:ScrollTo(-100); assert(picker.offset==0)
-picker.clear.scripts.OnClick()
-assert(picker:IsShown() and not wc.selected)
+picker.cards[1].scripts.OnClick(picker.cards[1])
+assert(picker:IsShown() and not wc.selected and picker.cards[1].selected)
 assert(ui.dungeonSelection.text=='Оберіть картку вище')
 for i=1,10 do
     for _,entry in ipairs(ui.tabs) do if entry.key=='all' then entry.button.scripts.OnClick() end end
@@ -60,10 +60,10 @@ end
 assert(#createdFrames==allocated,'reopening creation must reuse cards')
 selectDropdown(ui.categoryButton,'raid')
 local raids=0
-for _,card in ipairs(picker.cards) do if card:IsShown() and card.entry then raids=raids+1 end end
+for _,card in ipairs(picker.cards) do if card:IsShown() and card.entry and not card.entry.isAny then raids=raids+1 end end
 assert(raids==#OldKraken.ActivityCatalog.raid-1 and picker.offset==0)
 assert(picker.heading.text=='Оберіть рейд')
-picker.cards[1].scripts.OnClick(picker.cards[1])
+picker.cards[2].scripts.OnClick(picker.cards[2])
 assert(picker:IsShown() and ui.minBox:GetText()=='60' and ui.maxLevelBox:GetText()=='60')
 for _,card in ipairs(picker.cards) do if type(card.entry)=='table' and card.entry.value=='ubrs' then card.scripts.OnClick(card) end end
 assert(ui.minBox:GetText()=='58' and ui.maxLevelBox:GetText()=='60' and ui.maxBox:GetText()=='10')

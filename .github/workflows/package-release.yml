@@ -54,6 +54,11 @@ jobs:
             cp "Media/Raids/$raid.tga" package/OldKraken/Media/Raids/
           done
           cp Media/Raids/CREDITS.txt package/OldKraken/Media/Raids/
+          mkdir -p package/OldKraken/Media/PvP
+          for pvp in AlteracValley WarsongGulch ArathiBasin WorldPvP; do
+            test -f "Media/PvP/$pvp.tga" || { echo "Missing PvP image: $pvp"; exit 1; }
+            cp "Media/PvP/$pvp.tga" package/OldKraken/Media/PvP/
+          done
           cd package
           zip -r ../OldKraken.zip OldKraken
           unzip -l ../OldKraken.zip

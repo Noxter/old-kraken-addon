@@ -179,17 +179,19 @@ assert(firstFrame.creationMode and firstFrame.step1:IsShown() and firstFrame.ste
 assert(firstFrame.kindChips.raid.active and not firstFrame.kindChips.pvp.active)
 assert(firstFrame.activityCards:IsShown() and firstFrame.activityCards.cards[1].height == 64 and firstFrame.activityCards.cards[1].art.width == 44)
 -- Selecting a location auto-fills the title unless the user typed a custom title.
-firstFrame.activityCards.cards[1].scripts.OnClick(firstFrame.activityCards.cards[1])
+firstFrame.activityCards.cards[2].scripts.OnClick(firstFrame.activityCards.cards[2])
 local autoTitle = firstFrame.title:GetText()
-assert(autoTitle ~= '' and firstFrame.activityCards.cards[1].isSelected and not firstFrame.noLocationButton.active)
-firstFrame.noLocationButton.scripts.OnClick()
-assert(firstFrame.noLocationButton.active and firstFrame.title:GetText() == 'Рейд')
-firstFrame.title:SetText('Власна назва рейду')
+assert(autoTitle ~= '' and firstFrame.activityCards.cards[2].isSelected and not firstFrame.activityCards.cards[1].isSelected)
 firstFrame.activityCards.cards[1].scripts.OnClick(firstFrame.activityCards.cards[1])
+assert(firstFrame.activityCards.cards[1].isSelected and firstFrame.title:GetText() == 'Рейд')
+firstFrame.title:SetText('Власна назва рейду')
+firstFrame.activityCards.cards[2].scripts.OnClick(firstFrame.activityCards.cards[2])
 assert(firstFrame.title:GetText() == 'Власна назва рейду', 'auto-fill must not overwrite manual title')
 -- Event kind chips preserve internal identifiers including pvp.
 firstFrame.kindChips.pvp.scripts.OnClick()
-assert(firstFrame.kindChips.pvp.active and not firstFrame.activityCards:IsShown())
+assert(firstFrame.kindChips.pvp.active and firstFrame.activityCards:IsShown())
+firstFrame.kindChips.guild.scripts.OnClick()
+assert(firstFrame.kindChips.guild.active and not firstFrame.activityCards:IsShown())
 firstFrame.kindChips.raid.scripts.OnClick()
 -- Stepper clamps between 2 and 40 and updates the live summary line.
 firstFrame.size:SetText('3')
@@ -211,6 +213,6 @@ firstFrame.previousPage.scripts.OnClick()
 firstFrame.eventRows[1].scripts.OnClick(firstFrame.eventRows[1])
 local selectedKey = firstFrame.visible and firstFrame.visible[1] and firstFrame.visible[1].key
 assert(selectedKey and OldKraken.GuildEvents:Signup(selectedKey, 'healer'))
-assert(firstFrame.signupRows[1] and firstFrame.signupRows[1].roleStatus.text:find(':26:26:0:0:64:16:16:32:0:16|t', 1, true),
+assert(firstFrame.signupRows[1] and firstFrame.signupRows[1].roleStatus.text:find(':18:18:0:0:64:16:16:32:0:16|t', 1, true),
     'healer role icon texcoords corrupted: ' .. tostring(firstFrame.signupRows[1] and firstFrame.signupRows[1].roleStatus.text))
 ''')
