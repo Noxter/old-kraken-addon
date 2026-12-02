@@ -143,10 +143,28 @@ def test_workshop_recipes_masters_cache_invalidation():
         assert(_G._mastersCollectCalls == callsBeforeRoster, 'I1: GUILD_ROSTER_UPDATE on recipes tab must not collect masters')
         frame.masterTab._scripts.OnClick(frame.masterTab)
         assert(_G._mastersCollectCalls == callsBeforeRoster + 1, 'I1: returning after GUILD_ROSTER_UPDATE must rebuild masters cache')
+
+        -- I8: CaptureView / RestoreView preserves exactMasterQuery, exactMasterLabel, exactMasterText
+        R:ShowMasters(555, 0)
+        local captured = R:CaptureView()
+        assert(captured.exactMasterQuery == 'item:555', 'I8: CaptureView must save exactMasterQuery')
+        R:RestoreView(captured)
+        assert(R:CaptureView().exactMasterQuery == 'item:555', 'I8: RestoreView must restore exactMasterQuery')
     ''')
+
+
+def test_i6_and_i8_source_guards():
+    orders_src = (ROOT / 'WorkshopOrders.lua').read_text(encoding='utf-8')
+    recipes_src = (ROOT / 'WorkshopRecipes.lua').read_text(encoding='utf-8')
+    assert "T('Завантаження назви…')" in orders_src
+    assert 'math.min(4, #form.previewReagentRows)' in orders_src, 'I6: reagent preview must cap at 4 rows when note is present'
+    assert 'window.orderForm.UpdateOrderPreview' in orders_src, 'I6: item data change must refresh order preview'
+    assert 'if m.name ~= identity then' in orders_src, 'I8: crafters preview must exclude self'
+    assert 'if selectRecipe and rawMasters then' in recipes_src, 'I8: selectRecipe must exclude self from rowMasters'
 
 
 if __name__ == '__main__':
     test_locale_no_comment_duplicate()
     test_workshop_recipes_masters_cache_invalidation()
+    test_i6_and_i8_source_guards()
     print('Audit 0.5.12 regression checks passed')

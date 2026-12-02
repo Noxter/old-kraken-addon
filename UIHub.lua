@@ -305,6 +305,11 @@ local function createWindow()
         Hub.versionListenerRegistered = true
         OldKraken:On('VERSION_STATUS_CHANGED', Hub.RefreshVersionIndicator)
         OldKraken:On('VERSION_SETTING_CHANGED', Hub.RefreshVersionIndicator)
+        OldKraken:On('COMPATIBILITY_GATE_CHANGED', function()
+            if Hub.frame and Hub.frame:IsShown() and Hub.currentPage then
+                Hub:ShowPage(Hub.currentPage)
+            end
+        end)
     end
 
     frame:EnableMouseWheel(true)

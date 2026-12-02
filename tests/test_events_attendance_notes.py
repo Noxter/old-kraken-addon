@@ -785,8 +785,36 @@ def test_c1_c2_c3_c4_sidecar_and_layout():
     """)
 
 
+def test_i4_reset_draft_clears_duplicate_and_date():
+    alice = make_client('Alice')
+    alice.execute("""
+        local ev = OldKraken.GuildEvents
+        local future = GetServerTime() + 5 * 86400
+        assert(ev:Create('Dungeon Run', 'Orig desc', future, 'dungeon', 5, 'ubrs'))
+        local store = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Alice Test Realm']
+        local key = next(store.owned)
+        ev:Show()
+        local ui = OldKrakenEventsFrame
+        assert(ui:OpenDuplicate(key))
+        assert(ui.size:GetText() == '5')
+        ui.cancelCreate._scripts.OnClick(ui.cancelCreate)
+        assert(ui.size:GetText() == '20', 'I4: cancel after OpenDuplicate must reset size to 20')
+        assert(ui.hourInput:GetText() == '20' and ui.minuteInput:GetText() == '00', 'I4: cancel must reset time to 20:00')
+        -- Re-entering create mode and clicking submit without picking a date must fail (date was cleared)
+        ui:SetCreationMode(true)
+        ui.title:SetText('New Event')
+        local countBefore = 0
+        for _ in pairs(store.owned) do countBefore = countBefore + 1 end
+        ui.submit._scripts.OnClick(ui.submit)
+        local countAfter = 0
+        for _ in pairs(store.owned) do countAfter = countAfter + 1 end
+        assert(countAfter == countBefore, 'I4: date must be cleared on resetDraft so submit cannot reuse old date')
+    """)
+
+
 if __name__ == '__main__':
     test_protocol_attendance_notes_and_rollback()
     test_duplicate_time_inputs_and_layout()
     test_c1_c2_c3_c4_sidecar_and_layout()
+    test_i4_reset_draft_clears_duplicate_and_date()
     print('GuildEvents attendance, notes, duplicate and time input checks passed')

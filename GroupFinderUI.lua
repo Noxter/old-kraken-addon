@@ -99,6 +99,7 @@ end
 local ROLE_ICON_DARK = {0.04, 0.055, 0.08}
 local SLOT_NEUTRAL = {0.35, 0.39, 0.46, 1}
 local categories = {'dungeon', 'quest', 'world', 'raid', 'pvp', 'other'}
+local createCategories = {'dungeon', 'raid', 'pvp'}
 local categoryLabels = {dungeon='Підземелля', quest='Квести', world='Відкритий світ', raid='Рейд', pvp='PvP', other='Інше'}
 local roles = {'tank', 'healer', 'dps', 'flex'}
 local roleLabels = {['']='Не визначено', tank='Танк', healer='Лікар', dps='DPS', flex='Гнучка'}
@@ -1415,9 +1416,9 @@ refresh=function()
         window.maxLevelHint:SetShown(tab == 'all' and not focused and maxText == '')
     end
     if window.freeFilter then window.freeFilter:Hide() end
+    local showCards=tab=='create' and (category=='dungeon' or category=='raid' or category=='pvp')
     window.creationFooter:SetShown(tab=='create')
-    window.LayoutCreation()
-    local showCards=tab=='create' and (category=='dungeon' or category=='raid')
+    window.LayoutCreation(showCards)
     window.activityPicker:SetShown(showCards)
     if showCards then window.UpdateActivityCards() end
     local advanced=tab=='create' and window.advancedCreation
@@ -1871,14 +1872,19 @@ local function createWindow(parent)
     f.maxLevelBox = input(f, T('Макс. рівень'), 205, -385, 80, '60')
     f.createFields = {f.titleBox, f.descriptionBox, f.maxBox, f.minBox, f.maxLevelBox}
     local autoDungeonTitle
-    f.categoryButton = dropdown(f, 305, -408, 140, choices(categories, categoryLabels),
+    local function emptyActivityText()
+        if category == 'raid' then return T('Без конкретного рейду') end
+        if category == 'pvp' then return T('Без конкретної PvP-активності') end
+        return T('Без конкретного підземелля')
+    end
+    f.categoryButton = dropdown(f, 305, -408, 140, choices(createCategories, categoryLabels),
         function() return category end, function(value)
             local previousCategory=category
             category=value
             if category ~= previousCategory then
                 if autoDungeonTitle and f.titleBox:GetText() == autoDungeonTitle then f.titleBox:SetText('') end
                 autoDungeonTitle=nil
-                dungeon=''; f.dungeonSelection:SetText(T('Без конкретного підземелля'))
+                dungeon=''; f.dungeonSelection:SetText(emptyActivityText())
             end
             if category == 'dungeon' then
                 f.maxBox:SetText('5')
@@ -1908,7 +1914,7 @@ local function createWindow(parent)
             f.minBox:SetText(tostring(recommended.min)); f.maxLevelBox:SetText(tostring(recommended.max))
             if recommended.size then f.maxBox:SetText(tostring(recommended.size)) end
         end
-        f.dungeonSelection:SetText(value~='' and dungeonLabels[value] or T('Без конкретного підземелля'))
+        f.dungeonSelection:SetText(value~='' and dungeonLabels[value] or emptyActivityText())
         f.UpdateActivityCards()
         refresh()
     end
@@ -1969,10 +1975,10 @@ local function createWindow(parent)
     f.dungeonSelection:SetSize(350,30); f.dungeonSelection:SetJustifyH('LEFT')
     f.dungeonSelection:SetText(T('Без конкретного підземелля'))
     f.UpdateActivityCards=function()
-        picker.heading:SetText(category=='raid' and T('Оберіть рейд') or T('Куди йдемо?'))
+        picker.heading:SetText(category=='raid' and T('Оберіть рейд') or (category=='pvp' and T('Оберіть PvP-активність') or T('Куди йдемо?')))
         local level=type(UnitLevel)=='function' and tonumber((UnitLevel('player'))) or 0
         level=level or 0
-        local isDungeonCat = category ~= 'raid'
+        local isDungeonCat = category == 'dungeon'
         local hasFit = false
         if isDungeonCat and level > 0 then
             for _,entry in ipairs(catalog[category] or catalog.dungeon) do
@@ -1992,10 +1998,10 @@ local function createWindow(parent)
         end
         local count=0
         local firstFit,selectedIndex
-        local items = {{value='', label=(category=='raid' and T('Без конкретного рейду') or T('Без конкретного підземелля')), isAny=true}}
+        local items = {{value='', label=emptyActivityText(), isAny=true}}
         for _,entry in ipairs(catalog[category] or catalog.dungeon) do
             if entry.value~='' then
-                local fits=level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
+                local fits=(not isDungeonCat) or level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
                 if (not filterByLevel) or fits or entry.value==dungeon then
                     items[#items+1]=entry
                 end
@@ -2003,7 +2009,7 @@ local function createWindow(parent)
         end
         for _,entry in ipairs(items) do
             count=count+1
-            local fits=entry.isAny or level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
+            local fits=(not isDungeonCat) or entry.isAny or level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
             local card=picker.cards[count]
             if not card then
                 card=CreateFrame('Button',nil,picker.content)
@@ -2327,10 +2333,13 @@ local function createWindow(parent)
     end)
     f.categoryButton:SetParent(options); f.categoryButton:ClearAllPoints(); f.categoryButton:SetPoint('TOPLEFT',options,'TOPLEFT',535,-26)
     f.categoryLabel:SetParent(options); f.categoryLabel:ClearAllPoints(); f.categoryLabel:SetPoint('TOPLEFT',options,'TOPLEFT',550,-12)
-    f.LayoutCreation=function()
+    f.LayoutCreation=function(showCards)
         local height=f.advancedCreation and 370 or 450
         picker:SetHeight(height); picker.viewportHeight=height-43
         clip:SetHeight(picker.viewportHeight); picker:ScrollTo(picker.offset)
+        local compact = (showCards == false)
+        options:ClearAllPoints(); options:SetPoint('TOPLEFT', f, 'TOPLEFT', 18, compact and -108 or -466)
+        footer:ClearAllPoints(); footer:SetPoint('TOPLEFT', f, 'TOPLEFT', 18, compact and -198 or -552)
     end
     options:Hide(); footer:Hide()
     f.applyButton = button(f, T('Подати заявку'), 587, -550, 296, function()

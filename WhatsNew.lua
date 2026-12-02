@@ -22,7 +22,6 @@ local CARDS = {
         title = 'PvP та пошук активностей',
         desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
         icon = 'Interface\\Icons\\INV_Shield_06',
-        tab = 'events',
     },
     {
         title = 'Майстерня і замовлення',

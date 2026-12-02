@@ -318,4 +318,144 @@ lua_hotfix.execute('''
     assert(comm:GetNewestKnownVersion() == '0.5.11', '0.5.11 must be newer than 0.5.10.1')
 ''')
 
+# 12. Passive Remote Compatibility Gate (OKP^GATE^): auth, conflicts, guild scope, TTL, auto-clear, fail-safe
+lua_remote_gate = make_runtime('0.5.12')
+lua_remote_gate.execute('''
+    local comm, hub = OldKraken.Communication, OldKraken.UIHub
+    local now = 1700000000
+    local guildName = 'Old Kraken'
+    local roster = {
+        { name = 'Member-Forever', rank = 2 },
+        { name = 'Officer-Forever', rank = 1 },
+        { name = 'Leader-Forever', rank = 0 },
+    }
+    function GetServerTime() return now end
+    function GetGuildInfo() return guildName end
+    function GetNumGuildMembers() return #roster end
+    function GetGuildRosterInfo(i)
+        local r = roster[i]
+        if not r then return nil end
+        return r.name, 'Rank', r.rank
+    end
+
+    -- Sending is disabled in 0.5.12: OKP^QUERY replies with OKP^HERE^ only, no OKP^GATE^
+    comm.queue = {}
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^QUERY', 'GUILD', 'Member-Forever')
+    local queuedGate = false
+    for _, item in ipairs(comm.queue) do
+        if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then queuedGate = true end
+    end
+    assert(not queuedGate, '0.5.12 must not send OKP^GATE^')
+
+    -- Fail-safe rejections: missing presence, mismatched presence, WHISPER channel, rank > 1, alpha sender, prerelease minVer, older/equal sender, minVer > senderVer, malformed
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'GUILD', 'Officer-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Gate without OKP^HERE^ presence must be rejected')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.12', 'GUILD', 'Officer-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'GUILD', 'Officer-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Gate with mismatched presence version must be rejected')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.13', 'GUILD', 'Officer-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'WHISPER', 'Officer-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Gate via WHISPER must be rejected')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.13', 'GUILD', 'Member-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'GUILD', 'Member-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Rank 2 member must not trigger gate')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.13-alpha.1', 'GUILD', 'Leader-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13-alpha.1^0.5.13', 'GUILD', 'Leader-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Alpha sender must not trigger gate')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.13', 'GUILD', 'Leader-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13-alpha.1', 'GUILD', 'Leader-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Prerelease minVersion must be rejected')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.12^0.5.12', 'GUILD', 'Leader-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Equal sender version must not trigger gate')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.14', 'GUILD', 'Leader-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'minVer > senderVer must be rejected')
+
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^bad', 'GUILD', 'Leader-Forever')
+    assert(not comm:GetCompatibilityGateState().blocked, 'Malformed OKP^GATE^ must not block')
+
+    -- Open Hub page BEFORE gate arrives -> valid OKP^GATE^ blocks already-open UI immediately without navigation
+    local page = hub:ShowPage('settings')
+    assert(page:IsShown() and not hub.gateOverlay:IsShown(), 'Settings page must be open before gate arrives')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.13^0.5.13', 'GUILD', 'Officer-Forever')
+    local st = comm:GetCompatibilityGateState()
+    assert(st.blocked == true and st.minVersion == '0.5.13', 'Valid officer OKP^GATE^ must block 0.5.12')
+    assert(not page:IsShown() and hub.gateOverlay:IsShown(), 'Already-open UIHub page must be blocked immediately')
+    assert(OldKraken.DB.settings.compatibilityGates['Forever\\001Old Kraken'].minVersion == '0.5.13')
+
+    -- Conflict resolution & GM priority:
+    -- 1. Officer upgrades officer policy 0.5.13 -> 0.5.14 (higher wins within same authority), then GM lowers officer policy 0.5.14 -> 0.5.13
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Officer-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.14', 'GUILD', 'Officer-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.14')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Leader-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.13', 'GUILD', 'Leader-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.13', 'GM must be able to lower an officer-set policy')
+    -- 2. Officer cannot override GM policy
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.14', 'GUILD', 'Officer-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.13', 'Officer must not override GM policy')
+    -- 3. Same GM can raise and then lower their own policy
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.14', 'GUILD', 'Leader-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.14', 'Same GM must raise own policy')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.13', 'GUILD', 'Leader-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.13', 'Same GM must lower own policy')
+
+    -- Author rank loss & GM succession:
+    -- 1. When Leader-Forever loses GM rank (demoted to rank 1), stored GM policy clears fail-open
+    roster[3].rank = 1
+    assert(not comm:GetCompatibilityGateState().blocked, 'Demoted GM policy must clear fail-open')
+    -- 2. New GM (Leader2-Forever, rank 0) sets and lowers policy
+    roster[#roster + 1] = { name = 'Leader2-Forever', rank = 0 }
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Leader2-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.14', 'GUILD', 'Leader2-Forever')
+    assert(comm:GetCompatibilityGateState().minVersion == '0.5.14', 'New GM must set policy')
+    -- 3. Officer loses guild membership -> officer policy clears fail-open
+    roster[4].rank = 1
+    assert(not comm:GetCompatibilityGateState().blocked)
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.13', 'GUILD', 'Officer-Forever')
+    assert(comm:GetCompatibilityGateState().blocked and comm:GetCompatibilityGateState().minVersion == '0.5.13')
+    table.remove(roster, 2) -- remove Officer-Forever from guild roster
+    assert(not comm:GetCompatibilityGateState().blocked, 'Removed author policy must clear fail-open')
+    -- Restore Officer-Forever and Leader-Forever for remaining tests
+    roster = {
+        { name = 'Member-Forever', rank = 2 },
+        { name = 'Officer-Forever', rank = 1 },
+        { name = 'Leader-Forever', rank = 0 },
+    }
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Leader-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.13', 'GUILD', 'Leader-Forever')
+    assert(comm:GetCompatibilityGateState().blocked)
+
+    -- Guild scope isolation
+    guildName = 'Other Guild'
+    assert(not comm:GetCompatibilityGateState().blocked, 'Gate policy must be scoped to guild')
+    guildName = 'Old Kraken'
+    assert(comm:GetCompatibilityGateState().blocked, 'Returning to gated guild restores block')
+
+    -- TTL expiry (14 days) clears stale policy
+    now = now + 14 * 86400 + 1
+    assert(not comm:GetCompatibilityGateState().blocked, 'Expired policy must unblock UI')
+    assert(OldKraken.DB.settings.compatibilityGates['Forever\\001Old Kraken'] == nil, 'Expired policy must be cleared')
+
+    -- Auto-clear on upgrade
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^HERE^0.5.14', 'GUILD', 'Leader-Forever')
+    comm:OnAddonMessage(comm.PREFIX, 'OKP^GATE^0.5.14^0.5.13', 'GUILD', 'Leader-Forever')
+    assert(comm:GetCompatibilityGateState().blocked)
+    OldKraken.version = '0.5.13'
+    local _origMeta = GetAddOnMetadata
+    local _origCAddOns = C_AddOns and C_AddOns.GetAddOnMetadata
+    GetAddOnMetadata = function() return '0.5.13' end
+    if C_AddOns then C_AddOns.GetAddOnMetadata = function() return '0.5.13' end end
+    assert(not comm:GetCompatibilityGateState().blocked, 'Upgraded client must auto-unblock')
+    assert(OldKraken.DB.settings.compatibilityGates['Forever\\001Old Kraken'] == nil, 'Upgraded client must clear stored policy')
+    GetAddOnMetadata = _origMeta
+    if C_AddOns then C_AddOns.GetAddOnMetadata = _origCAddOns end
+''')
+
 print('Version awareness checks passed')

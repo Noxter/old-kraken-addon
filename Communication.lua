@@ -127,6 +127,7 @@ local function messageTrafficKind(message)
     end
     if message == 'OKP^QUERY' then return 'OKP_QUERY' end
     if message == 'OKP^HERE' or message:sub(1, 9) == 'OKP^HERE^' then return 'OKP_HERE' end
+    if message:sub(1, 9) == 'OKP^GATE^' then return 'OKP_GATE' end
     if message:sub(1, 9) == 'OKP^SPEC^' then return 'OKP_SPEC' end
     if message:sub(1, 10) == 'OKP^SPEC2^' then return 'OKP_SPEC2' end
     if message:sub(1, 5) == 'TEST^' then return 'TEST' end
@@ -757,13 +758,162 @@ function Communication:CompareVersions(left, right)
 end
 Communication.UPDATE_URL = 'https://www.curseforge.com/wow/addons/old-kraken'
 Communication.COMPATIBILITY_GATE_ENABLED = false
+Communication.GATE_RECEIVER_ENABLED = true
 Communication.MIN_SUPPORTED_VERSION = nil
+local GATE_POLICY_TTL = 14 * 86400
+
+local function ResolveRealmScope()
+    if OldKraken.Database and type(OldKraken.Database.GetRealmScope) == 'function' then
+        return OldKraken.Database:GetRealmScope()
+    end
+    local realm = GetRealmName and GetRealmName()
+    if Secret(realm) then return nil end
+    if realm == '' then return 'Forever' end
+    if type(realm) ~= 'string' or realm == '' then return nil end
+    return realm
+end
+
+local function PresenceKey(name)
+    if Secret(name) or type(name) ~= 'string' or name == '' then return '' end
+    local realm = GetRealmName and GetRealmName() or ''
+    if not name:find('-', 1, true) then name = name .. '-' .. realm end
+    return (name:gsub('%s+', ''))
+end
+
+local function CompatibilityGateScope(self)
+    EnsurePresenceGuild(self)
+    local realm = ResolveRealmScope()
+    if self.presenceGuild == '' or Secret(realm) or type(realm) ~= 'string' or realm == '' then return nil end
+    return realm .. '\001' .. self.presenceGuild
+end
+
+local function GetGatePolicyTable(self)
+    local settings = OldKraken.DB and OldKraken.DB.settings
+    if type(settings) == 'table' then
+        if type(settings.compatibilityGates) ~= 'table' then settings.compatibilityGates = {} end
+        return settings.compatibilityGates
+    end
+    if type(self.remoteGatePolicies) ~= 'table' then self.remoteGatePolicies = {} end
+    return self.remoteGatePolicies
+end
+
+local function IsAuthorizedGateSender(self, sender, senderVersion)
+    local key = PresenceKey(sender)
+    if key == '' then return false end
+    if not (self.rosterPresence and self.rosterPresence[key]) then return false end
+    local recorded = self.rosterVersions and self.rosterVersions[key]
+    if type(recorded) ~= 'string' or recorded ~= senderVersion then return false end
+    local numMembers = GetNumGuildMembers and GetNumGuildMembers() or 0
+    if numMembers <= 0 or type(GetGuildRosterInfo) ~= 'function' then return false end
+    for i = 1, numMembers do
+        local name, _, rankIndex = GetGuildRosterInfo(i)
+        if PresenceKey(name) == key then
+            if type(rankIndex) == 'number' and rankIndex <= 1 then return rankIndex end
+            return false
+        end
+    end
+    return false
+end
+
+local function IsStoredGateAuthorStillAuthorized(entry)
+    if type(entry) ~= 'table' or type(entry.sender) ~= 'string' or entry.sender == '' then return false end
+    local numMembers = GetNumGuildMembers and GetNumGuildMembers() or 0
+    if numMembers <= 0 or type(GetGuildRosterInfo) ~= 'function' then
+        return true
+    end
+    local maxRank = (entry.senderRank == 0) and 0 or 1
+    for i = 1, numMembers do
+        local name, _, rankIndex = GetGuildRosterInfo(i)
+        if PresenceKey(name) == entry.sender then
+            return type(rankIndex) == 'number' and rankIndex <= maxRank
+        end
+    end
+    return false
+end
+
+function Communication:RecordCompatibilityGate(sender, senderVersion, minVersion)
+    if self.GATE_RECEIVER_ENABLED ~= true then return false end
+    if type(senderVersion) ~= 'string' or type(minVersion) ~= 'string' then return false end
+    if #senderVersion > 48 or #minVersion > 48 then return false end
+    if not senderVersion:match('^[%w%.%+%-]+$') or not minVersion:match('^[%w%.%+%-]+$') then return false end
+    local scope = CompatibilityGateScope(self)
+    if not scope then return false end
+    local localVersion = self:GetLocalVersion()
+    if not VersionParts(localVersion) then return false end
+    if not self:IsStableVersion(senderVersion) then return false end
+    if self:CompareVersions(senderVersion, localVersion) ~= 1 then return false end
+    if not self:IsStableVersion(minVersion) then return false end
+    if self:CompareVersions(minVersion, senderVersion) == 1 then return false end
+    local senderRank = IsAuthorizedGateSender(self, sender, senderVersion)
+    if senderRank == false then return false end
+
+    local gates = GetGatePolicyTable(self)
+    local now = GetServerTime and GetServerTime() or 0
+    if self:CompareVersions(localVersion, minVersion) ~= -1 then
+        if senderRank == 0 and type(gates[scope]) == 'table' then
+            gates[scope] = nil
+            if OldKraken.Fire then OldKraken:Fire('COMPATIBILITY_GATE_CHANGED') end
+            return true
+        end
+        return false
+    end
+
+    local existing = gates[scope]
+    if type(existing) == 'table' then
+        if type(existing.updatedAt) == 'number' and now > 0 and now - existing.updatedAt > GATE_POLICY_TTL then
+            gates[scope] = nil
+            existing = nil
+        elseif type(existing.minVersion) == 'string' and VersionParts(existing.minVersion) then
+            local existingIsGM = existing.senderRank == 0
+            local senderIsGM = senderRank == 0
+            if not senderIsGM then
+                if existingIsGM or self:CompareVersions(minVersion, existing.minVersion) == -1 then
+                    return false
+                end
+            end
+        end
+    end
+
+    gates[scope] = {
+        minVersion = minVersion,
+        sender = PresenceKey(sender),
+        senderRank = senderRank,
+        senderVersion = senderVersion,
+        updatedAt = now,
+    }
+    if OldKraken.Fire then OldKraken:Fire('COMPATIBILITY_GATE_CHANGED') end
+    return true
+end
 
 function Communication:GetCompatibilityGateState()
     local localVersion = self:GetLocalVersion()
-    local minVersion = self.MIN_SUPPORTED_VERSION
-    if self.COMPATIBILITY_GATE_ENABLED ~= true or type(minVersion) ~= 'string' or minVersion == '' then
-        return {blocked = false, localVersion = localVersion, minVersion = minVersion}
+    local minVersion = nil
+    if self.COMPATIBILITY_GATE_ENABLED == true and type(self.MIN_SUPPORTED_VERSION) == 'string' and self.MIN_SUPPORTED_VERSION ~= '' then
+        if VersionParts(self.MIN_SUPPORTED_VERSION) then
+            minVersion = self.MIN_SUPPORTED_VERSION
+        end
+    end
+
+    local scope = CompatibilityGateScope(self)
+    if scope then
+        local gates = GetGatePolicyTable(self)
+        local entry = gates[scope]
+        if type(entry) == 'table' then
+            local now = GetServerTime and GetServerTime() or 0
+            local expired = type(entry.updatedAt) ~= 'number' or (now > 0 and now - entry.updatedAt > GATE_POLICY_TTL)
+            local validMin = type(entry.minVersion) == 'string' and VersionParts(entry.minVersion) ~= nil
+            local cmpLocal = validMin and self:CompareVersions(localVersion, entry.minVersion) or nil
+            local authorAuthorized = IsStoredGateAuthorStillAuthorized(entry)
+            if expired or not validMin or cmpLocal ~= -1 or not authorAuthorized then
+                gates[scope] = nil
+            elseif not minVersion or self:CompareVersions(entry.minVersion, minVersion) == 1 then
+                minVersion = entry.minVersion
+            end
+        end
+    end
+
+    if not minVersion then
+        return {blocked = false, localVersion = localVersion, minVersion = nil}
     end
     local cmp = self:CompareVersions(localVersion, minVersion)
     return {
@@ -801,12 +951,6 @@ function Communication:CheckVersionNotification()
     settings.versionSessionNotified = newest
     Print(string.format(T('Доступна нова версія %s (у вас %s). Оновіть аддон на CurseForge (/okr).'), newest, tostring(localVersion)))
     return true
-end
-local function PresenceKey(name)
-    if Secret(name) or type(name) ~= 'string' or name == '' then return '' end
-    local realm = GetRealmName and GetRealmName() or ''
-    if not name:find('-', 1, true) then name = name .. '-' .. realm end
-    return (name:gsub('%s+', ''))
 end
 local function IsSelfPresenceKey(key)
     if key == '' then return false end
@@ -972,17 +1116,6 @@ local function RosterStorage()
     if roster.specSequences == nil then roster.specSequences = {} end
     if type(roster.localSpecs) ~= 'table' or type(roster.localSpecSeq) ~= 'table' or type(roster.specSequences) ~= 'table' then return nil end
     return roster
-end
-
-local function ResolveRealmScope()
-    if OldKraken.Database and type(OldKraken.Database.GetRealmScope) == 'function' then
-        return OldKraken.Database:GetRealmScope()
-    end
-    local realm = GetRealmName and GetRealmName()
-    if Secret(realm) then return nil end
-    if realm == '' then return 'Forever' end
-    if type(realm) ~= 'string' or realm == '' then return nil end
-    return realm
 end
 
 local function LocalSpecKey()
@@ -1280,6 +1413,15 @@ local function receiveAddonMessage(self, message, sender)
         local version = message:sub(10)
         if #version <= 48 and version:match('^[%w%.%+%-]+$') then
             self:RecordRosterPresence(sender, version)
+            recordTraffic(self, rxKind, 'rxLogical', 1)
+        else
+            recordTraffic(self, rxKind, 'rxDropped', 1)
+        end
+        return
+    elseif message:sub(1, 9) == 'OKP^GATE^' then
+        local raw = message:sub(10)
+        local senderVer, minVer = raw:match('^([^%^]+)%^([^%^]+)$')
+        if senderVer and minVer and self:RecordCompatibilityGate(sender, senderVer, minVer) then
             recordTraffic(self, rxKind, 'rxLogical', 1)
         else
             recordTraffic(self, rxKind, 'rxDropped', 1)

@@ -785,7 +785,8 @@ restoreDraft=function()
     local recipe=draft.recipe
     chosenRecipe=type(recipe)=='table' and int(recipe.item,0,100000000) and int(recipe.recipe,1,100000000)
         and {item=recipe.item,recipe=recipe.recipe,owner=nameOK(recipe.owner) and recipe.owner or nil} or nil
-    local chosenText=chosenRecipe and (orderItemName(chosenRecipe.item) or recipeOutputItemName(chosenRecipe.recipe) or (item~='' and item) or recipePlaceholder()) or recipePlaceholder()
+    local fallbackItem=(item~='' and item~=T('Завантаження назви…')) and item or nil
+    local chosenText=chosenRecipe and (orderItemName(chosenRecipe.item) or recipeOutputItemName(chosenRecipe.recipe) or fallbackItem or recipePlaceholder()) or recipePlaceholder()
     form.item:SetText(chosenText)
     UIDropDownMenu_SetText(window.professionMenu,professionNames[profession] or T('Оберіть професію'))
     UIDropDownMenu_SetText(window.materialsMenu,materialNames[materials])
@@ -1560,7 +1561,8 @@ local function createWindow(parent)
             end
             saveDraft()
             if self==form.note then
-                if type(form.UpdateOrderNotePreview)=='function' then form.UpdateOrderNotePreview() end
+                if chosenRecipe and type(form.UpdateOrderPreview)=='function' then form.UpdateOrderPreview()
+                elseif type(form.UpdateOrderNotePreview)=='function' then form.UpdateOrderNotePreview() end
             elseif type(form.UpdateOrderPreview)=='function' then
                 form.UpdateOrderPreview()
             end
@@ -1718,9 +1720,14 @@ local function createWindow(parent)
             if chosenRecipe then
                 local masters = OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes:FindMasters(chosenRecipe.item or 0, chosenRecipe.recipe or 0) or {}
                 local online = rosterPresentation()
-                local onCount = 0
-                for _, m in ipairs(masters) do if online[m.name] then onCount = onCount + 1 end end
-                form.previewCrafters:SetText(#masters > 0 and ('|cff69dc8c' .. #masters .. T(' майстр. · ') .. onCount .. T(' онлайн|r')) or '')
+                local totalCount, onCount = 0, 0
+                for _, m in ipairs(masters) do
+                    if m.name ~= identity then
+                        totalCount = totalCount + 1
+                        if online[m.name] then onCount = onCount + 1 end
+                    end
+                end
+                form.previewCrafters:SetText(totalCount > 0 and ('|cff69dc8c' .. totalCount .. T(' майстр. · ') .. onCount .. T(' онлайн|r')) or '')
             else
                 form.previewCrafters:SetText('')
             end
@@ -1763,7 +1770,8 @@ local function createWindow(parent)
                     end
                     table.sort(entries, function(a, b) return a.text < b.text end)
                     form.previewReagents:SetText('')
-                    local maxRows = #form.previewReagentRows
+                    local noteTxt = (form.note and form.note:GetText() or ''):match('^%s*(.-)%s*$')
+                    local maxRows = noteTxt ~= '' and math.min(4, #form.previewReagentRows) or #form.previewReagentRows
                     for rIdx = 1, math.min(maxRows, #entries) do
                         local rRow = form.previewReagentRows[rIdx]
                         if rIdx == maxRows and #entries > maxRows then
@@ -1865,7 +1873,9 @@ function Orders:ShowRecipe(r,owner)
     if form~=window and not self:OpenCreateForm() then return end
     profession=r.profession
     UIDropDownMenu_SetText(window.professionMenu,professionNames[profession])
-    form.item:SetText(orderItemName(r.item) or recipeOutputItemName(r.recipe) or (r.product~='' and r.product or r.name))
+    local prod=(r.product~='' and r.product~=T('Завантаження назви…')) and r.product or nil
+    local fallbackName=(r.name and r.name~='' and r.name~=T('Завантаження назви…')) and r.name or nil
+    form.item:SetText(orderItemName(r.item) or recipeOutputItemName(r.recipe) or prod or fallbackName or recipePlaceholder())
     chosenRecipe={item=r.item,recipe=r.recipe,owner=owner}
     if type(form.UpdateItemIcon)=='function' then form.UpdateItemIcon() end
     saveDraft()
@@ -1910,7 +1920,13 @@ end
 OldKraken:On('WORKSHOP_RECIPES_CHANGED',function() changed(); refreshCraftersPreview() end)
 OldKraken:On('WORKSHOP_INDEX_CHANGED',function() changed(); refreshCraftersPreview() end)
 
-OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED',changed)
+OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED',function()
+    changed()
+    if window and window.orderForm and isFrameVisible(window.createForm) then
+        if type(window.orderForm.UpdateItemIcon)=='function' then window.orderForm.UpdateItemIcon() end
+        if type(window.orderForm.UpdateOrderPreview)=='function' then window.orderForm.UpdateOrderPreview() end
+    end
+end)
 OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',changed)
 
 if OldKraken.LocalizeTable then

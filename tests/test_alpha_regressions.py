@@ -320,6 +320,35 @@ assert(#recipes:FindMasters(5555,101)==5)
 """)
 
 
+def test_pvp_cards_shown_and_fit_at_levels_10_20_60():
+    import runpy
+    lua = runpy.run_path(str(ROOT / 'tests/test_ui_smoke.py'))['lua']
+    lua.execute(r"""
+local ui = OldKrakenGroupFinderFrame
+ui:Show()
+if ui.tabs and ui.tabs[2] and ui.tabs[2].button and ui.tabs[2].button.scripts.OnClick then
+    ui.tabs[2].button.scripts.OnClick()
+end
+selectDropdown(ui.categoryButton, 'pvp')
+local origUnitLevel = UnitLevel
+for _, lvl in ipairs({10, 20, 60}) do
+    UnitLevel = function() return lvl end
+    ui.UpdateActivityCards()
+    local shown = {}
+    for _, card in ipairs(ui.activityPicker.cards or {}) do
+        if card:IsShown() and type(card.entry) == 'table' then
+            shown[#shown + 1] = card.entry.value
+            local levelText = card.levels and card.levels:GetText() or ''
+            assert(not string.find(levelText, 'низький рівень', 1, true), 'PvP card must not warn low level at ' .. lvl)
+            assert(not string.find(levelText, 'вище рівня', 1, true), 'PvP card must not warn high level at ' .. lvl)
+        end
+    end
+    assert(#shown == 5, 'Expected 5 PvP cards (Any + 4 PvP activities) at level ' .. lvl .. ', got ' .. #shown)
+end
+UnitLevel = origUnitLevel
+""")
+
+
 if __name__ == '__main__':
     test_event_cancellation_fits_and_survives_reconnect()
     test_owner_signup_fails_without_dangling_intent_when_packet_is_full()
@@ -332,4 +361,5 @@ if __name__ == '__main__':
     test_packaged_version_identifies_actual_commit()
     test_group_details_description_wrap_and_role_label_layer()
     test_workshop_masters_count_matches_details_by_profession()
+    test_pvp_cards_shown_and_fit_at_levels_10_20_60()
     print('Alpha regression checks passed')

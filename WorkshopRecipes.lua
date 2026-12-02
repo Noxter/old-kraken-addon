@@ -1367,7 +1367,14 @@ local function renderBody()
             row.icon:SetTexture(recipeIcon(r))
             row.name:SetText(displayRecipeName(r))
             local needIndex=byRecipe and (r.item or 0)>0 and not indexReady
-            local rowMasters=(byRecipe and not needIndex) and Recipes:FindMasters(r.item,r.recipe,r.profession) or nil
+            local rawMasters=(byRecipe and not needIndex) and Recipes:FindMasters(r.item,r.recipe,r.profession) or nil
+            local rowMasters=rawMasters
+            if selectRecipe and rawMasters then
+                rowMasters={}
+                for _,m in ipairs(rawMasters) do
+                    if m.name~=identity then rowMasters[#rowMasters+1]=m end
+                end
+            end
             local totalMasters=byRecipe and math.max(groupCounts[r.recipe] or 1, rowMasters and #rowMasters or 0) or 1
             if needIndex then
                 row.meta:SetText(professionNames[r.profession]..' · '..T('|cff9ba9bcОновлення індексу майстрів…|r'))
@@ -1973,6 +1980,7 @@ end
 function Recipes:CaptureView()
     return {profession=professionContext,tempProf=temporaryProfessionContext,master=selectedMaster,tab=tab,online=mastersOnline,
         selected=selectedEntry,owner=viewOwner,offset=offset,
+        exactMasterQuery=exactMasterQuery,exactMasterLabel=exactMasterLabel,exactMasterText=exactMasterText,
         results=resultSet,resultQuery=resultQuery,activeQuery=activeQuery,query=frame and frame.query:GetText() or '',status=frame and frame.status:GetText() or ''}
 end
 function Recipes:RestoreView(state)
@@ -1993,9 +2001,9 @@ function Recipes:RestoreView(state)
             if master.name==previousName then master.profession=selectedProfession; selectedMaster=master; break end
         end
     end
-    exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
+    exactMasterQuery,exactMasterLabel,exactMasterText=state.exactMasterQuery,state.exactMasterLabel,state.exactMasterText
     restoringView=true; frame.query:SetText(state.query or ''); restoringView=false
-    if tab=='recipes' and not professionContext then addCached('',textFilter(state.query)) end
+    if tab=='recipes' and not professionContext and not exactMasterQuery then addCached('',textFilter(state.query)) end
     frame.status:SetText(state.status or ''); render()
 end
 local function showRecipes(self,forceNavigation)

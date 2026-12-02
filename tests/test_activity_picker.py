@@ -67,8 +67,12 @@ picker.cards[2].scripts.OnClick(picker.cards[2])
 assert(picker:IsShown() and ui.minBox:GetText()=='60' and ui.maxLevelBox:GetText()=='60')
 for _,card in ipairs(picker.cards) do if type(card.entry)=='table' and card.entry.value=='ubrs' then card.scripts.OnClick(card) end end
 assert(ui.minBox:GetText()=='58' and ui.maxLevelBox:GetText()=='60' and ui.maxBox:GetText()=='10')
-selectDropdown(ui.categoryButton,'quest')
-assert(not picker:IsShown())
+selectDropdown(ui.categoryButton,'pvp')
+assert(picker:IsShown() and picker.heading.text=='Оберіть PvP-активність')
+local pvps=0
+for _,card in ipairs(picker.cards) do if card:IsShown() and card.entry and not card.entry.isAny then pvps=pvps+1 end end
+assert(pvps==#OldKraken.ActivityCatalog.pvp-1)
+selectDropdown(ui.categoryFilter,'quest')
 selectDropdown(ui.categoryButton,'dungeon')
 assert(ui.creationFooter:IsShown() and ui.creationFooter.height==46)
 assert(not ui.creationOptions:IsShown() and not ui.titleBox:IsShown())

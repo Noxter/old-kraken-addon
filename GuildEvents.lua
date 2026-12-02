@@ -3387,16 +3387,14 @@ local function createWindow(parent)
     end
 
     local function resetDraft()
-        local wasEditing = editingKey ~= nil
         editingKey = nil
         editingMode = nil
-        if wasEditing then
-            currentKind = 'raid'
-            activity = ''
-            showAllDungeons = false
-            setTimeValues(20, 0, true)
-            if f.size then f.size:SetText('20') end
-        end
+        currentKind = 'raid'
+        activity = ''
+        showAllDungeons = false
+        setDate(nil)
+        setTimeValues(20, 0, true)
+        if f.size then f.size:SetText('20') end
         highlightDateMissing(false)
         if f.assistantsPanel then f.assistantsPanel:Hide() end
         autoFilledTitle = nil
@@ -3567,7 +3565,7 @@ local function createWindow(parent)
     }
     f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
     for _, chip in ipairs(f.attChips) do f.viewControls[#f.viewControls + 1] = chip end
-    f.SetCreationMode=function(_,value) if f.ResetDraft then f:ResetDraft() end; f.creationMode=value==true; refresh() end
+    f.SetCreationMode=function(_,value) local nextMode=value==true; if (not nextMode or not f.creationMode) and f.ResetDraft then f:ResetDraft() end; f.creationMode=nextMode; refresh() end
     f:HookScript('OnShow', function()
         refresh()
         requestSyncOnOpen()

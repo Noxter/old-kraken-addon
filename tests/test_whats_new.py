@@ -205,7 +205,6 @@ lua.execute('''
             desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
             enTitle = 'PvP & Activity Picker',
             enDesc = 'New PvP category (AV, WSG, AB, World PvP) with custom art and level-based dungeon filtering.',
-            tab = 'events',
         },
         {
             title = 'Майстерня і замовлення',
@@ -255,7 +254,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'events', 'events', 'workshop', 'roster' }
+    local expectedTabs = { 'events', 'workshop', 'roster' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -315,7 +314,7 @@ lua.execute('''
     end
 
     -- Repeated transitions do not create duplicate cards or registrations.
-    for _, idx in ipairs({ 1, 2, 3, 4, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    for _, idx in ipairs({ 1, 2, 3, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
     local openCount = 0
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openCount = openCount + 1 end
@@ -349,7 +348,7 @@ lua.execute('''
     local savedTimer = C_Timer
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
-    local noTimerPage = click(openButtons[4])
+    local noTimerPage = click(openButtons[3])
     assert(shownPages[noTimerPage] == 'roster')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
