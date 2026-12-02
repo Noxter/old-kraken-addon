@@ -29,7 +29,7 @@ Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
 local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1}
+    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
 local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true }
 local PART_BYTES = 80
@@ -112,7 +112,7 @@ end
 
 local VALID_TYPES = { ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
     UPDATE = true, QUERY = true, SYNC = true, BUMP = true,
-    CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true,
+    CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true, CEVMETA = true,
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,

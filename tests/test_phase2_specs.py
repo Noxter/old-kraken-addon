@@ -634,7 +634,7 @@ local meta=getmetatable(f.detailsTitle); local old=meta.__index
 meta.__index=function(self,key) if key=='GetStringHeight' then return function() return 14 end end; return old(self,key) end
 for _,entry in ipairs(f.visible) do entry.event.people.Tester='dps'; entry.event.statuses.Tester='accepted' end
 f.eventRows[1].scripts.OnClick()
-assert(#f.signupRows>0 and f.signupRows[1].hover.tooltipStatus:find('Test Spec',1,true))
+assert(#f.signupRows>0 and ((f.signupRows[1].hover.tooltipStatus or '')..'\n'..(f.signupRows[1].hover.tooltipSpec or '')):find('Test Spec',1,true))
 """)
 
 

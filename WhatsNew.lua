@@ -22,7 +22,7 @@ local CARDS = {
         title = 'PvP та пошук активностей',
         desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
         icon = 'Interface\\Icons\\INV_Shield_06',
-        tab = 'groups',
+        tab = 'events',
     },
     {
         title = 'Майстерня і замовлення',
@@ -121,6 +121,8 @@ local function openTab(tabKey)
         if history and type(history.Show) == 'function' then history:Show() end
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage(tabKey)
+    elseif tabKey == 'events' and OldKraken.GuildEvents and type(OldKraken.GuildEvents.Show) == 'function' then
+        OldKraken.GuildEvents:Show()
     end
     local hub = OldKraken.UIHub and OldKraken.UIHub.frame
     if hub then

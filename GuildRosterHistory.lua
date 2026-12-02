@@ -685,6 +685,8 @@ local function populatePanel(container, panelWidth, panelHeight)
         searchHint:SetShown(not focused and activeSearch == "")
         if uiScroll and type(FauxScrollFrame_SetOffset) == "function" then
             FauxScrollFrame_SetOffset(uiScroll, 0)
+            local sb = uiScroll.ScrollBar or _G["OldKrakenRosterHistoryScrollScrollBar"]
+            if sb and type(sb.SetValue) == "function" then sb:SetValue(0) end
         end
         History:RenderUI()
     end)
@@ -743,6 +745,18 @@ local function populatePanel(container, panelWidth, panelHeight)
     scroll:SetPoint("TOPLEFT", listPanel, "TOPLEFT", 4, -8)
     scroll:SetPoint("BOTTOMRIGHT", listPanel, "BOTTOMRIGHT", -26, 32)
     if OldKraken.UIStyle and OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
+    local syncingScroll = false
+    local function syncScrollBar(offsetRows)
+        local sb = uiScroll and (uiScroll.ScrollBar or _G["OldKrakenRosterHistoryScrollScrollBar"])
+        if sb and type(sb.SetValue) == "function" then
+            local target = (offsetRows or 0) * ROW_HEIGHT
+            if type(sb.GetValue) ~= "function" or math.abs((sb:GetValue() or 0) - target) > 0.5 then
+                syncingScroll = true
+                sb:SetValue(target)
+                syncingScroll = false
+            end
+        end
+    end
     local function scrollHistory(_, delta)
         if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
         if not delta or delta == 0 then return end
@@ -754,6 +768,7 @@ local function populatePanel(container, panelWidth, panelHeight)
         if type(FauxScrollFrame_SetOffset) == "function" then
             FauxScrollFrame_SetOffset(scroll, nextOffset)
         end
+        syncScrollBar(nextOffset)
         History:RenderUI()
     end
     if type(listPanel.EnableMouseWheel) == "function" then listPanel:EnableMouseWheel(true) end
@@ -761,6 +776,7 @@ local function populatePanel(container, panelWidth, panelHeight)
     if type(scroll.EnableMouseWheel) == "function" then scroll:EnableMouseWheel(true) end
     scroll:SetScript("OnMouseWheel", scrollHistory)
     scroll:SetScript("OnVerticalScroll", function(self, offset)
+        if syncingScroll then return end
         if type(FauxScrollFrame_OnVerticalScroll) == "function" then
             FauxScrollFrame_OnVerticalScroll(self, offset, ROW_HEIGHT, function() History:RenderUI() end)
         end

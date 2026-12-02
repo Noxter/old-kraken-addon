@@ -32,12 +32,17 @@ local function trimNote(s)
     if s == '' or s:find('[%z\1-\31\127]') then return '' end
     if #s <= 40 then return s end
     local cut = 40
-    while cut > 0 and s:byte(cut) >= 128 and s:byte(cut) <= 191 do cut = cut - 1 end
-    if cut > 0 and s:byte(cut) >= 192 then cut = cut - 1 end
-    return s:sub(1, cut)
+    local nextByte = s:byte(cut + 1)
+    if nextByte and nextByte >= 128 and nextByte <= 191 then
+        while cut > 0 and s:byte(cut) >= 128 and s:byte(cut) <= 191 do cut = cut - 1 end
+        if cut > 0 and s:byte(cut) >= 192 then cut = cut - 1 end
+    end
+    return s:sub(1, cut):match('^(.-)%s*$') or ''
 end
 local active, identity, profile, storage = false, nil, nil, nil
-local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty, astDirty = {}, {}, {}, {}, {}, {}, {}, {}
+local events, directEvents, relayEvents, dirty, intents, newDirty, relayDirty, astDirty, metaDirty, pendingMeta = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+local MAX_PENDING_META = 100
+local PENDING_META_TTL = 600
 local sequence, lastQuery, nextRetry, lastUiQuery = 0, 0, 0, -30
 local assistantSeen = {}
 local actSession = tostring(type(GetServerTime) == 'function' and GetServerTime() or 0) .. '-' .. tostring(math.random(100000, 999999))
@@ -212,14 +217,59 @@ local function encodeAssistants(e)
     for _, name in ipairs(names) do f[#f + 1] = name end
     return codec._pack(f)
 end
+local function wireKind(e)
+    return (e and e.kind == 'pvp') and 'guild' or (e and e.kind)
+end
+local function wireActivity(e)
+    return (e and e.kind == 'pvp') and '' or ((e and e.activity) or '')
+end
+local function hasEventMeta(e)
+    if type(e) ~= 'table' then return false end
+    if e.kind == 'pvp' then return true end
+    if type(e.attendance) == 'table' and next(e.attendance) ~= nil then return true end
+    if type(e.notes) == 'table' and next(e.notes) ~= nil then return true end
+    return false
+end
 local function encode(e)
     local names = {}; for name in pairs(e.people) do names[#names+1] = name end
     table.sort(names)
-    local f = {e.id,e.owner,e.rev,e.when,e.kind,e.size,e.cancelled and '1' or '0',e.title,e.description,#names}
+    local f = {e.id,e.owner,e.rev,e.when,wireKind(e),e.size,e.cancelled and '1' or '0',e.title,e.description,#names}
     for _, name in ipairs(names) do f[#f+1]=name; f[#f+1]=e.people[name] end
-    f[#f+1]=e.activity or ''
+    f[#f+1]=wireActivity(e)
     local codes={}; for _,name in ipairs(names) do codes[#codes+1]=statusCode[(e.statuses or {})[name] or 'accepted'] end
     f[#f+1]=table.concat(codes)
+    return codec._pack(f)
+end
+local function decode(sender, payload, isRelay)
+    local f = codec._unpackFields(payload, 212)
+    if not f or #f < 10 then return nil end
+    local id, owner, rev, when, kind, size, cancelled, title, description, n = unpack(f,1,10)
+    rev, when, size, n = tonumber(rev), tonumber(when), tonumber(size), tonumber(n)
+    if not validID(id) or not validText(owner,1,128) or (not isRelay and sender ~= owner)
+        or not rev or rev % 1 ~= 0 or rev < 1 or rev > 2147483647
+        or not when or when % 1 ~= 0 or when < GetServerTime()-172800 or when > GetServerTime()+31622400
+        or not kinds[kind] or not size or size % 1 ~= 0 or size < 2 or size > 40
+        or (cancelled ~= '0' and cancelled ~= '1') or not validText(title,1,100)
+        or not validText(description,0,400) or not n or n % 1 ~= 0 or n < 0 or n > 100 or (#f < 10 + n*2 or #f > 12 + n*2) then return nil end
+    local activity=f[11+n*2] or ''
+    if not validActivity(kind,activity) then return nil end
+    local codes=f[12+n*2]
+    if codes and (#codes~=n or codes:find('[^PARD]')) then return nil end
+    local people, personStatuses = {}, {}
+    for i=1,n do
+        local name, role = f[9+i*2], f[10+i*2]
+        if not validText(name,1,128) or not roles[role] or people[name] then return nil end
+        people[name] = role
+        personStatuses[name]=codes and codeStatus[codes:sub(i,i)] or 'accepted'
+    end
+    local e={id=id,owner=owner,rev=rev,when=when,kind=kind,size=size,cancelled=cancelled=='1',title=title,description=description,people=people,statuses=personStatuses,attendance={},notes={},activity=activity}
+    if acceptedCount(e)>size then return nil end
+    return e
+end
+local function encodeMeta(e)
+    local names = {}; for name in pairs(e.people) do names[#names + 1] = name end
+    table.sort(names)
+    local pvpAct = (e.kind == 'pvp' and type(e.activity) == 'string') and e.activity or ''
     local hasAtt, attList = false, {}
     local noteParts = {}
     local attMap = type(e.attendance) == 'table' and e.attendance or {}
@@ -233,59 +283,129 @@ local function encode(e)
             noteParts[#noteParts + 1] = idx .. '\003' .. note
         end
     end
-    if hasAtt or #noteParts > 0 then
-        f[#f + 1] = hasAtt and table.concat(attList) or ''
-    end
-    if #noteParts > 0 then
-        f[#f + 1] = table.concat(noteParts, '\002')
-    end
-    return codec._pack(f)
+    return codec._pack({
+        e.id,
+        e.rev,
+        pvpAct,
+        #names,
+        hasAtt and table.concat(attList) or '',
+        #noteParts > 0 and table.concat(noteParts, '\002') or '',
+    })
 end
-local function decode(sender, payload, isRelay)
-    local f = codec._unpackFields(payload, 214)
-    if not f or #f < 10 then return nil end
-    local id, owner, rev, when, kind, size, cancelled, title, description, n = unpack(f,1,10)
-    rev, when, size, n = tonumber(rev), tonumber(when), tonumber(size), tonumber(n)
-    if not validID(id) or not validText(owner,1,128) or (not isRelay and sender ~= owner)
-        or not rev or rev % 1 ~= 0 or rev < 1 or rev > 2147483647
-        or not when or when % 1 ~= 0 or when < GetServerTime()-172800 or when > GetServerTime()+31622400
-        or not kinds[kind] or not size or size % 1 ~= 0 or size < 2 or size > 40
-        or (cancelled ~= '0' and cancelled ~= '1') or not validText(title,1,100)
-        or not validText(description,0,400) or not n or n % 1 ~= 0 or n < 0 or n > 100 or (#f < 10 + n*2 or #f > 14 + n*2) then return nil end
-    local activity=f[11+n*2] or ''
-    if not validActivity(kind,activity) then return nil end
-    local codes=f[12+n*2]
-    if codes and (#codes~=n or codes:find('[^PARD]')) then return nil end
-    local attCodes = f[13 + n*2]
-    if attCodes and attCodes ~= '' and (#attCodes ~= n or attCodes:find('[^GML]')) then return nil end
-    local packedNotes = f[14 + n*2]
-    local people, personStatuses, attendance, notes = {}, {}, {}, {}
-    local orderedNames = {}
-    for i=1,n do
-        local name, role = f[9+i*2], f[10+i*2]
-        if not validText(name,1,128) or not roles[role] or people[name] then return nil end
-        people[name] = role
-        orderedNames[i] = name
-        personStatuses[name]=codes and codeStatus[codes:sub(i,i)] or 'accepted'
-        if attCodes and attCodes ~= '' then
-            local a = codeAtt[attCodes:sub(i, i)]
-            if a then attendance[name] = a end
-        end
-    end
-    if type(packedNotes) == 'string' and packedNotes ~= '' then
+local function decodeMeta(sender, payload)
+    if type(payload) ~= 'string' or #payload > 2560 or not validText(sender, 1, 128) then return nil end
+    local f = codec._unpackFields(payload, 6)
+    if not f or #f ~= 6 then return nil end
+    local id, rev, pvpAct, n, attCodes, packedNotes = f[1], tonumber(f[2]), f[3] or '', tonumber(f[4]), f[5] or '', f[6] or ''
+    if not validID(id) or not rev or rev % 1 ~= 0 or rev < 1 or rev > 2147483647 then return nil end
+    if pvpAct ~= '' and not validActivity('pvp', pvpAct) then return nil end
+    if not n or n % 1 ~= 0 or n < 0 or n > 100 then return nil end
+    if attCodes ~= '' and (#attCodes ~= n or attCodes:find('[^GML]')) then return nil end
+    local parsedNotes = {}
+    if packedNotes ~= '' then
         for chunk in packedNotes:gmatch('[^\002]+') do
             local idxStr, note = chunk:match('^(%d+)\003(.*)$')
             local idx = tonumber(idxStr)
-            local name = idx and orderedNames[idx]
-            if not name or notes[name] ~= nil or not validText(note, 1, 40) then return nil end
-            notes[name] = note
+            if not idx or idx < 1 or idx > n or parsedNotes[idx] ~= nil or not validText(note, 1, 40) then return nil end
+            parsedNotes[idx] = note
         end
     end
-    local e={id=id,owner=owner,rev=rev,when=when,kind=kind,size=size,cancelled=cancelled=='1',title=title,description=description,people=people,statuses=personStatuses,attendance=attendance,notes=notes,activity=activity}
-    if acceptedCount(e)>size then return nil end
-    return e
+    return {
+        id = id,
+        owner = sender,
+        rev = rev,
+        pvpActivity = pvpAct,
+        n = n,
+        attCodes = attCodes,
+        parsedNotes = parsedNotes,
+        receivedAt = type(GetServerTime) == 'function' and GetServerTime() or 0,
+    }
+end
+local function applyMetaToEvent(e, meta)
+    if not e or e.cancelled or e.rev ~= meta.rev then return false end
+    local orderedNames = {}; for name in pairs(e.people) do orderedNames[#orderedNames + 1] = name end
+    table.sort(orderedNames)
+    if #orderedNames ~= meta.n then return false end
+    if meta.pvpActivity ~= '' then
+        e.kind = 'pvp'
+        e.activity = meta.pvpActivity
+    elseif e.kind == 'pvp' then
+        e.kind = 'guild'
+        e.activity = ''
+    end
+    local attendance, notes = {}, {}
+    if meta.attCodes ~= '' then
+        for i = 1, #orderedNames do
+            local a = codeAtt[meta.attCodes:sub(i, i)]
+            if a then attendance[orderedNames[i]] = a end
+        end
+    end
+    for idx, note in pairs(meta.parsedNotes) do
+        local name = orderedNames[idx]
+        if name then notes[name] = note end
+    end
+    e.attendance = attendance
+    e.notes = notes
+    e.metaRev = meta.rev
+    e.hasMeta = true
+    return true
+end
+local function prunePendingMeta(now)
+    now = now or (type(GetServerTime) == 'function' and GetServerTime() or 0)
+    for k, entry in pairs(pendingMeta) do
+        if not entry or (now - (entry.receivedAt or 0)) > PENDING_META_TTL then
+            pendingMeta[k] = nil
+        end
+    end
+end
+local function storePendingMeta(key, meta)
+    local now = type(GetServerTime) == 'function' and GetServerTime() or 0
+    prunePendingMeta(now)
+    local cur = pendingMeta[key]
+    if cur and cur.rev > meta.rev then return end
+    if not cur and count(pendingMeta) >= MAX_PENDING_META then
+        local oldestKey, oldestTs = nil, math.huge
+        for k, entry in pairs(pendingMeta) do
+            if (entry.receivedAt or 0) < oldestTs then oldestTs = entry.receivedAt or 0; oldestKey = k end
+        end
+        if oldestKey then pendingMeta[oldestKey] = nil end
+    end
+    pendingMeta[key] = meta
+end
+local function restoreMeta(valid, saved)
+    valid.attendance = {}
+    valid.notes = {}
+    if type(saved) ~= 'table' or valid.cancelled then return end
+    if saved.kind == 'pvp' and validActivity('pvp', saved.activity or '') then
+        valid.kind = 'pvp'
+        valid.activity = saved.activity or ''
+    end
+    if type(saved.attendance) == 'table' then
+        for name, att in pairs(saved.attendance) do
+            if valid.people[name] and (att == 'maybe' or att == 'late') then valid.attendance[name] = att end
+        end
+    end
+    if type(saved.notes) == 'table' then
+        for name, note in pairs(saved.notes) do
+            if valid.people[name] and type(note) == 'string' then
+                local clean = trimNote(note)
+                if clean ~= '' then valid.notes[name] = clean end
+            end
+        end
+    end
+    if type(saved.metaRev) == 'number' and saved.metaRev == valid.rev then valid.metaRev = saved.metaRev end
+    if saved.hasMeta == true or hasEventMeta(valid) then valid.hasMeta = true end
 end
 local function fire() OldKraken:Fire('GUILD_EVENTS_CHANGED') end
+local function isLegacyOwner(owner)
+    if not owner or owner == identity or not comm or type(comm.GetRosterVersion) ~= 'function' or type(comm.CompareVersions) ~= 'function' then
+        return false
+    end
+    local ver = comm:GetRosterVersion(owner)
+    if type(ver) ~= 'string' or ver == '' then return false end
+    local cmp = comm:CompareVersions(ver, '0.5.12-alpha.1')
+    return cmp ~= nil and cmp < 0
+end
 local function intentApplied(e, intent)
     if intent.role == 'leave' then return not e.people[identity] end
     if e.cancelled then return true end
@@ -293,6 +413,32 @@ local function intentApplied(e, intent)
     local curAtt = type(e.attendance) == 'table' and e.attendance[identity] or nil
     local curNote = (type(e.notes) == 'table' and e.notes[identity]) or ''
     return curAtt == intent.attendance and curNote == (intent.note or '')
+end
+local function resolveIntent(e, key)
+    local intent = intents[key]
+    if not intent then return false end
+    if intentApplied(e, intent) then
+        intents[key] = nil
+        return true
+    end
+    if intent.role == 'leave' or e.cancelled then return false end
+    if e.people[identity] ~= intent.role or e.statuses[identity] == 'rejected' then return false end
+    local curAtt = type(e.attendance) == 'table' and e.attendance[identity] or nil
+    local curNote = (type(e.notes) == 'table' and e.notes[identity]) or ''
+    local legacy = isLegacyOwner(e.owner)
+    if legacy and (curAtt == intent.attendance or curAtt == nil) then
+        intents[key] = nil
+        if intent.attendance or intent.note then
+            chatInfo(T('Old Kraken: заявку прийнято без статусу участі/нотатки (старіша версія організатора).'))
+        end
+        return true
+    end
+    if curAtt == intent.attendance and curNote == '' and (intent.note or '') ~= '' and e.metaRev == e.rev then
+        intents[key] = nil
+        chatInfo(T('Old Kraken: заявку прийнято без нотатки через обмеження розміру повідомлення.'))
+        return true
+    end
+    return false
 end
 
 local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancellationOnly)
@@ -307,8 +453,8 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
         if cancellationOnly or isAnnouncement or e.cancelled then relayStats.rejected_relay_cancelled=relayStats.rejected_relay_cancelled+1; return end
         if sender == e.owner or e.owner == identity then relayStats.rejected_relay_sender=relayStats.rejected_relay_sender+1; return end
         local direct = directEvents[key]
-        if direct and (direct.when~=e.when or direct.kind~=e.kind or direct.title~=e.title
-            or direct.description~=e.description or direct.size~=e.size or direct.activity~=e.activity) then relayStats.rejected_relay_mismatch=relayStats.rejected_relay_mismatch+1; return end
+        if direct and (direct.when~=e.when or wireKind(direct)~=wireKind(e) or direct.title~=e.title
+            or direct.description~=e.description or direct.size~=e.size or wireActivity(direct)~=wireActivity(e)) then relayStats.rejected_relay_mismatch=relayStats.rejected_relay_mismatch+1; return end
         local previous = relayEvents[key]
         if not direct and not previous and not events[key] and count(events)>=100 then relayStats.rejected_capacity=relayStats.rejected_capacity+1; return end
         if previous then
@@ -329,9 +475,8 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
         if old.rev > e.rev then relayStats.rejected_direct_stale=relayStats.rejected_direct_stale+1; return end
         if old.rev == e.rev then
             if encode(old) ~= payload then relayStats.rejected_direct_equivocation=relayStats.rejected_direct_equivocation+1; return end
-            local intent = intents[key]
-            if intent and intentApplied(old, intent) then
-                intents[key] = nil; save(); fire()
+            if resolveIntent(old, key) then
+                save(); fire()
             end
             return
         end
@@ -344,14 +489,28 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
     e.versions = old and old.versions or nil
     e.assistants = old and old.assistants or {}
     e.assistantRev = old and old.assistantRev or 0
+    if not e.cancelled and old and old.kind == 'pvp' and e.kind == 'guild' and e.activity == '' then
+        e.kind = old.kind
+        e.activity = old.activity
+    end
+    local pm = pendingMeta[key]
+    if pm then
+        if not e.cancelled and pm.rev == e.rev then
+            applyMetaToEvent(e, pm)
+        end
+        if pm.rev <= e.rev or e.cancelled then pendingMeta[key] = nil end
+    end
+    if e.cancelled then
+        e.attendance, e.notes = {}, {}
+        pendingMeta[key] = nil
+    end
     directEvents[key] = e
     events[key] = e
     -- Any direct owner snapshot supersedes the cached relay, even if its
     -- untrusted revision number is larger than the owner's current revision.
     relayEvents[key], storage.relays[key] = nil, nil
 
-    local intent = intents[key]
-    if intent and intentApplied(e, intent) then intents[key] = nil end
+    resolveIntent(e, key)
 
     local participant=e.people[identity] and e.statuses[identity]~='rejected'
     if not e.people[identity] and old and old.people[identity] and old.statuses[identity]~='rejected' then participant=true end
@@ -412,13 +571,22 @@ local function updateSignup(sender, owner, id, role, version, att, note)
     if sender==identity and e.statuses[sender]=='accepted' and acceptedCount(e)>e.size then e.people[sender],e.statuses[sender],e.attendance[sender],e.notes[sender]=previous,previousStatus,prevAtt,prevNote; return end
     e.rev = e.rev + 1
     if #encode(e) > 2560 then
+        e.people[sender],e.statuses[sender],e.attendance[sender],e.notes[sender] = previous,previousStatus,prevAtt,prevNote; e.rev = e.rev - 1; return
+    end
+    local noteDropped = false
+    if hasEventMeta(e) and #encodeMeta(e) > 2560 then
+        if e.notes[sender] ~= nil then noteDropped = true end
         e.notes[sender] = nil
-        if #encode(e) > 2560 then
+        if #encodeMeta(e) > 2560 then
             e.people[sender],e.statuses[sender],e.attendance[sender],e.notes[sender] = previous,previousStatus,prevAtt,prevNote; e.rev = e.rev - 1; return
         end
     end
     e.versions[sender] = version
     dirty[key] = true
+    if hasEventMeta(e) or noteDropped then
+        metaDirty[key] = true
+        e.metaNotify = noteDropped or nil
+    end
     if sender == identity then intents[key] = nil end
     save(); fire()
     if sender ~= identity and role ~= 'leave' and (not previous or previousStatus=='rejected') then
@@ -426,6 +594,33 @@ local function updateSignup(sender, owner, id, role, version, att, note)
     end
     return true
 end
+comm:RegisterHandler('CEVMETA', function(sender, _, payload)
+    if not active then return end
+    local meta = decodeMeta(sender, payload)
+    if not meta then return end
+    local key = eventKey(sender, meta.id)
+    local e = directEvents[key]
+    if not e then
+        if count(events) < 100 then storePendingMeta(key, meta) end
+        return
+    end
+    if e.owner ~= sender or sender == identity or e.relayed or e.cancelled then
+        pendingMeta[key] = nil
+        return
+    end
+    if e.rev > meta.rev then return end
+    if e.rev < meta.rev then
+        storePendingMeta(key, meta)
+        return
+    end
+    if e.metaRev and e.metaRev >= meta.rev then return end
+    if applyMetaToEvent(e, meta) then
+        pendingMeta[key] = nil
+        resolveIntent(e, key)
+        save()
+        fire()
+    end
+end)
 comm:RegisterHandler('CEVRSVP', function(sender, _, payload)
     if not active then return end
     local f = codec._unpackFields(payload,7)
@@ -449,6 +644,7 @@ comm:RegisterHandler('CEVQUERY', function(_, _, payload)
             if (e.assistantRev or 0) > 0 or (type(e.assistants) == 'table' and next(e.assistants) ~= nil) then
                 astDirty[key] = true
             end
+            if not e.cancelled and hasEventMeta(e) then metaDirty[key] = true end
         end
     end
     for key in pairs(storage.relays) do relayDirty[key]=true end
@@ -540,6 +736,7 @@ local function applyDescription(e, key, newDesc)
         return false
     end
     dirty[key] = true
+    if hasEventMeta(e) then metaDirty[key] = true end
     save()
     fire()
     return true
@@ -560,6 +757,7 @@ local function applyDecision(e, key, name, status)
         return false
     end
     dirty[key] = true
+    if hasEventMeta(e) then metaDirty[key] = true end
     save()
     fire()
     return true
@@ -662,8 +860,11 @@ function Events:Create(title, description, when, kind, size, activity)
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
     local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct,assistants={},assistantRev=0}
-    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true; save(); fire()
+    local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true
+    if hasEventMeta(e) then metaDirty[key]=true end
+    save(); fire()
     if comm:SendProtocol('CVNEW', encode(e)) then dirty[key], newDirty[key] = nil, nil end
+    if metaDirty[key] and comm:SendProtocol('CEVMETA', encodeMeta(e)) then metaDirty[key] = nil end
     return true
 end
 
@@ -691,6 +892,10 @@ function Events:Edit(key, title, description, when, kind, size, activity)
         return false
     end
     dirty[key] = true
+    if hasEventMeta(e) or prevKind == 'pvp' then
+        metaDirty[key] = true
+        if prevKind == 'pvp' and e.kind ~= 'pvp' then e.metaNotify = true end
+    end
     save()
     fire()
     return true
@@ -813,9 +1018,12 @@ local function fitCancellation(e)
 end
 function Events:Cancel(key)
     local e=events[key]; if not active or not e or e.owner~=identity or e.cancelled or e.rev>=2147483647 then return false end
-    e.cancelled=true; e.rev=e.rev+1
-    if not fitCancellation(e) then e.cancelled=false; e.rev=e.rev-1; return false end
-    dirty[key]=true; save(); fire(); return true
+    local prevNotes, prevAttendance = e.notes, e.attendance
+    e.cancelled=true; e.rev=e.rev+1; e.notes, e.attendance = {}, {}
+    if not fitCancellation(e) then
+        e.cancelled=false; e.rev=e.rev-1; e.notes, e.attendance = prevNotes, prevAttendance; return false
+    end
+    metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true; save(); fire(); return true
 end
 function Events:Signup(key, role, attendance, note)
     local e=events[key]
@@ -973,7 +1181,7 @@ local function connect()
     local realm = resolveRealm()
     invalidateRosterCache()
     if not name or not validText(guild,1,128) or not validRealm(realm) or not OldKraken.DB or type(OldKraken.DB.events)~='table' then
-        active,identity,profile,storage=false,nil,nil,nil; events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}; assistantSeen,actRate={},{}; selected=nil
+        active,identity,profile,storage=false,nil,nil,nil; events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty,metaDirty,pendingMeta={}, {}, {}, {}, {}, {}, {}, {}, {}, {}; assistantSeen,actRate={},{}; selected=nil
         if window and not OldKraken.UIHub then window:Hide() end
         return
     end
@@ -997,7 +1205,7 @@ local function connect()
             end
         end
     end
-    events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty={}, {}, {}, {}, {}, {}, {}, {}
+    events,directEvents,relayEvents,dirty,intents,newDirty,relayDirty,astDirty,metaDirty,pendingMeta={}, {}, {}, {}, {}, {}, {}, {}, {}, {}
     lastUiQuery = -30
     actRate = {}
     assistantSeen = {}
@@ -1027,8 +1235,10 @@ local function connect()
                 if valid and k==eventKey(identity,valid.id) then
                     valid.versions=type(e.versions)=='table' and e.versions or {}
                     restoreAssistants(valid, e)
+                    restoreMeta(valid, e)
                     events[k]=valid; directEvents[k]=valid; dirty[k]=true
                     if valid.assistantRev > 0 or next(valid.assistants) ~= nil then astDirty[k] = true end
+                    if not valid.cancelled and hasEventMeta(valid) then metaDirty[k] = true end
                     if recovered then storage.owned[k]=valid end
                 end
             end
@@ -1047,6 +1257,7 @@ local function connect()
                         storage.relays[k]=storage.relays[k] or payload
                     else
                         restoreAssistants(valid, e)
+                        restoreMeta(valid, e)
                         valid.ownerRev=valid.rev; directEvents[k]=valid; events[k]=valid
                     end
                 end
@@ -1094,15 +1305,26 @@ local function runEventsTick()
     if removed then save(); fire() end
     local now=GetTime()
     if now>=nextRetry then
+        prunePendingMeta(GetServerTime())
         if comm:SendProtocol('CEVQUERY','') then nextRetry=now+180 end
         for key in pairs(intents) do
             local e=events[key]; local intent=intents[key]
             if e and e.owner~=identity then
                 local fields={e.owner,e.id,intent.role,string.format('%.0f',intent.version)}
-                fields[5]=codec:RoleCapabilityCode()
-                if intent.attendance or intent.note then
-                    fields[6]=intent.attendance or ''
-                    if intent.note then fields[7]=intent.note end
+                local cap=codec:RoleCapabilityCode()
+                if isLegacyOwner(e.owner) then
+                    fields[5]=cap
+                else
+                    if (intent.attendance or intent.note) and comm.RequestRosterPresence and (not comm.GetRosterVersion or not comm:GetRosterVersion(e.owner)) then
+                        comm:RequestRosterPresence()
+                    end
+                    if intent.attendance or intent.note then
+                        fields[5]=cap or ''
+                        fields[6]=intent.attendance or ''
+                        if intent.note then fields[7]=intent.note end
+                    elseif cap then
+                        fields[5]=cap
+                    end
                 end
                 comm:SendProtocol('CEVRSVP',codec._pack(fields))
             end
@@ -1114,6 +1336,14 @@ local function runEventsTick()
         local created=e and tonumber(e.id:match('^(%d+)%-'))
         local announce=e and newDirty[key] and not e.cancelled and created and GetServerTime()-created<=120
         if not e or comm:SendProtocol(announce and 'CVNEW' or 'CEVENT',encode(e)) then dirty[key],newDirty[key]=nil,nil end
+    end
+    local mKey=next(metaDirty)
+    if mKey then
+        local e=events[mKey]
+        if not e or e.owner~=identity or e.cancelled or (not hasEventMeta(e) and not e.metaNotify) or comm:SendProtocol('CEVMETA',encodeMeta(e)) then
+            if e then e.metaNotify = nil end
+            metaDirty[mKey]=nil
+        end
     end
     local aKey=next(astDirty)
     if aKey then
@@ -1568,18 +1798,64 @@ refresh=function()
                     row.noteBtn=CreateFrame('Button',nil,row); row.noteBtn:SetSize(18,18); row.noteBtn:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-256,-5)
                     OldKraken.UIStyle.Button(row.noteBtn, nil, {rounded=true, capWidth=4, height=18})
                     local noteGold = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold) or {0.88, 0.69, 0.32}
+                    row.noteBtn.noteLines = {}
                     for lineIdx, lineW in ipairs({8, 8, 5}) do
                         local ln = row.noteBtn:CreateTexture(nil, 'ARTWORK')
                         ln:SetSize(lineW, 1)
                         ln:SetPoint('TOPLEFT', row.noteBtn, 'TOPLEFT', 5, -4 - (lineIdx - 1) * 4)
                         if ln.SetColorTexture then ln:SetColorTexture(noteGold[1], noteGold[2], noteGold[3], 0.95) end
+                        row.noteBtn.noteLines[lineIdx] = ln
                     end
+                    local lateColor = {0.96, 0.72, 0.28, 0.98}
+                    local lateParts = {}
+                    local dial = row.noteBtn:CreateTexture(nil, 'ARTWORK')
+                    dial:SetSize(12, 12)
+                    dial:SetPoint('CENTER', row.noteBtn, 'CENTER', 0, 0)
+                    dial:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\PillRing.tga')
+                    if dial.SetVertexColor then dial:SetVertexColor(unpack(lateColor)) end
+                    dial:Hide()
+                    lateParts[1] = dial
+                    local function addLateHand(w, h, px, py)
+                        local t = row.noteBtn:CreateTexture(nil, 'ARTWORK')
+                        t:SetSize(w, h)
+                        t:SetPoint('CENTER', row.noteBtn, 'CENTER', px, py)
+                        if t.SetColorTexture then t:SetColorTexture(unpack(lateColor)) end
+                        t:Hide()
+                        lateParts[#lateParts + 1] = t
+                    end
+                    addLateHand(1, 4, 0, 1.5)
+                    addLateHand(3, 1, 1, 0)
+                    row.noteBtn.lateParts = lateParts
+                    local maybeGlyph = row.noteBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+                    maybeGlyph:SetPoint('CENTER', row.noteBtn, 'CENTER', 1, 0)
+                    if maybeGlyph.SetJustifyH then maybeGlyph:SetJustifyH('CENTER') end
+                    if maybeGlyph.SetJustifyV then maybeGlyph:SetJustifyV('MIDDLE') end
+                    maybeGlyph:SetText('?')
+                    maybeGlyph:SetTextColor(noteGold[1], noteGold[2], noteGold[3], 0.98)
+                    readableFont(maybeGlyph, 12)
+                    maybeGlyph:Hide()
+                    row.noteBtn.maybeGlyph = maybeGlyph
+                    local noteDotBg = row.noteBtn:CreateTexture(nil, 'OVERLAY', nil, 1)
+                    noteDotBg:SetSize(7, 7)
+                    noteDotBg:SetPoint('TOPRIGHT', row.noteBtn, 'TOPRIGHT', 1, 1)
+                    if noteDotBg.SetColorTexture then noteDotBg:SetColorTexture(0.03, 0.04, 0.06, 0.95) end
+                    noteDotBg:Hide()
+                    row.noteBtn.noteDotBg = noteDotBg
+                    local noteDot = row.noteBtn:CreateTexture(nil, 'OVERLAY', nil, 2)
+                    noteDot:SetSize(5, 5)
+                    noteDot:SetPoint('CENTER', noteDotBg, 'CENTER', 0, 0)
+                    if noteDot.SetColorTexture then noteDot:SetColorTexture(0.24, 0.88, 0.82, 1) end
+                    noteDot:Hide()
+                    row.noteBtn.noteDot = noteDot
                     row.noteBtn:SetScript('OnEnter',function(self)
                         if GameTooltip and self.tooltipName then
-                            GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+                            GameTooltip:SetOwner(self:GetParent() or self,'ANCHOR_LEFT',-6,0)
                             GameTooltip:SetText(self.tooltipName)
+                            if self.tooltipAtt or (self.tooltipNote and self.tooltipNote ~= '') then
+                                GameTooltip:AddLine(' ')
+                            end
                             if self.tooltipAtt then GameTooltip:AddLine(self.tooltipAtt,1,0.78,0.42,true) end
-                            if self.tooltipNote and self.tooltipNote ~= '' then GameTooltip:AddLine(T('Коментар: ')..self.tooltipNote,1,1,1,true) end
+                            if self.tooltipNote and self.tooltipNote ~= '' then GameTooltip:AddLine('|cff9aa4b2'..T('Нотатка: ')..'|r'..self.tooltipNote,1,1,1,true) end
                             GameTooltip:Show()
                         end
                     end)
@@ -1587,7 +1863,20 @@ refresh=function()
                     row.noteBtn:Hide()
                     row.roleStatus=row:CreateFontString(nil,'OVERLAY','GameFontHighlight'); row.roleStatus:SetPoint('TOPLEFT',row,'TOPLEFT',window.detailsWidth-232,-6); row.roleStatus:SetSize(24,20); row.roleStatus:SetJustifyH('LEFT'); row.roleStatus:SetWordWrap(false)
                     row.hover=CreateFrame('Frame',nil,row); row.hover:SetPoint('TOPLEFT'); row.hover:SetSize(window.detailsWidth-258,30); row.hover:EnableMouse(true)
-                    row.hover:SetScript('OnEnter',function(self) if GameTooltip and self.tooltipName then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.tooltipName); GameTooltip:AddLine(self.tooltipStatus,1,1,1,true); GameTooltip:Show() end end)
+                    row.hover:SetScript('OnEnter',function(self)
+                        if GameTooltip and self.tooltipName then
+                            GameTooltip:SetOwner(self,'ANCHOR_LEFT',-6,0)
+                            GameTooltip:SetText(self.tooltipName)
+                            if self.tooltipStatus then GameTooltip:AddLine(self.tooltipStatus,1,1,1,true) end
+                            if self.tooltipAtt or (self.tooltipNote and self.tooltipNote ~= '') or (self.tooltipSpec and self.tooltipSpec ~= '') then
+                                GameTooltip:AddLine(' ')
+                            end
+                            if self.tooltipAtt then GameTooltip:AddLine(self.tooltipAtt,1,0.78,0.42,true) end
+                            if self.tooltipNote and self.tooltipNote ~= '' then GameTooltip:AddLine('|cff9aa4b2'..T('Нотатка: ')..'|r'..self.tooltipNote,1,1,1,true) end
+                            if self.tooltipSpec and self.tooltipSpec ~= '' then GameTooltip:AddLine('|cff9aa4b2'..T('Спеціалізація: ')..'|r'..self.tooltipSpec,0.85,0.89,0.95,true) end
+                            GameTooltip:Show()
+                        end
+                    end)
                     row.hover:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
                     row.accept=action(row,T('Прийняти'),0,-40,24,function(self)
                         local target = self:GetParent().member
@@ -1643,16 +1932,31 @@ refresh=function()
                 row.label:SetText(participantName(name,classes)); row.roleStatus:SetText(largeRoleIcon(role,18))
                 if row.noteBtn then
                     row.noteBtn.tooltipName = participantName(name,classes)
-                    row.noteBtn.tooltipAtt = att == 'maybe' and T('Статус: Можливо') or (att == 'late' and T('Статус: Спізнюсь') or nil)
+                    row.noteBtn.tooltipAtt = att == 'maybe' and T('Можливо') or (att == 'late' and T('Спізнюсь') or nil)
                     row.noteBtn.tooltipNote = note
+                    local isLate = att == 'late'
+                    local isMaybe = att == 'maybe'
+                    local isPlainNote = not isLate and not isMaybe and note ~= ''
+                    if row.noteBtn.noteLines then
+                        for _, ln in ipairs(row.noteBtn.noteLines) do ln:SetShown(isPlainNote) end
+                    end
+                    if row.noteBtn.lateParts then
+                        for _, p in ipairs(row.noteBtn.lateParts) do p:SetShown(isLate) end
+                    end
+                    if row.noteBtn.maybeGlyph then row.noteBtn.maybeGlyph:SetShown(isMaybe) end
+                    local hasCornerDot = (isLate or isMaybe) and note ~= ''
+                    if row.noteBtn.noteDotBg then row.noteBtn.noteDotBg:SetShown(hasCornerDot) end
+                    if row.noteBtn.noteDot then row.noteBtn.noteDot:SetShown(hasCornerDot) end
                     row.noteBtn:SetShown(showNote)
                 end
                 local tint=statusColors[st] or statusColors.pending
                 row.stateText:SetText('|c'..tint..(statuses[st] or st)..'|r')
                 local specText=memberSpecText(name)
-                local attTooltip = att == 'maybe' and (T('\nУчасть: Можливо')) or (att == 'late' and (T('\nУчасть: Спізнюсь')) or '')
-                local noteTooltip = note ~= '' and (T('\nКоментар: ')..note) or ''
-                row.hover.tooltipName=participantName(name,classes); row.hover.tooltipStatus=participantRoleStatus(role,e.statuses[name])..attTooltip..noteTooltip..(specText and (T('\nСпеціалізація: ')..specText) or '')
+                row.hover.tooltipName=participantName(name,classes)
+                row.hover.tooltipStatus=participantRoleStatus(role,e.statuses[name])
+                row.hover.tooltipAtt=att == 'maybe' and T('Можливо') or (att == 'late' and T('Спізнюсь') or nil)
+                row.hover.tooltipNote=note
+                row.hover.tooltipSpec=specText
                 local canModerateRow = (own or isAssistant) and name ~= e.owner and name ~= identity
                 local canInteractRow = own or (isAssistant and ownerOnline)
                 row.invite:SetShown(own and e.kind=='raid' and name~=identity and e.statuses[name]=='accepted')
@@ -1696,10 +2000,11 @@ refresh=function()
         if window.UpdateReannounceControl then window.UpdateReannounceControl() end
         window.roleSelector:Update()
         local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
+        local hasReannounce = window.reannounce and window.reannounce:IsShown()
         window.join:SetShown(canJoin)
         window.roleSelector:SetShown(canJoin)
         if window.detailsScroll then
-            local viewH = window.embedded and (canJoin and 394 or 432) or (canJoin and 250 or 320)
+            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or 432) or (canJoin and 250 or 284)
             window.detailsScroll:SetHeight(viewH)
             if window.detailsScroll.UpdateScrollChildRect then window.detailsScroll:UpdateScrollChildRect() end
             local contentH = window.detailsContent and window.detailsContent:GetHeight() or 250
@@ -1715,18 +2020,18 @@ refresh=function()
         end
         window.leave:SetShown(not e.relayed and ((pending and pending.role~='leave') or (not pending and e.people[identity] ~= nil and e.statuses[identity]~='rejected')))
         window.cancel:SetShown(e.owner==identity)
-        local reAtAttRow = window.embedded and canJoin and window.reannounce and window.reannounce:IsShown()
         if window.attChips then
             for _, chip in ipairs(window.attChips) do chip:SetShown(canJoin) end
         end
         if window.signupNote then
             local dw = window.detailsWidth or 400
             window.signupNote:SetWidth(math.max(96, dw - 210))
-            window.signupNote:SetShown(canJoin and not reAtAttRow)
+            window.signupNote:SetShown(canJoin)
         end
         if window.leaveBaseX and window.leaveY then
             local dw = window.detailsWidth or 400
-            local reY = window.embedded and (window.leaveY + 38) or (window.leaveY - 39)
+            local reJoinY = window.embedded and -484 or (window.leaveY - 39)
+            local reJoinH = window.embedded and 28 or 32
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
                 local cancelW = dw >= 380 and 138 or 118
@@ -1737,14 +2042,13 @@ refresh=function()
                     window.leave:SetWidth(dw - joinW - cancelW - 12)
                     if window.reannounce then
                         window.reannounce:ClearAllPoints()
-                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, reY)
-                        window.reannounce:SetSize(cancelW, 32)
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, reJoinY)
+                        window.reannounce:SetSize(cancelW, reJoinH)
                     end
                     window.cancel:ClearAllPoints()
                     window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, window.leaveY)
                     window.cancel:SetWidth(cancelW)
                 else
-                    local hasReannounce = window.reannounce and window.reannounce:IsShown()
                     if hasReannounce then
                         local bw = math.floor((dw - 12) / 3)
                         window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
@@ -1766,17 +2070,26 @@ refresh=function()
             else
                 local joinW = math.max(116, dw - 140)
                 window.join:SetWidth(joinW)
-                if window.reannounce then
-                    window.reannounce:ClearAllPoints()
-                    window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - 138, reY)
-                    window.reannounce:SetSize(138, 32)
-                end
                 if canJoin then
+                    if window.reannounce then
+                        window.reannounce:ClearAllPoints()
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - 138, reJoinY)
+                        window.reannounce:SetSize(138, reJoinH)
+                    end
                     window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + 140, window.leaveY)
                     window.leave:SetWidth(joinW)
                 else
-                    window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
-                    window.leave:SetWidth(dw)
+                    if hasReannounce then
+                        local reW = dw >= 380 and 138 or 124
+                        window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
+                        window.leave:SetWidth(dw - reW - 6)
+                        window.reannounce:ClearAllPoints()
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - reW, window.leaveY)
+                        window.reannounce:SetSize(reW, 34)
+                    else
+                        window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX, window.leaveY)
+                        window.leave:SetWidth(dw)
+                    end
                 end
             end
         end

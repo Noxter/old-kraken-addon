@@ -689,6 +689,7 @@ events:SetScript('OnEvent',function(_,event,recipeID)
             mastersDataRevision=mastersDataRevision+1
         end
         connect()
+        if event=='GUILD_ROSTER_UPDATE' and active and frame and frame:IsShown() then changed('roster') end
     elseif event=='NEW_RECIPE_LEARNED' then
         connect()
         if active and integer(recipeID,1,100000000) then
@@ -2182,7 +2183,10 @@ function Recipes:ShowMasters(itemID,recipeID)
     frame.status:SetText(T('Відомі майстри; дата показує останнє зчитування рецепта.'))
     search(query); frame:Raise()
 end
-OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() if tab=='masters' then changed('professions') end end)
+OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function()
+    mastersDataRevision=mastersDataRevision+1
+    if tab=='masters' then changed('professions') end
+end)
 OldKraken:On('WORKSHOP_INDEX_CHANGED',function() changed('index') end)
 
 if OldKraken.LocalizeTable then

@@ -447,6 +447,46 @@ assert(shownPage == "roster", "embedded History:Show() must route to the UIHub r
 assert(showHistoryCalls == 1 and panelShown,
     "embedded History:Show() must invoke the callback registered by CreateEmbedded()")
 assert(standaloneShowCalls == 0, "embedded History:Show() must not open the standalone history window")
+
+-- 15. I5: Scrollbar sync on mouse wheel and OnVerticalScroll
+local scroll = _G["OldKrakenRosterHistoryScroll"]
+assert(scroll ~= nil, "OldKrakenRosterHistoryScroll must exist")
+local sbVal = 0
+local fauxOffset = 0
+_G.FauxScrollFrame_GetOffset = function() return fauxOffset end
+_G.FauxScrollFrame_SetOffset = function(_, v) fauxOffset = v end
+_G.FauxScrollFrame_OnVerticalScroll = function(self, offset, rowH, fn)
+    fauxOffset = math.floor((offset or 0) / rowH + 0.5)
+    if fn then fn() end
+end
+local sb = CreateFrame("Slider", "OldKrakenRosterHistoryScrollScrollBar", scroll)
+function sb:GetValue() return sbVal end
+function sb:SetValue(v)
+    sbVal = v
+    if scroll._scripts.OnVerticalScroll then scroll._scripts.OnVerticalScroll(scroll, v) end
+end
+scroll.ScrollBar = sb
+-- Populate > 11 entries so maxOffset > 0
+local many = {}
+for i = 1, 25 do many[i] = {"join", "Player" .. i, nil, nil, 0, 0, i, 0} end
+_setMockEvents(many)
+local evFrame
+for i = #_G._registeredFrames, 1, -1 do
+    if _G._registeredFrames[i]._events and _G._registeredFrames[i]._events["GUILD_EVENT_LOG_UPDATE"] then
+        evFrame = _G._registeredFrames[i]
+        break
+    end
+end
+OldKraken.GuildRosterHistory:RequestLog()
+evFrame._scripts.OnEvent(evFrame, "GUILD_EVENT_LOG_UPDATE")
+OldKraken.GuildRosterHistory:RenderUI()
+scroll._scripts.OnMouseWheel(scroll, -1)
+assert(fauxOffset == 3, "I5: wheel down must advance offset to 3")
+assert(sbVal == 3 * 40, "I5: ScrollBar:SetValue must sync to 3 * ROW_HEIGHT")
+scroll._scripts.OnMouseWheel(scroll, 1)
+assert(fauxOffset == 0 and sbVal == 0, "I5: wheel up must clamp to 0 and sync ScrollBar")
+sb:SetValue(5 * 40)
+assert(fauxOffset == 5, "I5: ScrollBar drag must update fauxOffset to 5")
 ''')
 
 # 14. Slash command /okr roster history dispatch via GuildRoster.lua

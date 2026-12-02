@@ -205,7 +205,7 @@ lua.execute('''
             desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
             enTitle = 'PvP & Activity Picker',
             enDesc = 'New PvP category (AV, WSG, AB, World PvP) with custom art and level-based dungeon filtering.',
-            tab = 'groups',
+            tab = 'events',
         },
         {
             title = 'Майстерня і замовлення',
@@ -255,7 +255,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'events', 'groups', 'workshop', 'roster' }
+    local expectedTabs = { 'events', 'events', 'workshop', 'roster' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
