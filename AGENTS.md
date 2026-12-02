@@ -35,7 +35,7 @@
 | Шлях | Гілка / стан | Призначення |
 |---|---|---|
 | `~/Projects/old-kraken-alpha/` | `alpha` (ця копія) | **актуальна розробка (`0.5.12`)** |
-| `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.11`)** |
+| `~/Projects/old-kraken-addon/` | `main` | **релізна гілка (`0.5.12`)** |
 | `~/Projects/copilot-worktrees/old-kraken-addon/copilot-prewarm-fluffy-winner` | detached worktree | службовий |
 
 **Перед початком роботи завжди:** `git status -sb` + `git log --oneline -1` у `old-kraken-alpha`. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
