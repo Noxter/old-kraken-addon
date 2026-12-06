@@ -60,6 +60,7 @@ def client(name, embedded=False):
         end
         local methods={}
         function methods:SetSize(width,height) self.width=width; self.height=height end
+        function methods:SetPoint(...) local pts=rawget(self,'anchorPoints'); if not pts then pts={}; self.anchorPoints=pts end; pts[#pts+1]={...} end
         function methods:SetScript(k,fn) self.scripts[k]=fn end
         function methods:RegisterEvent(event) self.events[event]=true end
         function methods:SetText(text) self.text=text; if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end end
@@ -597,6 +598,149 @@ def test_create_order_preview_crafters_update_isolation():
     ''')
 
 
+def test_owner_online_status_and_whisper():
+    for is_embedded in (False, True):
+        alice = client('Alice', embedded=is_embedded)
+        bob = client('Bob')
+        dave = client('Dave')
+        carol = client('Carol')
+        tick(alice); tick(bob); tick(dave); tick(carol)
+
+        # Initially, with no order selected, whisper button must be hidden
+        alice.execute('''
+            OldKraken.WorkshopOrders:Show()
+            local win = embedded and OldKraken.UIHub.pages.workshop.frame.ordersView or OldKrakenWorkshopOrdersFrame
+            assert(win and win.whisper, 'expected whisper button on orders window')
+            assert(not win.whisper:IsShown(), 'whisper button must be hidden when no order is selected')
+        ''')
+
+        # Bob creates an order and sends it to Alice
+        bob.execute('''
+            OldKraken.WorkshopOrders:Show(); local f=OldKrakenWorkshopOrdersFrame
+            pickOrderRecipe(f.orderForm,'Manual potion',171,0,9001)
+            click('Опублікувати')
+        ''')
+        tick(bob); flush(bob, alice)
+
+        # Dave creates an order and sends it to Alice
+        dave.execute('''
+            OldKraken.WorkshopOrders:Show(); local f=OldKrakenWorkshopOrdersFrame
+            pickOrderRecipe(f.orderForm,'Late potion',171,0,9002)
+            click('Опублікувати')
+        ''')
+        tick(dave); flush(dave, alice)
+
+        # Alice creates her order (initially open, no worker -> whisper hidden)
+        alice.execute('''
+            if embedded then
+                local workshop = OldKraken.UIHub.pages.workshop.frame
+                workshop.newOrder.scripts.OnClick(workshop.newOrder)
+                pickOrderRecipe(workshop.ordersView.createForm,'Manual potion',171,0,9001)
+                click('Опублікувати')
+            else
+                local f=OldKrakenWorkshopOrdersFrame
+                pickOrderRecipe(f.orderForm,'Manual potion',171,0,9001)
+                click('Опублікувати')
+            end
+            local ownOrders = OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderOwners['Alice Mon']
+            for k, o in pairs(ownOrders) do
+                if o.item == 'Manual potion' then __ownKey = k break end
+            end
+            assert(__ownKey, 'expected Alice order')
+            OldKraken.WorkshopOrders:Show(__ownKey)
+            local win = embedded and OldKraken.UIHub.pages.workshop.frame.ordersView or OldKrakenWorkshopOrdersFrame
+            assert(not win.whisper:IsShown(), 'whisper button must be hidden for own order without worker')
+        ''')
+        tick(alice); flush(alice, carol)
+
+        # Carol offers on Alice's order ('Manual potion')
+        carol.execute('''
+            local s = OldKraken.DB.workshop.guilds['Realm\\001Guild']
+            s.recipes['Carol Mon'] = {[9001]={recipe=9001,item=0,profession=171,seen=now,name='Manual potion',product='Manual potion'}}
+            local targetKey
+            for k, o in pairs(s.orderObserved) do
+                if o.owner == 'Alice Mon' and o.item == 'Manual potion' then targetKey = k break end
+            end
+            assert(targetKey, 'expected Alice order on Carol')
+            OldKraken.WorkshopOrders:Show(targetKey)
+            click('Запропонувати')
+        ''')
+        tick(carol); flush(carol, alice); tick(alice); flush(alice, carol)
+
+        # Alice assigns Carol to her order
+        alice.execute('''
+            OldKraken.WorkshopOrders:Show(__ownKey)
+            local win = embedded and OldKraken.UIHub.pages.workshop.frame.ordersView or OldKrakenWorkshopOrdersFrame
+            local b = win.candidates[1].choose
+            b.scripts.OnClick(b)
+        ''')
+
+        alice.execute('''
+            local sentTells = {}
+            function ChatFrame_SendTell(target) sentTells[#sentTells + 1] = target end
+            local rosterState = { ['Bob Mon'] = true, ['Carol Mon'] = false }
+            function GetNumGuildMembers() return 2 end
+            function GetGuildRosterInfo(i)
+                if i == 1 then return 'Bob Mon', nil, nil, nil, 'Warrior', nil, nil, nil, rosterState['Bob Mon'] end
+                if i == 2 then return 'Carol Mon', nil, nil, nil, 'Mage', nil, nil, nil, rosterState['Carol Mon'] end
+            end
+
+            local win = embedded and OldKraken.UIHub.pages.workshop.frame.ordersView or OldKrakenWorkshopOrdersFrame
+
+            local observed = OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderObserved
+            local bobKey, daveKey
+            for k, o in pairs(observed) do
+                if o.owner == 'Bob Mon' then bobKey = k
+                elseif o.owner == 'Dave Mon' then daveKey = k end
+            end
+            assert(bobKey and daveKey, 'expected Bob and Dave orders in observed')
+
+            -- 1. Non-owner viewing order from online owner (Bob Mon)
+            OldKraken.WorkshopOrders:Show(bobKey)
+            assert(win.details.text:find('онлайн', 1, true), 'expected online owner status in details')
+            assert(win.whisper:IsShown(), 'whisper button must be shown for non-owner order')
+            assert(win.whisper.target == 'Bob Mon', 'expected whisper target Bob Mon, got ' .. tostring(win.whisper.target))
+            win.whisper.scripts.OnClick(win.whisper)
+            assert(sentTells[#sentTells] == 'Bob Mon', 'expected ChatFrame_SendTell(Bob Mon)')
+
+            -- 2. Owner goes offline -> offline status
+            rosterState['Bob Mon'] = false
+            OldKraken.WorkshopOrders:Show(bobKey)
+            assert(win.details.text:find('офлайн', 1, true), 'expected offline owner status in details')
+
+            -- 3. Unknown owner status (Dave Mon not in guild roster)
+            OldKraken.WorkshopOrders:Show(daveKey)
+            assert(win.details.text:find('невідомо', 1, true), 'expected unknown owner status in details')
+            assert(win.whisper:IsShown() and win.whisper.target == 'Dave Mon', 'expected whisper target Dave Mon')
+
+            -- 4. Own order with worker Carol Mon -> online status & whisper target is Carol Mon
+            OldKraken.WorkshopOrders:Show(__ownKey)
+            assert(win.details.text:find('онлайн', 1, true), 'expected online status for self-owned order')
+            assert(win.whisper:IsShown(), 'whisper button must be shown when own order has another worker')
+            assert(win.whisper.target == 'Carol Mon', 'expected whisper target Carol Mon, got ' .. tostring(win.whisper.target))
+            win.whisper.scripts.OnClick(win.whisper)
+            assert(sentTells[#sentTells] == 'Carol Mon', 'expected ChatFrame_SendTell(Carol Mon)')
+
+            -- 6. Safe guard when ChatFrame_SendTell is unavailable
+            local prevSendTell = ChatFrame_SendTell
+            ChatFrame_SendTell = nil
+            win.whisper.scripts.OnClick(win.whisper)
+            ChatFrame_SendTell = prevSendTell
+
+            -- 7. Layout bounds check
+            local wp = win.whisper.anchorPoints and win.whisper.anchorPoints[1]
+            assert(wp, 'expected SetPoint on whisper button')
+            if embedded then
+                assert(win.detailItemHover and win.detailItemHover.width == 270, 'expected narrowed detailItemHover width 270, got ' .. tostring(win.detailItemHover and win.detailItemHover.width))
+                assert(wp[4] == 792 and wp[5] == -196, 'expected embedded whisper button at (792, -196)')
+                local lastTitlePoint = win.detailTitle.anchorPoints[#win.detailTitle.anchorPoints]
+                assert(lastTitlePoint and lastTitlePoint[1] == 'RIGHT' and lastTitlePoint[4] == -116, 'expected detailTitle RIGHT offset -116')
+            else
+                assert(wp[4] == 753 and wp[5] == -76, 'expected standalone whisper button at (753, -76)')
+            end
+        ''')
+
+
 if __name__ == '__main__':
     test_orders()
     test_relayed_actions_cannot_impersonate_worker()
@@ -607,4 +751,5 @@ if __name__ == '__main__':
     test_bop_filter_reloads_after_item_data()
     test_open_create_form_preferred_profession_and_back()
     test_create_order_preview_crafters_update_isolation()
+    test_owner_online_status_and_whisper()
     print('Workshop order checks passed')

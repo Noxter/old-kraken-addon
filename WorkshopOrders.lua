@@ -1056,15 +1056,15 @@ refresh=function()
             window.detailIcon:Show()
             window.detailTitle:ClearAllPoints()
             window.detailTitle:SetPoint('TOPLEFT', window, 'TOPLEFT', 558, -194)
-            window.detailTitle:SetPoint('RIGHT', window.detailPanel, 'RIGHT', -16, 0)
+            window.detailTitle:SetPoint('RIGHT', window.detailPanel, 'RIGHT', -116, 0)
             window.detailTitle:SetText(displayOrderItem(o)..' ×'..o.quantity)
             window.detailSubtitle:SetText('|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState)
             window.detailSubtitle:Show()
             if type(window.detailDivider)=='table' then window.detailDivider:Show() end
             if type(window.detailItemHover)=='table' then window.detailItemHover:Show() end
-            window.details:SetText(T('|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
+            window.details:SetText(T('|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..' · '..onlineLabel(o.owner,online)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
         else
-            window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
+            window.details:SetText('|cffffd35a'..displayOrderItem(o)..' ×'..o.quantity..'|r\n|cff9ba9bc'..professionNames[o.profession]..'|r · '..coloredState..T('\n\n|cff9ba9bcЗамовник:|r ')..playerLabel(o.owner,classes)..' · '..onlineLabel(o.owner,online)..(o.relayed and T('\n|cffffc36bДані через гільдію; можуть бути застарілими.|r') or '')..T('\n|cff9ba9bcМайстер:|r ')..(o.worker and (playerLabel(o.worker,classes)..' · '..onlineLabel(o.worker,online)) or T('|cff9ba9bcне обрано|r'))..'\n\n'..rewardLine..T('|cff9ba9bcРесурси:|r ')..materialNames[o.materials]..T('\n|cff9ba9bcТермін:|r ')..deadlineColor..date('%d.%m.%Y %H:%M',o.deadline)..'|r'..known..progress..note..(pending and (pending.receiptRev and T('\n\n|cffffc36bПідтверджено; очікується оновлення стану.|r') or T('\n\n|cffffc36bОчікується підтвердження замовника; дія передається через гільдію.|r')) or ''))
         end
         local choosing=o.owner==identity and o.status=='open'
         local detailsHeight=window.embedded and (choosing and 172 or 302) or (choosing and 110 or 215)
@@ -1082,6 +1082,16 @@ refresh=function()
         window.cancel:SetShown(isOwner and o.status~='done' and o.status~='cancelled')
         window.reopen:SetShown(isOwner and o.status=='assigned' and o.deadline<GetServerTime() and GetServerTime()+86400<=o.created+2592000)
         window.masters:SetShown(hasRecipe)
+        local whisperTarget=nil
+        if o.owner and o.owner~='' and o.owner~=identity then
+            whisperTarget=o.owner
+        elseif o.worker and o.worker~='' and o.worker~=identity then
+            whisperTarget=o.worker
+        end
+        if window.whisper then
+            window.whisper.target=whisperTarget
+            window.whisper:SetShown(whisperTarget~=nil)
+        end
         if isOwner and o.status=='open' then
             local names={}; for name in pairs(o.candidates) do names[#names+1]=name end; table.sort(names)
             window.candidateTitle:SetText(#names>0 and T('Оберіть майстра:') or T('Пропозицій майстрів поки немає'))
@@ -1128,7 +1138,7 @@ refresh=function()
             if type(window.detailDivider)=='table' then window.detailDivider:Hide() end
             if type(window.detailItemHover)=='table' then window.detailItemHover:Hide() end
         end
-        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 366 or 350,window.embedded and 302 or 215); window.detailsContent:SetHeight(window.embedded and 302 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); window.candidateTitle:Hide(); window.candidateScroll:Hide()
+        window.details:SetText(T('|cff9ba9bcОберіть замовлення зі списку.|r')); window.detailsScroll:SetSize(window.embedded and 366 or 350,window.embedded and 302 or 215); window.detailsContent:SetHeight(window.embedded and 302 or 215); if type(window.detailsScroll.SetVerticalScroll)=='function' then window.detailsScroll:SetVerticalScroll(0) end; window.offer:Hide(); window.withdraw:Hide(); window.delivered:Hide(); window.finish:Hide(); window.cancel:Hide(); window.reopen:Hide(); window.masters:Hide(); if window.whisper then window.whisper.target=nil; window.whisper:Hide() end; window.candidateTitle:Hide(); window.candidateScroll:Hide()
     end
 end
 local function createWindow(parent)
@@ -1400,7 +1410,7 @@ local function createWindow(parent)
 
         f.detailTitle = detailHost:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
         f.detailTitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -194)
-        f.detailTitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -16, 0)
+        f.detailTitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -116, 0)
         f.detailTitle:SetJustifyH('LEFT')
         f.detailTitle:SetWordWrap(false)
         f.detailTitle:SetText(T('Деталі замовлення'))
@@ -1409,7 +1419,7 @@ local function createWindow(parent)
 
         f.detailSubtitle = detailHost:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         f.detailSubtitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -216)
-        f.detailSubtitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -16, 0)
+        f.detailSubtitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -116, 0)
         f.detailSubtitle:SetJustifyH('LEFT')
         f.detailSubtitle:SetWordWrap(false)
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.detailSubtitle, 12) end
@@ -1422,7 +1432,7 @@ local function createWindow(parent)
         f.detailDivider:Hide()
 
         f.detailItemHover = CreateFrame('Frame', nil, detailHost)
-        f.detailItemHover:SetSize(370, 38)
+        f.detailItemHover:SetSize(270, 38)
         f.detailItemHover:SetPoint('TOPLEFT', f, 'TOPLEFT', 514, -194)
         f.detailItemHover:EnableMouse(true)
         f.detailItemHover:SetScript('OnEnter', function(self)
@@ -1461,6 +1471,10 @@ local function createWindow(parent)
         local o=selected and get(selected)
         if o and OldKraken.WorkshopRecipes then OldKraken.WorkshopRecipes:ShowMasters(o.itemID or 0,o.recipeID or 0) end
     end,nil,{rounded=true,height=34})
+    f.whisper=button(f,T('Шепнути'),embedded and 792 or 753,embedded and -196 or y(-76),92,function(self)
+        if self.target and self.target~='' and type(ChatFrame_SendTell)=='function' then ChatFrame_SendTell(self.target) end
+    end,nil,{rounded=true,height=24})
+    f.whisper:Hide()
     local form=f
     if embedded then
         form=CreateFrame('Frame','OldKrakenWorkshopOrderCreateFrame',parent)
