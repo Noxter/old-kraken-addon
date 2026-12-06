@@ -1122,6 +1122,36 @@ local function showItemTooltip(anchor,itemID,recipeID)
     end
     if shown then GameTooltip:Show() else GameTooltip:Hide() end
 end
+local function isLinkClick(mouseButton)
+    if mouseButton and mouseButton~='LeftButton' then return false end
+    return (type(IsShiftKeyDown)=='function' and IsShiftKeyDown()) or (type(IsModifiedClick)=='function' and IsModifiedClick('CHATLINK'))
+end
+local function insertModifiedLink(itemID,recipeID)
+    local link
+    if type(itemID)=='number' and itemID>0 then
+        local ok,_,itemLink=getItemInfo(itemID)
+        if ok and type(itemLink)=='string' and itemLink~='' then link=itemLink end
+    elseif type(recipeID)=='number' and recipeID>0 then
+        if type(C_TradeSkillUI)=='table' and type(C_TradeSkillUI.GetRecipeLink)=='function' then
+            local ok,recipeLink=pcall(C_TradeSkillUI.GetRecipeLink,recipeID)
+            if ok and type(recipeLink)=='string' and recipeLink~='' then link=recipeLink end
+        end
+        if not link and type(C_Spell)=='table' and type(C_Spell.GetSpellLink)=='function' then
+            local ok,spellLink=pcall(C_Spell.GetSpellLink,recipeID)
+            if ok and type(spellLink)=='string' and spellLink~='' then link=spellLink end
+        end
+    end
+    if not link then return false end
+    if type(HandleModifiedItemClick)=='function' then
+        local ok,handled=pcall(HandleModifiedItemClick,link)
+        if ok and handled then return true end
+    end
+    if type(ChatEdit_InsertLink)=='function' then
+        local ok=pcall(ChatEdit_InsertLink,link)
+        return ok
+    end
+    return false
+end
 local function reagentEntries(r)
     if type(C_TradeSkillUI)~='table' or type(C_TradeSkillUI.GetRecipeSchematic)~='function' then return T('Матеріали: дані гри недоступні.'),{} end
     local ok,schematic=pcall(C_TradeSkillUI.GetRecipeSchematic,r.recipe,false)
@@ -1773,7 +1803,11 @@ local function createWindow(parent)
     if type(f.listScrollArea.EnableMouseWheel) == 'function' then f.listScrollArea:EnableMouseWheel(true) end
     f.listScrollArea:SetScript('OnMouseWheel', scrollList)
     for i=1,PAGE_SIZE do
-        rows[i]=button(f,'',20,-125-(i-1)*26,410,function(self)
+        rows[i]=button(f,'',20,-125-(i-1)*26,410,function(self,mouseButton)
+            if tab~='masters' and self.entry and self.entry.record and isLinkClick(mouseButton) then
+                insertModifiedLink(self.entry.record.item,self.entry.record.recipe)
+                return
+            end
             f.infoScroll:SetVerticalScroll(0)
             if self.entry and tab=='masters' and not selectRecipe then selectedMaster=self.entry; render()
             elseif self.entry and selectRecipe then
@@ -1857,6 +1891,7 @@ local function createWindow(parent)
         readableFont(row.label,13)
         row:SetScript('OnEnter',function(self) if self.itemID then showItemTooltip(self,self.itemID,0) end end)
         row:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+        row:SetScript('OnMouseUp',function(self,mouseButton) if type(self.itemID)=='number' and self.itemID>0 and isLinkClick(mouseButton) then insertModifiedLink(self.itemID,0) end end)
         row:Hide(); f.reagentRows[i]=row
     end
     f.whisper=button(f,T('Шепнути'),450,-410,110,function()
@@ -1953,6 +1988,12 @@ local function createWindow(parent)
         showItemTooltip(self,r.item,r.recipe)
     end)
     detailHover:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+    detailHover:SetScript('OnMouseUp',function(_,mouseButton)
+        if tab~='masters' and selectedEntry and selectedEntry.record and isLinkClick(mouseButton) then
+            insertModifiedLink(selectedEntry.record.item,selectedEntry.record.recipe)
+        end
+    end)
+    f.detailHover=detailHover
     readableFont(f.detailInfo,14,3)
     for _,row in ipairs(f.detailMasterRows) do readableFont(row.label,13) end
     readableFont(f.detailExtraMasters,12)
