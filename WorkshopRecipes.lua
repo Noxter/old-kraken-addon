@@ -2190,7 +2190,7 @@ function Recipes:FindMasters(itemID,recipeID,profession)
             if perf then OldKraken:PerfRecord('wk.recipes.findMasters.stale', 0) end
             ensureRecipeIndex()
         end
-        if indexedRevision==indexRevision then
+        if indexedRevision==indexRevision or indexedRevision>0 then
             local owners=not profession and itemIndex[itemID] or (itemProfessionIndex[itemID] and itemProfessionIndex[itemID][profession])
             for name,seen in pairs(owners or {}) do
                 if safeText(name,1,128) then

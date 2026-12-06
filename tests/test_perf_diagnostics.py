@@ -1406,13 +1406,15 @@ def test_workshop_recipes_indexes_count_cache_and_masters_perf():
         profs['Bob Mon'] = { timestamp = 1700000020, list = { { id = 202, rank = 300, maximum = 300 } } }
         OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
 
-        -- 1. Incomplete index rebuild (C_Timer.After queued, not flushed yet): FindMasters must still be accurate
+        -- 1. Cold start (indexedRevision <= 0, C_Timer.After queued, not flushed yet): FindMasters uses synchronous fallback
         local m164 = OldKraken.WorkshopRecipes:FindMasters(88001, 1001, 164)
-        assert(#m164 == 2 and m164[1].name == 'Alice Mon' and m164[2].name == 'Carol Mon', 'incomplete index must still return union for 164')
+        assert(#m164 == 2 and m164[1].name == 'Alice Mon' and m164[2].name == 'Carol Mon', 'cold start must still return union for 164')
         local m202 = OldKraken.WorkshopRecipes:FindMasters(88001, 1002, 202)
-        assert(#m202 == 1 and m202[1].name == 'Bob Mon', 'incomplete index must isolate profession 202')
+        assert(#m202 == 1 and m202[1].name == 'Bob Mon', 'cold start must isolate profession 202')
         local mAny = OldKraken.WorkshopRecipes:FindMasters(88001, 0)
         assert(#mAny == 2 and mAny[1].name == 'Alice Mon' and mAny[2].name == 'Bob Mon', 'item-only FindMasters without profession must include both')
+        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] and OldKraken.perfStats['wk.recipes.findMasters.fallback'].calls == 3,
+            'cold start FindMasters must use synchronous fallback before initial index build')
 
         -- Flush index build -> now indexedRevision == indexRevision
         while #timers > 0 do
@@ -1433,21 +1435,29 @@ def test_workshop_recipes_indexes_count_cache_and_masters_perf():
         local idxAny = OldKraken.WorkshopRecipes:FindMasters(88001, 0)
         assert(#idxAny == 2 and idxAny[1].name == 'Alice Mon' and idxAny[2].name == 'Bob Mon')
 
-        -- 3. Update via ImportSnapshot (adds Dave Mon) while index rebuild is still pending -> must NOT serve stale index
+        -- 3. Update via ImportSnapshot (adds Dave Mon) while index rebuild is still pending -> reuse previous index without fallback, then update after flush
         local okImport = OldKraken.WorkshopRecipes:ImportSnapshot('Dave Mon', {
             { recipe = 1002, item = 88001, profession = 202, seen = 1700000040, name = 'Eng Craft', product = 'Shared Item' },
         }, true)
         assert(okImport, 'ImportSnapshot must succeed')
+        OldKraken.perfStats = {}
         local pending202 = OldKraken.WorkshopRecipes:FindMasters(88001, 0, 202)
-        assert(#pending202 == 2 and pending202[1].name == 'Bob Mon' and pending202[2].name == 'Dave Mon', 'must not use stale index before rebuild finishes')
+        assert(#pending202 == 1 and pending202[1].name == 'Bob Mon', 'must reuse previous index while rebuild is pending')
+        assert(OldKraken.perfStats['wk.recipes.findMasters.stale'] and OldKraken.perfStats['wk.recipes.findMasters.stale'].calls == 1)
+        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'must not run synchronous fallback when indexedRevision > 0')
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        local rebuilt202 = OldKraken.WorkshopRecipes:FindMasters(88001, 0, 202)
+        assert(#rebuilt202 == 2 and rebuilt202[1].name == 'Bob Mon' and rebuilt202[2].name == 'Dave Mon', 'updated itemProfessionIndex must include Dave Mon after rebuild completes')
 
-        -- 4. Tombstone via ImportSnapshot while index rebuild is pending, then flush all rebuilds and verify itemProfessionIndex
+        -- 4. Tombstone via ImportSnapshot while index rebuild is pending -> reuse previous index without fallback, then flush and verify itemProfessionIndex
         local okDel = OldKraken.WorkshopRecipes:ImportSnapshot('Dave Mon', {
             { recipe = 1002, item = 88001, profession = 202, seen = 1700000045, name = 'Eng Craft', product = 'Shared Item', deleted = true },
         }, false, true)
         assert(okDel)
+        OldKraken.perfStats = {}
         local afterForget = OldKraken.WorkshopRecipes:FindMasters(88001, 0, 202)
-        assert(#afterForget == 1 and afterForget[1].name == 'Bob Mon')
+        assert(#afterForget == 2 and afterForget[1].name == 'Bob Mon' and afterForget[2].name == 'Dave Mon', 'must reuse previous index before tombstone rebuild finishes')
+        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'must not run synchronous fallback on tombstone when indexedRevision > 0')
         while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
         local afterFlush = OldKraken.WorkshopRecipes:FindMasters(88001, 0, 202)
         assert(#afterFlush == 1 and afterFlush[1].name == 'Bob Mon')
@@ -1575,13 +1585,12 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         assert(row.meta:GetText():find('Оновлення індексу майстрів', 1, true), 'row must show temporary updating state')
         assert(rv.detailInfo:GetText():find('Майстри: оновлення індексу', 1, true), 'detail must show temporary updating state')
 
-        -- 2. Direct FindMasters() call while stale still works for external consumers and records stale/fallback counters
+        -- 2. Direct FindMasters() call while stale (with indexedRevision > 0) reuses previous index without synchronous fallback scan
         OldKraken.perfStats = {}
         local directMasters = OldKraken.WorkshopRecipes:FindMasters(99001, 2001, 164)
         assert(#directMasters == 2)
         assert(OldKraken.perfStats['wk.recipes.findMasters.stale'] and OldKraken.perfStats['wk.recipes.findMasters.stale'].calls == 1)
-        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] and OldKraken.perfStats['wk.recipes.findMasters.fallback'].calls == 1)
-        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'].items >= 2)
+        assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'direct FindMasters during rebuild must reuse previous index without fallback')
 
         -- 3. Flush index rebuild -> WORKSHOP_INDEX_CHANGED triggers changed('index') -> UI updates with real masters
         OldKraken.perfStats = {}
