@@ -16,7 +16,7 @@ local professions = {
 }
 local byID, orderByID = {}, {}
 for i,entry in ipairs(professions) do byID[entry.id]=entry; orderByID[entry.id]=i end
-local LEGACY_IGNORED_PROFESSIONS = {[186]=true, [182]=true, [393]=true, [185]=true, [129]=true, [356]=true}
+local LEGACY_IGNORED_PROFESSIONS = {[40]=true, [186]=true, [182]=true, [393]=true, [185]=true, [129]=true, [356]=true}
 local professionArt={
     [171]={136240,'Alchemy'}, [164]={136241,'Blacksmithing'}, [165]={136247,'Leatherworking'},
     [197]={136249,'Tailoring'}, [202]={136243,'Engineering'}, [333]={136244,'Enchanting'},
