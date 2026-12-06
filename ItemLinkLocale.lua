@@ -29,6 +29,8 @@ local pendingCount = 0
 local pendingSeq = 0
 
 local lateItems = {}
+local lateItemIds = {}
+local lateById = {}
 local lateOrderId = {}
 local lateOrderTs = {}
 local lateOrderSeq = {}
@@ -38,7 +40,9 @@ local lateCount = 0
 local lateSeq = 0
 local lateTimer = false
 
-local chatWaits = {} -- item ID -> { [message ID] = timestamp }
+local chatWaits = {} -- full item payload -> { [message ID] = timestamp }
+local chatWaitIds = {} -- full item payload -> item ID
+local chatWaitById = {} -- item ID -> { [full item payload] = true }
 local chatWaitCount = 0
 local modifierRegistered = false
 
@@ -157,7 +161,7 @@ local function compactTokenQueue(items, orderId, orderTs, orderSeq, head, tail)
     return 1, newTail
 end
 
-local function purgeTokenQueue(items, orderId, orderTs, orderSeq, head, tail, count, maxCount, ttl, currentTime)
+local function purgeTokenQueue(items, orderId, orderTs, orderSeq, head, tail, count, maxCount, ttl, currentTime, onRemove)
     while head <= tail do
         local id = orderId[head]
         local entryTs = orderTs[head]
@@ -174,6 +178,7 @@ local function purgeTokenQueue(items, orderId, orderTs, orderSeq, head, tail, co
             head = head + 1
             items[id] = nil
             count = count > 0 and (count - 1) or 0
+            if onRemove then onRemove(id) end
         else
             break
         end
@@ -222,28 +227,62 @@ local function requestItemLoad(id)
     return true
 end
 
+local function onLateRemove(data)
+    local id = lateItemIds[data]
+    if id ~= nil then
+        lateItemIds[data] = nil
+        local byId = lateById[id]
+        if byId then
+            byId[data] = nil
+            if next(byId) == nil then
+                lateById[id] = nil
+            end
+        end
+    end
+end
+
 local function purgeExpiredLate(currentTime)
     lateHead, lateTail, lateCount = purgeTokenQueue(
         lateItems, lateOrderId, lateOrderTs, lateOrderSeq,
-        lateHead, lateTail, lateCount, MAX_LATE, LATE_TTL, currentTime
+        lateHead, lateTail, lateCount, MAX_LATE, LATE_TTL, currentTime, onLateRemove
     )
 end
 
-local function clearLate(id)
-    if lateItems[id] == nil then return end
-    lateItems[id] = nil
+local function clearLate(data)
+    if lateItems[data] == nil then return end
+    lateItems[data] = nil
     lateCount = lateCount > 0 and (lateCount - 1) or 0
+    onLateRemove(data)
 end
 
-local function markLate(id)
+local function clearLateById(id)
+    local byId = lateById[id]
+    if not byId then return end
+    local list = {}
+    for data in pairs(byId) do
+        list[#list + 1] = data
+    end
+    for _, data in ipairs(list) do
+        clearLate(data)
+    end
+end
+
+local function markLate(id, data)
     local currentTime = now()
     purgeExpiredLate(currentTime)
-    if lateItems[id] ~= nil or lateCount >= MAX_LATE then return false end
+    if lateItems[data] ~= nil or lateCount >= MAX_LATE then return false end
     lateSeq = lateSeq + 1
     local seq = lateSeq
-    lateItems[id] = seq
+    lateItems[data] = seq
+    lateItemIds[data] = id
+    local byId = lateById[id]
+    if not byId then
+        byId = {}
+        lateById[id] = byId
+    end
+    byId[data] = true
     lateTail = lateTail + 1
-    lateOrderId[lateTail] = id
+    lateOrderId[lateTail] = data
     lateOrderTs[lateTail] = currentTime
     lateOrderSeq[lateTail] = seq
     lateCount = lateCount + 1
@@ -277,17 +316,63 @@ local function parseItemPayload(data)
     return id, f7
 end
 
-local function resolveItemName(id, noRequest)
+local function extractLinkDisplayName(link, parseFn)
+    if not isAccessibleString(link) then return nil, nil, nil end
+    local _, _, linkData, displayName = link:find('|Hitem:([^|]*)|h%[(.-)%]|h')
+    if not isAccessibleString(displayName) or displayName == '' then
+        return nil, nil, nil
+    end
+    local linkId, linkF7 = parseFn(linkData)
+    if not linkId then
+        return nil, nil, nil
+    end
+    return displayName, linkId, linkF7
+end
+
+local function resolveItemName(id, data, f7, noRequest, oldName)
     local fn = getItemInfoFn()
-    if not fn then return nil end
-    local ok, name = pcall(fn, id)
-    if ok and isAccessibleString(name) and name ~= '' then
-        return name
+    if not fn then return nil, false end
+    local ok, name, itemLink = pcall(fn, 'item:' .. data)
+    local resolvedName = nil
+    local linkId, linkF7 = nil, nil
+    if ok then
+        if isAccessibleString(name) and name ~= '' then
+            resolvedName = name
+        end
+        if itemLink ~= nil then
+            local linkName
+            linkName, linkId, linkF7 = extractLinkDisplayName(itemLink, parseItemPayload)
+            if not resolvedName and linkName then
+                resolvedName = linkName
+            end
+        end
+    end
+    if resolvedName then
+        if oldName and oldName:sub(1, #resolvedName + 1) == resolvedName .. ' ' then
+            return nil, false
+        end
+        if f7 and f7 ~= 0 then
+            if linkId ~= nil and (linkId ~= id or linkF7 ~= f7) then
+                return nil, false
+            end
+            local baseOk, baseName, baseLink = pcall(fn, id)
+            if baseOk then
+                local resolvedBase = isAccessibleString(baseName) and baseName ~= '' and baseName or nil
+                if not resolvedBase and baseLink ~= nil then
+                    resolvedBase = extractLinkDisplayName(baseLink, parseItemPayload)
+                end
+                if resolvedBase and resolvedName == resolvedBase then
+                    return nil, false
+                end
+            end
+        end
+        return resolvedName, false
     end
     if not noRequest and requestItemLoad(id) then
-        markLate(id)
+        markLate(id, data)
+        return nil, true
     end
-    return nil
+    return nil, false
 end
 
 function Module:LocalizeMessage(message, noRequest)
@@ -300,27 +385,29 @@ function Module:LocalizeMessage(message, noRequest)
     local out = message:gsub('(|Hitem:([^|]*)|h%[)(.-)(%]|h)', function(head, data, oldName, tail)
         if not isAccessibleString(oldName) then return nil end
         local id, f7 = parseItemPayload(data)
-        if not id or f7 ~= 0 then return nil end
-        local name = seen[id]
+        if not id then return nil end
+        local name = seen[data]
         if name == nil then
-            name = cache[id]
+            name = cache[data]
             if name == nil then
-                name = resolveItemName(id, noRequest)
+                local isPending
+                name, isPending = resolveItemName(id, data, f7, noRequest, oldName)
                 if name then
-                    cachePut(id, name)
+                    cachePut(data, name)
                 else
-                    seen[id] = false
-                    if not noRequest and pendingItems[id] ~= nil then
+                    seen[data] = false
+                    if isPending then
                         unresolved = unresolved or {}
-                        unresolved[id] = true
+                        unresolved[data] = id
                     end
                     return nil
                 end
             end
-            seen[id] = name
+            seen[data] = name
         elseif name == false then
             return nil
         end
+        if oldName:sub(1, #name + 1) == name .. ' ' then return nil end
         if name == oldName then return nil end
         changed = true
         return head .. name .. tail
@@ -333,28 +420,29 @@ local function fixShown()
     if not isEnabled() or lateCount == 0 then return end
     purgeExpiredLate(now())
     if lateCount == 0 then return end
-    local doneIds = {}
+    local donePayloads = {}
     local doneSet = {}
-    for id in pairs(lateItems) do
-        local name = cache[id] or resolveItemName(id, true)
+    for data in pairs(lateItems) do
+        local id = lateItemIds[data]
+        local _, f7 = parseItemPayload(data)
+        local name = cache[data] or (id and resolveItemName(id, data, f7, true))
         if name then
-            cachePut(id, name)
-            doneIds[#doneIds + 1] = id
-            doneSet[id] = true
+            cachePut(data, name)
+            donePayloads[#donePayloads + 1] = data
+            doneSet[data] = true
         end
     end
-    for _, id in ipairs(doneIds) do
-        clearLate(id)
+    for _, data in ipairs(donePayloads) do
+        clearLate(data)
     end
-    if #doneIds == 0 then return end
+    if #donePayloads == 0 then return end
 
     local function has(entryOrMsg)
         local msg = type(entryOrMsg) == 'table' and entryOrMsg.message or entryOrMsg
         if not isAccessibleString(msg) then return false end
         if not msg:find('|Hitem:', 1, true) then return false end
-        for idStr in msg:gmatch('|Hitem:(%d+):') do
-            local id = tonumber(idStr)
-            if id and doneSet[id] then return true end
+        for linkData in msg:gmatch('|Hitem:([^|]*)|h') do
+            if doneSet[linkData] then return true end
         end
         return false
     end
@@ -392,20 +480,37 @@ local function scheduleFix()
     C_Timer.After(0.25, fixShown)
 end
 
+local function removeChatWaitData(data)
+    chatWaits[data] = nil
+    local id = chatWaitIds[data]
+    if id ~= nil then
+        chatWaitIds[data] = nil
+        local byId = chatWaitById[id]
+        if byId then
+            byId[data] = nil
+            if next(byId) == nil then
+                chatWaitById[id] = nil
+            end
+        end
+    end
+end
+
 local function clearChatWaits()
     chatWaits = {}
+    chatWaitIds = {}
+    chatWaitById = {}
     chatWaitCount = 0
 end
 
 local function purgeChatWaits(currentTime)
-    for id, messages in pairs(chatWaits) do
+    for data, messages in pairs(chatWaits) do
         for messageID, timestamp in pairs(messages) do
             if currentTime >= timestamp and currentTime - timestamp >= CHAT_WAIT_TTL then
                 messages[messageID] = nil
                 chatWaitCount = chatWaitCount - 1
             end
         end
-        if next(messages) == nil then chatWaits[id] = nil end
+        if next(messages) == nil then removeChatWaitData(data) end
     end
 end
 
@@ -413,14 +518,21 @@ local function addChatWaits(messageID, unresolved)
     if not isAccessibleString(messageID) or messageID == '' or type(unresolved) ~= 'table' then return end
     local currentTime = now()
     purgeChatWaits(currentTime)
-    for id in pairs(unresolved) do
-        local messages = chatWaits[id]
+    for data, id in pairs(unresolved) do
+        local messages = chatWaits[data]
         if not messages or not messages[messageID] then
             -- Dropping new associations at capacity is safe: display stays original.
             if chatWaitCount >= MAX_CHAT_WAITS then return end
             if not messages then
                 messages = {}
-                chatWaits[id] = messages
+                chatWaits[data] = messages
+                chatWaitIds[data] = id
+                local byId = chatWaitById[id]
+                if not byId then
+                    byId = {}
+                    chatWaitById[id] = byId
+                end
+                byId[data] = true
             end
             messages[messageID] = currentTime
             chatWaitCount = chatWaitCount + 1
@@ -429,11 +541,11 @@ local function addChatWaits(messageID, unresolved)
 end
 
 local function pruneChatMessage(messageID, unresolved)
-    for id, messages in pairs(chatWaits) do
-        if messages[messageID] ~= nil and (not unresolved or not unresolved[id]) then
+    for data, messages in pairs(chatWaits) do
+        if messages[messageID] ~= nil and (not unresolved or not unresolved[data]) then
             messages[messageID] = nil
             chatWaitCount = chatWaitCount - 1
-            if next(messages) == nil then chatWaits[id] = nil end
+            if next(messages) == nil then removeChatWaitData(data) end
         end
     end
 end
@@ -467,21 +579,42 @@ end
 
 local function invalidateChatWaits(id, success)
     purgeChatWaits(now())
-    local messages = chatWaits[id]
-    if not messages then return end
-    if success ~= false then
-        local name = cache[id] or resolveItemName(id, true)
-        if not name then return end
-        cachePut(id, name)
+    local byId = chatWaitById[id]
+    if not byId then return end
+    local payloads = {}
+    for data in pairs(byId) do
+        payloads[#payloads + 1] = data
     end
-    chatWaits[id] = nil
+    local toInvalidate = {}
     local api = type(Chattynator) == 'table' and Chattynator.API
-    -- Release the entire batch before invalidation, which may render immediately.
-    for _ in pairs(messages) do chatWaitCount = chatWaitCount - 1 end
-    for messageID in pairs(messages) do
-        if success ~= false and type(api) == 'table' and type(api.InvalidateMessage) == 'function' then
-            pcall(api.InvalidateMessage, messageID)
+    local canInvalidate = success ~= false and type(api) == 'table' and type(api.InvalidateMessage) == 'function'
+    for _, data in ipairs(payloads) do
+        local messages = chatWaits[data]
+        if messages then
+            if success ~= false then
+                local _, f7 = parseItemPayload(data)
+                local name = cache[data] or resolveItemName(id, data, f7, true)
+                if name then
+                    cachePut(data, name)
+                    removeChatWaitData(data)
+                    for messageID in pairs(messages) do
+                        chatWaitCount = chatWaitCount - 1
+                        if canInvalidate then
+                            toInvalidate[messageID] = true
+                        end
+                    end
+                end
+            else
+                removeChatWaitData(data)
+                for _ in pairs(messages) do
+                    chatWaitCount = chatWaitCount - 1
+                end
+            end
         end
+    end
+    -- Release the entire batch before invalidation, which may render immediately.
+    for messageID in pairs(toInvalidate) do
+        pcall(api.InvalidateMessage, messageID)
     end
 end
 
@@ -545,8 +678,8 @@ frame:SetScript('OnEvent', function(_, event, id, success)
             clearChatWaits()
         end
         if success == false then
-            clearLate(id)
-        elseif lateItems[id] ~= nil and isEnabled() then
+            clearLateById(id)
+        elseif lateById[id] ~= nil and isEnabled() then
             scheduleFix()
         end
     end

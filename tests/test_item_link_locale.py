@@ -16,9 +16,11 @@ def make_client(extra_setup=''):
         registered = {}
         registerCounts = {}
         getInfoCalls = 0
+        getInfoArgs = {}
         requestCalls = 0
         requestedIds = {}
         itemNames = {}
+        itemLinks = {}
         secretValues = {}
         inaccessibleValues = {}
         eventHandler = nil
@@ -47,7 +49,24 @@ def make_client(extra_setup=''):
         C_Item = {
             GetItemInfo = function(arg)
                 getInfoCalls = getInfoCalls + 1
-                return itemNames[arg]
+                getInfoArgs[#getInfoArgs + 1] = arg
+                if itemLinks[arg] ~= nil then
+                    return itemNames[arg], itemLinks[arg]
+                end
+                if itemNames[arg] ~= nil then
+                    return itemNames[arg]
+                end
+                if type(arg) == 'string' then
+                    local idStr = arg:match('^item:(%d+):')
+                    local id = idStr and tonumber(idStr)
+                    if id then
+                        if itemLinks[id] ~= nil then
+                            return itemNames[id], itemLinks[id]
+                        end
+                        return itemNames[id]
+                    end
+                end
+                return nil
             end,
             RequestLoadItemDataByID = function(id)
                 requestCalls = requestCalls + 1
@@ -92,13 +111,13 @@ lua.execute(
     assert(registered['CHAT_MSG_RAID'] == filter)
     assert(registered['CHAT_MSG_LOOT'] == filter)
 
-    -- 1 & 2: Color codes and payload preserved
+    -- 1 & 2: Color codes and payload preserved, GetItemInfo receives full payload
     local msg1 = 'Поглянь на |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Thunderfury, Blessed Blade of the Windseeker]|h|r!'
     local hide, out, sender, lang, chan, flag = filter(nil, 'CHAT_MSG_GUILD', msg1, 'Alice', 'Ukrainian', nil, 42)
     assert(hide == false)
     assert(out == 'Поглянь на |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Громовержець, Благословенний клинок Шукача Вітру]|h|r!')
     assert(sender == 'Alice' and lang == 'Ukrainian' and chan == nil and flag == 42)
-    assert(getInfoCalls == 1)
+    assert(getInfoCalls == 1 and getInfoArgs[1] == 'item:19019:0:0:0:0:0:0:0')
 
     -- CHAT_MSG_LOOT works as well
     local hideLoot, outLoot = filter(nil, 'CHAT_MSG_LOOT', 'Ви отримуєте здобич: |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Thunderfury]|h|r.')
@@ -113,11 +132,13 @@ lua.execute(
     assert(out2 == '|cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Громовержець, Благословенний клинок Шукача Вітру]|h|r та |cffff8000|Hitem:17182:0:0:0:0:0:0:0|h[Сульфурас, Рука Раґнароса]|h|r і ще |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Громовержець, Благословенний клинок Шукача Вітру]|h|r')
     assert(getInfoCalls == 1)
 
-    -- Modern sparse payload with >= 7 colons (empty optional fields)
+    -- Modern sparse payload with >= 7 colons (empty optional fields) has its own cache entry
     getInfoCalls = 0
     local hideSparse, outSparse = filter(nil, 'CHAT_MSG_GUILD', '|cffff8000|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r')
     assert(hideSparse == false and outSparse == '|cffff8000|Hitem:19019::::::::60:::::|h[Громовержець, Благословенний клинок Шукача Вітру]|h|r')
-    assert(getInfoCalls == 0)
+    assert(getInfoCalls == 1)
+    filter(nil, 'CHAT_MSG_GUILD', '|cffff8000|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r')
+    assert(getInfoCalls == 1)
 
     -- Modern payload with trailing Player GUID (WoW Forever 1.60.1)
     itemNames[252483] = 'Dämmerrüstung'
@@ -424,15 +445,102 @@ lua.execute(
 )
 
 
-# 15: Random suffix (f7 ~= 0) left untouched in MVP
+# 15: Random suffix (f7 ~= 0), bonus IDs, cache isolation, itemLink fallback, fail-safe, and async resolution
 lua = make_client()
 lua.execute(
     '''
     itemNames[1520] = 'Шкіряні чоботи'
+    itemNames['item:1520:0:0:0:0:0:12:0'] = 'Шкіряні чоботи мавпи'
+    itemNames['item:1520:0:0:0:0:0:13:0'] = 'Шкіряні чоботи ведмедя'
+    -- Suffix 14 has no name (1st return nil), falls back to valid 2nd return itemLink
+    itemLinks['item:1520:0:0:0:0:0:14:0'] = '|cff1eff00|Hitem:1520:0:0:0:0:0:14:0|h[Шкіряні чоботи сови]|h|r'
+    -- Suffix 15 simulates API returning only base name -> fail-safe must preserve original
+    itemNames['item:1520:0:0:0:0:0:15:0'] = 'Шкіряні чоботи'
+    -- Suffix 16 simulates API returning itemLink with stripped suffix (f7=0) -> fail-safe must preserve original
+    itemNames['item:1520:0:0:0:0:0:16:0'] = 'Шкіряні чоботи'
+    itemLinks['item:1520:0:0:0:0:0:16:0'] = '|cff1eff00|Hitem:1520:0:0:0:0:0:0:0|h[Шкіряні чоботи]|h|r'
+
     local filter = registered['CHAT_MSG_GUILD']
-    local nRandom = select('#', filter(nil, 'CHAT_MSG_GUILD', '|Hitem:1520:0:0:0:0:0:12:0|h[Leather Boots of the Monkey]|h'))
-    assert(nRandom == 1)
-    assert(getInfoCalls == 0 and requestCalls == 0)
+
+    -- Two different suffixes of same itemID do not collide in cache or within same message
+    local msgVariants = 'Маю |cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Leather Boots of the Monkey]|h|r та |cff1eff00|Hitem:1520:0:0:0:0:0:13:0|h[Leather Boots of the Bear]|h|r'
+    local hVar, outVar = filter(nil, 'CHAT_MSG_GUILD', msgVariants, 'Bob')
+    assert(hVar == false)
+    assert(outVar == 'Маю |cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Шкіряні чоботи мавпи]|h|r та |cff1eff00|Hitem:1520:0:0:0:0:0:13:0|h[Шкіряні чоботи ведмедя]|h|r')
+
+    -- Cached per full payload (0 extra calls)
+    getInfoCalls = 0
+    local hVar2, outVar2 = filter(nil, 'CHAT_MSG_GUILD', msgVariants, 'Bob')
+    assert(hVar2 == false and outVar2 == outVar and getInfoCalls == 0)
+
+    -- 2nd return itemLink fallback works when 1st return name is nil
+    local hLink, outLink = filter(nil, 'CHAT_MSG_GUILD', '|cff1eff00|Hitem:1520:0:0:0:0:0:14:0|h[Leather Boots of the Owl]|h|r', 'Bob')
+    assert(hLink == false and outLink == '|cff1eff00|Hitem:1520:0:0:0:0:0:14:0|h[Шкіряні чоботи сови]|h|r')
+
+    -- Fail-safe: base name matching GetItemInfo(id) must NOT overwrite suffix-bearing display text
+    requestCalls = 0
+    local nFail1 = select('#', filter(nil, 'CHAT_MSG_GUILD', '|cff1eff00|Hitem:1520:0:0:0:0:0:15:0|h[Leather Boots of the Tiger]|h|r', 'Bob'))
+    assert(nFail1 == 1 and requestCalls == 0)
+
+    -- Fail-safe: stripped suffix in returned itemLink must NOT overwrite suffix-bearing display text
+    local nFail2 = select('#', filter(nil, 'CHAT_MSG_GUILD', '|cff1eff00|Hitem:1520:0:0:0:0:0:16:0|h[Leather Boots of the Whale]|h|r', 'Bob'))
+    assert(nFail2 == 1 and requestCalls == 0)
+
+    -- Fail-safe: same-language base prefix truncation (without GetItemInfo(id)) preserves original
+    itemNames['item:1521:0:0:0:0:0:17:0'] = 'Leather Boots'
+    local nFail3 = select('#', filter(nil, 'CHAT_MSG_GUILD', '|cff1eff00|Hitem:1521:0:0:0:0:0:17:0|h[Leather Boots of the Eagle]|h|r', 'Bob'))
+    assert(nFail3 == 1 and requestCalls == 0)
+
+    -- Bonus IDs and fields after 8th are preserved and not collided
+    itemNames['item:18803::::::::60::::2:4800:5001'] = 'Могутній жезл (Героїчний)'
+    itemNames['item:18803::::::::60::::1:4800'] = 'Могутній жезл'
+    local hB1, outB1 = filter(nil, 'CHAT_MSG_GUILD', "|cffa335ee|Hitem:18803::::::::60::::1:4800|h[Finkle's Lava Dredger]|h|r")
+    local hB2, outB2 = filter(nil, 'CHAT_MSG_GUILD', "|cffa335ee|Hitem:18803::::::::60::::2:4800:5001|h[Finkle's Lava Dredger Heroic]|h|r")
+    assert(hB1 == false and outB1 == '|cffa335ee|Hitem:18803::::::::60::::1:4800|h[Могутній жезл]|h|r')
+    assert(hB2 == false and outB2 == '|cffa335ee|Hitem:18803::::::::60::::2:4800:5001|h[Могутній жезл (Героїчний)]|h|r')
+    '''
+)
+
+# 15b: Async resolution of multiple variants sharing the same itemID (TransformMessages & Chattynator)
+lua_async_variants = make_client(
+    '''
+    NUM_CHAT_WINDOWS = 1
+    scheduledTimers = {}
+    C_Timer = {
+        After = function(delay, fn)
+            scheduledTimers[#scheduledTimers + 1] = { delay = delay, fn = fn }
+        end,
+    }
+    ChatFrame1 = {
+        entries = {
+            { message = 'Варіант 1: |cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Leather Boots of the Monkey]|h|r' },
+            { message = 'Варіант 2: |cff1eff00|Hitem:1520:0:0:0:0:0:13:0|h[Leather Boots of the Bear]|h|r' },
+        },
+        TransformMessages = function(self, pred, xform)
+            for _, entry in ipairs(self.entries) do
+                if pred(entry) then xform(entry) end
+            end
+        end,
+    }
+    '''
+)
+lua_async_variants.execute(
+    '''
+    local filter = registered['CHAT_MSG_GUILD']
+    filter(nil, 'CHAT_MSG_GUILD', ChatFrame1.entries[1].message, 'Bob')
+    filter(nil, 'CHAT_MSG_GUILD', ChatFrame1.entries[2].message, 'Bob')
+    -- Numeric itemID load is deduplicated to 1 RequestLoadItemDataByID call
+    assert(requestCalls == 1 and requestedIds[1] == 1520)
+
+    -- Only suffix 12 resolves; suffix 13 returns base name (fail-safe)
+    itemNames[1520] = 'Шкіряні чоботи'
+    itemNames['item:1520:0:0:0:0:0:12:0'] = 'Шкіряні чоботи мавпи'
+    itemNames['item:1520:0:0:0:0:0:13:0'] = 'Шкіряні чоботи'
+    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 1520, true)
+    assert(#scheduledTimers == 1)
+    scheduledTimers[1].fn()
+    assert(ChatFrame1.entries[1].message == 'Варіант 1: |cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Шкіряні чоботи мавпи]|h|r')
+    assert(ChatFrame1.entries[2].message == 'Варіант 2: |cff1eff00|Hitem:1520:0:0:0:0:0:13:0|h[Leather Boots of the Bear]|h|r')
     '''
 )
 
@@ -1024,6 +1132,25 @@ assert(drop == false and replacement == nil)
 IsAddOnLoaded = function() return false end
 drop, replacement = registered.CHAT_MSG_GUILD(nil, 'CHAT_MSG_GUILD', text, 'Alice')
 assert(drop == false and replacement:find('[Localized]', 1, true))
+''')
+
+# Chattynator async resolution with two variants sharing the same itemID
+lua_chatty_variants = make_client(CHATTY_SETUP)
+lua_chatty_variants.execute('''
+backing.v1 = { id = 'v1', text = '|cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Leather Boots of the Monkey]|h|r' }
+backing.v2 = { id = 'v2', text = '|cff1eff00|Hitem:1520:0:0:0:0:0:13:0|h[Leather Boots of the Bear]|h|r' }
+render('v1')
+render('v2')
+assert(requestCalls == 1 and requestedIds[1] == 1520)
+assert(#invalidations == 0)
+
+itemNames[1520] = 'Шкіряні чоботи'
+itemNames['item:1520:0:0:0:0:0:12:0'] = 'Шкіряні чоботи мавпи'
+itemNames['item:1520:0:0:0:0:0:13:0'] = 'Шкіряні чоботи'
+eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 1520, true)
+assert(#invalidations == 1 and invalidations[1] == 'v1')
+assert(display.v1.text == '|cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Шкіряні чоботи мавпи]|h|r')
+assert(display.v2.text == backing.v2.text)
 ''')
 
 print('ItemLinkLocale checks passed')
