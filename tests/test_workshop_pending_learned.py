@@ -161,6 +161,27 @@ def test_workshop_pending_learned():
     tick(lua)
     lua.execute('''
         assert(__testPending[13003] == nil, 'opening Poisons (40) must clear its recipes from pendingLearned')
+
+        -- 7. Fallback to GetFilteredRecipeIDs() when GetAllRecipeIDs() returns empty.
+        __testPending[13004] = true
+        C_TradeSkillUI.GetAllRecipeIDs = function() return {} end
+        C_TradeSkillUI.GetFilteredRecipeIDs = function() return {13004} end
+        __testEventFrame.scripts.OnEvent(__testEventFrame, 'TRADE_SKILL_SHOW')
+    ''')
+    tick(lua)
+    lua.execute('''
+        assert(__testPending[13004] == nil, 'GetFilteredRecipeIDs fallback must clear Poisons (40) recipes from pendingLearned')
+
+        -- 8. Fail-safe when both GetAllRecipeIDs() and GetFilteredRecipeIDs() error or return empty.
+        __testPending[13005] = true
+        C_TradeSkillUI.GetAllRecipeIDs = function() error('api unavailable') end
+        C_TradeSkillUI.GetFilteredRecipeIDs = function() return {} end
+        __testEventFrame.scripts.OnEvent(__testEventFrame, 'TRADE_SKILL_SHOW')
+    ''')
+    tick(lua)
+    lua.execute('''
+        assert(__testPending[13005] == true, 'pendingLearned must remain intact when both recipe ID getters fail/empty')
+        __testPending[13005] = nil
     ''')
     print('PASS: workshop pendingLearned filters secondary/gathering/poisons and uses chatInfo')
 
