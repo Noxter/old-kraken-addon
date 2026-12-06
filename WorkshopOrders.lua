@@ -1474,6 +1474,14 @@ local function createWindow(parent)
     f.whisper=button(f,T('Шепнути'),embedded and 796 or 753,embedded and -192 or y(-76),88,function(self)
         if self.target and self.target~='' and type(ChatFrame_SendTell)=='function' then ChatFrame_SendTell(self.target) end
     end,nil,{rounded=true,height=22})
+    f.whisper:SetScript('OnEnter',function(self)
+        if GameTooltip and self.target and self.target~='' then
+            GameTooltip:SetOwner(self,'ANCHOR_TOP')
+            GameTooltip:SetText(T('Шепнути: ')..self.target)
+            GameTooltip:Show()
+        end
+    end)
+    f.whisper:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
     f.whisper:Hide()
     local form=f
     if embedded then
