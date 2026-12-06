@@ -1418,8 +1418,8 @@ local function createWindow(parent)
         if colors.brandGold then f.detailTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3]) end
 
         f.detailSubtitle = detailHost:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-        f.detailSubtitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -216)
-        f.detailSubtitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -116, 0)
+        f.detailSubtitle:SetPoint('TOPLEFT', f, 'TOPLEFT', 558, -218)
+        f.detailSubtitle:SetPoint('RIGHT', f.detailPanel, 'RIGHT', -16, 0)
         f.detailSubtitle:SetJustifyH('LEFT')
         f.detailSubtitle:SetWordWrap(false)
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.detailSubtitle, 12) end
@@ -1471,9 +1471,9 @@ local function createWindow(parent)
         local o=selected and get(selected)
         if o and OldKraken.WorkshopRecipes then OldKraken.WorkshopRecipes:ShowMasters(o.itemID or 0,o.recipeID or 0) end
     end,nil,{rounded=true,height=34})
-    f.whisper=button(f,T('Шепнути'),embedded and 792 or 753,embedded and -196 or y(-76),92,function(self)
+    f.whisper=button(f,T('Шепнути'),embedded and 796 or 753,embedded and -192 or y(-76),88,function(self)
         if self.target and self.target~='' and type(ChatFrame_SendTell)=='function' then ChatFrame_SendTell(self.target) end
-    end,nil,{rounded=true,height=24})
+    end,nil,{rounded=true,height=22})
     f.whisper:Hide()
     local form=f
     if embedded then
