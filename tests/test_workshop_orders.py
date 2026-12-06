@@ -732,7 +732,7 @@ def test_owner_online_status_and_whisper():
             assert(wp, 'expected SetPoint on whisper button')
             if embedded then
                 assert(win.detailItemHover and win.detailItemHover.width == 270, 'expected narrowed detailItemHover width 270, got ' .. tostring(win.detailItemHover and win.detailItemHover.width))
-                assert(wp[4] == 792 and wp[5] == -196, 'expected embedded whisper button at (792, -196)')
+                assert(wp[4] == 796 and wp[5] == -192, 'expected embedded whisper button at (796, -192)')
                 local lastTitlePoint = win.detailTitle.anchorPoints[#win.detailTitle.anchorPoints]
                 assert(lastTitlePoint and lastTitlePoint[1] == 'RIGHT' and lastTitlePoint[4] == -116, 'expected detailTitle RIGHT offset -116')
             else
