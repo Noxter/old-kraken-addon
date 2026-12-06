@@ -41,7 +41,7 @@ local activeItemNames, activeSpellNames, activeDisplayNames
 local renderApiCalls = 0
 local function usable(v,t) return not (type(issecretvalue)=='function' and issecretvalue(v)) and type(v)==t end
 local function integer(n,lo,hi) return usable(n,'number') and n==n and n%1==0 and n>=lo and n<=hi end
-local ignoredProfessions={[185]=true,[129]=true,[356]=true,[186]=true,[182]=true,[393]=true}
+local ignoredProfessions={[40]=true,[185]=true,[129]=true,[356]=true,[186]=true,[182]=true,[393]=true}
 local function isIgnoredProfession(prof)
     return prof~=nil and ignoredProfessions[prof]==true
 end
@@ -334,6 +334,22 @@ local function scan()
     local ok,prof=pcall(api.GetBaseProfessionInfo)
     if not ok or not usable(prof,'table') then return end
     local profession=integer(prof.professionID,1,1000000) and prof.professionID or nil
+    if isIgnoredProfession(profession) then
+        if next(pendingLearned)~=nil then
+            local got,ids=false,nil
+            if type(api.GetAllRecipeIDs)=='function' then got,ids=pcall(api.GetAllRecipeIDs) end
+            if (not got or not usable(ids,'table') or #ids==0) and type(api.GetFilteredRecipeIDs)=='function' then got,ids=pcall(api.GetFilteredRecipeIDs) end
+            if got and usable(ids,'table') then
+                for index,id in ipairs(ids) do
+                    if index>10000 then break end
+                    if pendingLearned[id] then
+                        pendingLearned[id],learnAttempts[id],learnWarned[id],forgetChecks[id]=nil,nil,nil,nil
+                    end
+                end
+            end
+        end
+        return
+    end
     if not professionNames[profession] or not playerHasProfession(profession) then return end
     if lastScanProfession~=profession then forgetChecks={}; lastScanProfession=profession end
     local got,ids=false,nil

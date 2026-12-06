@@ -25,6 +25,7 @@ def test_workshop_pending_learned():
             [11004] = 182, -- Herbalism (gathering)
             [11005] = 393, -- Skinning (gathering)
             [11006] = 356, -- Fishing (secondary)
+            [11007] = 40,  -- Poisons (rogue class skill)
             [12001] = 171, -- Alchemy (primary crafting)
         }
         local delayedProf = {}
@@ -62,8 +63,8 @@ def test_workshop_pending_learned():
         end
         assert(eventFrame, 'WorkshopRecipes event frame not found')
 
-        -- 1. Secondary and gathering professions are ignored immediately on NEW_RECIPE_LEARNED.
-        for _, id in ipairs({11001, 11002, 11003, 11004, 11005, 11006}) do
+        -- 1. Secondary, gathering, and Rogue Poisons are ignored immediately on NEW_RECIPE_LEARNED.
+        for _, id in ipairs({11001, 11002, 11003, 11004, 11005, 11006, 11007}) do
             eventFrame.scripts.OnEvent(eventFrame, 'NEW_RECIPE_LEARNED', id)
             assert(pending[id] == nil, 'ignored profession recipe must not enter pendingLearned: ' .. tostring(id))
         end
@@ -148,8 +149,20 @@ def test_workshop_pending_learned():
         assert(__testPending[13003] == true, 'unresolvable recipe must not be dropped from pendingLearned')
         assert(#__testErrorPrints == 0, 'unresolvable recipe must not emit chatError')
         assert(#__testInfoPrints == 1, 'unresolvable recipe must emit exactly 1 chatInfo notice without repeat spam, got: ' .. tostring(#__testInfoPrints))
+
+        -- 6. Opening an ignored TradeSkill (40 = Poisons) clears matching unresolvable pendingLearned entries.
+        C_TradeSkillUI.IsTradeSkillGuild = function() return false end
+        C_TradeSkillUI.IsTradeSkillLinked = function() return false end
+        C_TradeSkillUI.IsNPCCrafting = function() return false end
+        C_TradeSkillUI.GetBaseProfessionInfo = function() return {professionID = 40} end
+        C_TradeSkillUI.GetAllRecipeIDs = function() return {13003} end
+        __testEventFrame.scripts.OnEvent(__testEventFrame, 'TRADE_SKILL_SHOW')
     ''')
-    print('PASS: workshop pendingLearned filters secondary/gathering professions and uses chatInfo')
+    tick(lua)
+    lua.execute('''
+        assert(__testPending[13003] == nil, 'opening Poisons (40) must clear its recipes from pendingLearned')
+    ''')
+    print('PASS: workshop pendingLearned filters secondary/gathering/poisons and uses chatInfo')
 
 
 if __name__ == '__main__':
