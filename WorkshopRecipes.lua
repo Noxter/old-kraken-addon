@@ -923,7 +923,7 @@ end
 function Recipes:GetRosterPresentation() return onlineIndex() end
 function Recipes:FormatPlayerName(name,classes) return playerLabel(name,classes or {}) end
 function Recipes:FormatOnlineStatus(name,online) return statusLabel(name,online or {}) end
-local bopCache,requestedItems,pendingItems={},{},{}
+local bopCache,requestedItems,pendingItems,unknownBucketsByItem={},{},{},{}
 local function requestItemData(id)
     if not id or id<=0 then return end
     pendingItems[id]=true
@@ -933,7 +933,7 @@ local function requestItemData(id)
         if C_Item and type(C_Item.RequestLoadItemDataByID)=='function' then pcall(C_Item.RequestLoadItemDataByID,id) end
     end
 end
-local function isBindOnPickup(r, perfCounters)
+local function isBindOnPickup(r, perfCounters, bucketKey)
     local id=r and r.item or 0
     if id<=0 then return false end
     local cached=bopCache[id]
@@ -943,6 +943,11 @@ local function isBindOnPickup(r, perfCounters)
         cached=bindType==1
         bopCache[id]=cached
         return cached
+    end
+    if bucketKey then
+        local buckets=unknownBucketsByItem[id]
+        if not buckets then buckets={}; unknownBucketsByItem[id]=buckets end
+        buckets[bucketKey]=true
     end
     if perfCounters then perfCounters.unknownItemData=perfCounters.unknownItemData+1 end
     requestItemData(id)
@@ -1083,22 +1088,30 @@ function Recipes:ItemLabel(id)
     if type(getIcon)=='function' then local ok,value=pcall(getIcon,id); if ok and (usable(value,'number') or usable(value,'string')) then icon=value end end
     return '|T'..tostring(icon or 134400)..':22:22:0:0|t |cffffffff'..(name or T('Завантаження назви…'))..'|r'
 end
+local masterRecipeCountCache={rev=-1,counts={}}
 local itemEvents=CreateFrame('Frame')
 for _,event in ipairs({'GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(itemEvents.RegisterEvent,itemEvents,event) end
 itemEvents:SetScript('OnEvent',function(_,_,id,success)
     if pendingItems[id] and success~=false then
         pendingItems[id]=nil
+        local unknownBuckets=unknownBucketsByItem[id]
+        if unknownBuckets then
+            for bucketKey in pairs(unknownBuckets) do
+                masterRecipeCountCache.counts[bucketKey]=nil
+            end
+            unknownBucketsByItem[id]=nil
+        end
         itemDataRevision=itemDataRevision+1
         changed('itemData')
         OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
     end
 end)
-local masterRecipeCountCache={rev=-1,itemRev=-1,counts={}}
 local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local bucket=ownerName and people[ownerName]
     if type(bucket)~='table' then return 0 end
-    if masterRecipeCountCache.rev~=indexRevision or masterRecipeCountCache.itemRev~=itemDataRevision then
-        masterRecipeCountCache={rev=indexRevision,itemRev=itemDataRevision,counts={}}
+    if masterRecipeCountCache.rev~=indexRevision then
+        masterRecipeCountCache={rev=indexRevision,counts={}}
+        unknownBucketsByItem={}
     end
     local key=ownerName..'\001'..(profession or 0)
     local cached=masterRecipeCountCache.counts[key]
@@ -1107,7 +1120,7 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local count=0
     for _,r in pairs(bucket) do
         if perfCounters then perfCounters.scanned=perfCounters.scanned+1 end
-        if validRecord(r) and (not profession or r.profession==profession) and not isBindOnPickup(r, perfCounters) then
+        if validRecord(r) and (not profession or r.profession==profession) and not isBindOnPickup(r, perfCounters, key) then
             count=count+1
         end
     end

@@ -1494,7 +1494,7 @@ def test_workshop_recipes_indexes_count_cache_and_masters_perf():
         OldKraken.WorkshopRecipes:RefreshPanel()
         assert(itemInfoCalls == 0, 'cached master recipe counts must avoid re-scanning items, got ' .. itemInfoCalls)
 
-        -- Resolve 88002 as BoP and fire GET_ITEM_INFO_RECEIVED -> itemDataRevision invalidates masterRecipeCountCache and updates count to 1
+        -- Resolve 88002 as BoP and fire GET_ITEM_INFO_RECEIVED -> targeted invalidation clears Bob Mon bucket and updates count to 1
         local itemFrame
         for _, f in ipairs(frames) do
             if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then itemFrame = f break end
@@ -1504,7 +1504,7 @@ def test_workshop_recipes_indexes_count_cache_and_masters_perf():
         itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 88002, true)
         itemInfoCalls = 0
         OldKraken.WorkshopRecipes:RefreshPanel()
-        assert(itemInfoCalls >= 1, 'itemDataRevision bump must invalidate masterRecipeCountCache')
+        assert(itemInfoCalls >= 1, 'targeted item event must invalidate dependent masterRecipeCountCache bucket')
         assert(rvMasters.detailInfo:GetText():find('Збережено рецептів: 1', 1, true),
             'Bob Mon recipe count must drop from 2 to 1 after 88002 resolves as BoP')
 
@@ -2031,6 +2031,147 @@ def test_workshop_recipes_masters_counts_diagnostics():
     ''')
 
 
+def test_workshop_recipes_targeted_count_invalidation():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local itemMeta = {
+            [93001] = { name = 'Known A', bindType = 0 },
+            [93002] = { name = 'Known B', bindType = 0 },
+        }
+        GetItemInfo = function(id)
+            local m = itemMeta[id]
+            if not m then return nil end
+            return m.name, nil, 1, 1, 1, 'Trade Goods', 'Parts', 20, nil, 134400, 0, 7, 0, m.bindType, 0
+        end
+        C_Item = { GetItemInfo = GetItemInfo, RequestLoadItemDataByID = function() end }
+        C_Spell = nil
+        debugprofilestop = function() return 10 end
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+
+        GetNumGuildMembers = function() return 3 end
+        GetGuildRosterInfo = function(i)
+            if i == 1 then return 'Alice Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+            elseif i == 2 then return 'Bob Mon', 'Member', 2, 60, 'Warrior', '', '', '', true, 0, 'WARRIOR'
+            elseif i == 3 then return 'Carol Mon', 'Member', 2, 60, 'Priest', '', '', '', true, 0, 'PRIEST'
+            end
+        end
+
+        local store = OldKraken.DB.workshop.guilds['Realm\\001Guild'].recipes
+        store['Alice Mon'] = {
+            [9311] = { recipe = 9311, item = 93001, profession = 164, seen = 1700000100, name = 'Alice A', product = 'Known A' },
+            [9312] = { recipe = 9312, item = 93002, profession = 164, seen = 1700000100, name = 'Alice B', product = 'Known B' },
+        }
+        store['Bob Mon'] = {
+            [9321] = { recipe = 9321, item = 93001, profession = 202, seen = 1700000100, name = 'Bob Known', product = 'Known A' },
+            [9322] = { recipe = 9322, item = 93003, profession = 202, seen = 1700000100, name = 'Bob Unk BoP', product = '' },
+            [9323] = { recipe = 9323, item = 93004, profession = 202, seen = 1700000100, name = 'Bob Unk NonBoP', product = '' },
+        }
+        store['Carol Mon'] = {
+            [9331] = { recipe = 9331, item = 93001, profession = 171, seen = 1700000100, name = 'Carol Known', product = 'Known A' },
+            [9332] = { recipe = 9332, item = 93005, profession = 171, seen = 1700000100, name = 'Carol Unk', product = '' },
+        }
+
+        local profs = OldKraken.DB.workshop.guilds['Realm\\001Guild'].records
+        profs['Alice Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+        profs['Bob Mon'] = { timestamp = 1700000100, list = { { id = 202, rank = 300, maximum = 300 } } }
+        profs['Carol Mon'] = { timestamp = 1700000100, list = { { id = 171, rank = 300, maximum = 300 } } }
+        OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
+
+        local itemFrame
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then
+                itemFrame = f
+                break
+            end
+        end
+        assert(itemFrame ~= nil, 'itemEvents frame must exist')
+
+        local function clickMaster(name)
+            for _, row in ipairs(frames) do
+                if type(row.entry) == 'table' and row.entry.name == name and row:IsShown() and row.scripts and row.scripts.OnClick then
+                    row.scripts.OnClick(row)
+                    return true
+                end
+            end
+            return false
+        end
+
+        -- 1. Cold pass populates all 3 buckets and registers unknownBucketsByItem for 93003, 93004, 93005
+        OldKraken.WorkshopRecipes:Show()
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 3)
+        assert(clickMaster('Alice Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
+        assert(clickMaster('Bob Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 3', 1, true))
+        assert(clickMaster('Carol Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
+
+        -- 2. Item event for ID with no recorded dependent buckets must not reset any warm bucket
+        OldKraken.WorkshopRecipes:ItemName(93099) -- sets pendingItems[93099] = true without bucket dependency
+        itemMeta[93099] = { name = 'Unrelated Item', bindType = 0 }
+        OldKraken.perfStats = {}
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 93099, true)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts'] == nil, 'item event must not trigger immediate recount or mastersCache invalidation')
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0, 'unrelated item event must not invalidate any warm bucket')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0)
+
+        -- 3. unknown -> known BoP: invalidates only Bob Mon bucket, count drops from 3 to 2; Alice & Carol remain warm
+        itemMeta[93003] = { name = 'Bob BoP Item', bindType = 1 }
+        OldKraken.perfStats = {}
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 93003, true)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts'] == nil, 'item event must not invalidate mastersCache')
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 1, 'only Bob Mon bucket must miss after 93003 resolves')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 3, 'only Bob Mon 3 records must be scanned')
+        assert(clickMaster('Bob Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true), 'Bob Mon count must drop to 2 after 93003 resolves as BoP')
+        assert(clickMaster('Alice Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
+        assert(clickMaster('Carol Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
+
+        -- 4. unknown -> known non-BoP: invalidates only Bob Mon once, count remains 2, subsequent render stays cached
+        itemMeta[93004] = { name = 'Bob NonBoP Item', bindType = 0 }
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 93004, true)
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 1, 'only Bob Mon bucket must miss after 93004 resolves')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 3)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData'].items == 0)
+        assert(clickMaster('Bob Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
+
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0, 'subsequent render must hit warm cache')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0)
+
+        -- 5. indexRevision change clears both count cache and unknownBucketsByItem
+        OldKraken.perfStats = {}
+        local okDel = OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 9332, item = 93005, profession = 171, seen = 1700000200, name = 'Carol Unk', product = '', deleted = true },
+        }, false, true)
+        assert(okDel, 'tombstone ImportSnapshot must succeed')
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 3, 'indexRevision change must clear all count buckets')
+        assert(clickMaster('Carol Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 1', 1, true))
+
+        itemMeta[93005] = { name = 'Carol Old Unk', bindType = 1 }
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 93005, true)
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0, 'stale unknownBucketsByItem from previous indexRevision must be cleared')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -2043,6 +2184,7 @@ if __name__ == '__main__':
     test_comm_traffic_counters_and_commands()
     test_workshop_orders_worelay_suppression()
     test_workshop_recipes_first_open_perf_labels()
+    test_workshop_recipes_targeted_count_invalidation()
     test_workshop_recipes_render_name_cache_and_sort_keys()
     test_workshop_recipes_indexes_count_cache_and_masters_perf()
     test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild()
