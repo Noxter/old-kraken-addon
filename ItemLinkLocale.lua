@@ -508,6 +508,58 @@ function Module:LocalizeMessage(message, noRequest)
     return changed and out or nil, unresolved
 end
 
+local function isAddonLoaded(addonName)
+    local isLoaded = type(C_AddOns) == 'table' and C_AddOns.IsAddOnLoaded
+    if type(isLoaded) ~= 'function' then isLoaded = IsAddOnLoaded end
+    if type(isLoaded) ~= 'function' then return true, false end
+    local ok, loaded = pcall(isLoaded, addonName)
+    return ok, loaded and true or false
+end
+
+local function isForbiddenFrame(frame)
+    if type(frame) ~= 'table' or type(frame.IsForbidden) ~= 'function' then
+        return false
+    end
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    return not ok or forbidden == true
+end
+
+local function isUnnamedFrame(frame)
+    if type(frame.GetName) ~= 'function' then return true end
+    local ok, name = pcall(frame.GetName, frame)
+    return ok and name == nil
+end
+
+local function transformEllesmereWindows(has, fix)
+    local okLoaded, loaded = isAddonLoaded('EllesmereUIChat')
+    if not okLoaded or not loaded then return end
+    if type(UIParent) ~= 'table' or type(UIParent.GetChildren) ~= 'function' then return end
+    local containers = { pcall(UIParent.GetChildren, UIParent) }
+    if containers[1] ~= true then return end
+    for i = 2, #containers do
+        local container = containers[i]
+        if type(container) == 'table' and not isForbiddenFrame(container) and isUnnamedFrame(container)
+            and type(container.GetChildren) == 'function' then
+            local children = { pcall(container.GetChildren, container) }
+            if children[1] == true then
+                for j = 2, #children do
+                    local child = children[j]
+                    if type(child) == 'table' and not isForbiddenFrame(child) and isUnnamedFrame(child)
+                        and type(child.TransformMessages) == 'function' then
+                        local okType, isSmf = true, true
+                        if type(child.IsObjectType) == 'function' then
+                            okType, isSmf = pcall(child.IsObjectType, child, 'ScrollingMessageFrame')
+                        end
+                        if okType and isSmf then
+                            pcall(child.TransformMessages, child, has, fix)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function fixShown()
     lateTimer = false
     if not isEnabled() or lateCount == 0 then return end
@@ -570,6 +622,7 @@ local function fixShown()
             pcall(chatFrame.TransformMessages, chatFrame, has, fix)
         end
     end
+    transformEllesmereWindows(has, fix)
 end
 
 local function scheduleFix()
@@ -727,11 +780,8 @@ local function chattynatorMayBeActive()
     -- The public modifier API exposes no identity for the frame invoking a
     -- filter. Protect the backing store even if the API is not ready yet.
     if Chattynator ~= nil then return true end
-    local isLoaded = type(C_AddOns) == 'table' and C_AddOns.IsAddOnLoaded
-    if type(isLoaded) ~= 'function' then isLoaded = IsAddOnLoaded end
-    if type(isLoaded) ~= 'function' then return false end
-    local ok, loaded = pcall(isLoaded, 'Chattynator')
-    return not ok or loaded and true or false
+    local ok, loaded = isAddonLoaded('Chattynator')
+    return not ok or loaded
 end
 
 local function filterChat(chatFrame, event, message, ...)

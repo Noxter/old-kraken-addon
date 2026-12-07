@@ -1358,4 +1358,58 @@ lua_chatty_quest.execute('''
     assert(display.q1.text == '|cffffff00|Hquest:15:0|h[Investigate Echo Ridge]|h|r')
 ''')
 
+# 28: EllesmereUIChat unnamed ScrollingMessageFrame async refresh + forbidden guard
+lua_ellesmere = make_client('''
+    ellesmereLoaded = true
+    C_AddOns = { IsAddOnLoaded = function(name) return name == 'EllesmereUIChat' and ellesmereLoaded end }
+    timers = {}
+    C_Timer = {
+        After = function(_, fn)
+            timers[#timers + 1] = { fn = fn }
+        end,
+    }
+    questTitles = {}
+    C_QuestLog = {
+        GetTitleForQuestID = function(id) return questTitles[id] end,
+        RequestLoadQuestByID = function(id) end,
+    }
+    local shown = { '|cffffff00|Hquest:18:0|h[The Brotherhood]|h|r' }
+    local smf = {
+        IsForbidden = function() return false end,
+        GetName = function() return nil end,
+        IsObjectType = function(_, t) return t == 'ScrollingMessageFrame' end,
+        TransformMessages = function(_, pred, xform)
+            for i, m in ipairs(shown) do
+                if pred(m) then
+                    local updated = xform(m, 1, 1, 1, 'whisper')
+                    if updated then shown[i] = updated end
+                end
+            end
+        end,
+    }
+    local forbiddenContainer = {
+        IsForbidden = function() return true end,
+        GetChildren = function() error('forbidden') end,
+    }
+    local bgContainer = {
+        IsForbidden = function() return false end,
+        GetName = function() return nil end,
+        GetChildren = function() return smf end,
+    }
+    UIParent = {
+        GetChildren = function() return forbiddenContainer, bgContainer end,
+    }
+    function getShown() return shown[1] end
+''')
+lua_ellesmere.execute('''
+    local filter = registered['CHAT_MSG_WHISPER']
+    local keep, msg = filter(nil, 'CHAT_MSG_WHISPER', '|cffffff00|Hquest:18:0|h[The Brotherhood]|h|r', 'Sender')
+    assert(keep == false and msg == nil)
+    questTitles[18] = 'Bruderschaft der Diebe'
+    eventHandler(nil, 'QUEST_DATA_LOAD_RESULT', 18, true)
+    assert(#timers == 1)
+    timers[1].fn()
+    assert(getShown() == '|cffffff00|Hquest:18:0|h[Bruderschaft der Diebe]|h|r')
+''')
+
 print('ItemLinkLocale checks passed')
