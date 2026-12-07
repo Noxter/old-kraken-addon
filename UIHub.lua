@@ -615,7 +615,7 @@ local function createSettings(parent)
         if GameTooltip then
             GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
             GameTooltip:SetText(T('Назви посилань у чаті'))
-            GameTooltip:AddLine(T('Підміняє видимі назви посилань (предмети, закляття, рецепти, завдання) у чаті на мову вашого клієнта (лише з кешу клієнта, без мережевого обміну).'), 1, 1, 1, true)
+            GameTooltip:AddLine(T('Підміняє видимі назви посилань (предмети, закляття, рецепти, завдання) у чаті на мову вашого клієнта (без обміну даними між гравцями).'), 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
