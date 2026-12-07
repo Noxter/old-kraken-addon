@@ -2423,23 +2423,27 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
 
         -- 9. Race regression: GET_ITEM_INFO_RECEIVED arriving mid-ensureRecipeIndex must prevent publishing stale masterCounts
         unknownBop = false
+        local raceItemLookups = 0
         assert(OldKraken.WorkshopRecipes:ImportSnapshot('Race BoP', {
             { recipe = 29998, item = 88998, profession = 164, seen = 1700000095, name = 'Race BoP Craft', product = 'Race BoP Item' }
         }, false, true))
         local prevGetInfo2 = C_Item.GetItemInfo
         C_Item.GetItemInfo = function(id)
             if id == 88998 then
+                raceItemLookups = raceItemLookups + 1
                 if not unknownBop then return nil end
                 return 'Race BoP Item', nil, nil, nil, nil, 'Consumable', 'Potion', 1, '', 134400, 0, 0, 0, 1
             end
             return prevGetInfo2(id)
         end
         OldKraken.WorkshopRecipes:RefreshPanel()
-        -- Step one timer chunk so ensureRecipeIndex starts scanning while item 88998 is still unknown
-        if #timers > 0 then
+        -- Step timer chunks until ensureRecipeIndex has actually queried item 88998 while still unknown
+        while #timers > 0 and raceItemLookups == 0 do
             local batch = timers; timers = {}
             for _, fn in ipairs(batch) do fn() end
         end
+        assert(raceItemLookups >= 1, 'ensureRecipeIndex must query item 88998 before mid-index event')
+        assert(#timers > 0, 'ensureRecipeIndex must still have pending chunks when mid-index event fires')
         -- Now item 88998 resolves as BoP MID-INDEX-SCAN before ensureRecipeIndex completes
         unknownBop = true
         for _, f in ipairs(frames) do
