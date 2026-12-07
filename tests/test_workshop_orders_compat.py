@@ -90,6 +90,9 @@ def client(name, ref=None):
             scope.recipes['Helper Crafter'] = scope.recipes['Helper Crafter'] or {}
             scope.recipes['Helper Crafter'][rid] = {recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}
             OldKraken:Fire('INITIALIZED', OldKraken.DB)
+            if OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes.ImportSnapshot then
+                OldKraken.WorkshopRecipes:ImportSnapshot('Helper Crafter', {{recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}})
+            end
             form.item.scripts.OnClick(form.item)
             for _, row in ipairs(frames) do
                 if type(row.entry)=='table' and type(row.entry.record)=='table' and row.entry.record.recipe==rid and row.scripts.OnClick then

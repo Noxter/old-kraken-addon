@@ -30,13 +30,14 @@ local resultQuery
 local tabStates={}
 local recipeChanged=false
 local indexRevision=0
-local summaryCache,itemIndex,itemProfessionIndex={},{},{}
+local summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}
 local indexedRevision=-1
 local indexJob,searchJob
+local resultSetRevision,resultSetDirty=-1,false
 local ownItems,ownItemsRevision={},-1
 local scanStatus
 local initialScanStatus = 'Відкрийте свої професії; шукайте назву рецепта, предмета або вставте посилання на предмет.'
-local render, matches
+local render, matches, isRecipesViewVisible
 local activeItemNames, activeSpellNames, activeDisplayNames
 local renderApiCalls = 0
 local function usable(v,t) return not (type(issecretvalue)=='function' and issecretvalue(v)) and type(v)==t end
@@ -139,14 +140,16 @@ local function connect()
         if Recipes.CancelPicker then Recipes:CancelPicker() end
         active,identity,profile,scope,people=false,nil,nil,nil,{}; activeQuery=nil; sendQueue={}; pendingLearned,learnAttempts,learnWarned={},{},{}
         tabStates={}
-        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex={},{},{}; indexJob,searchJob=nil,nil
+        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}; indexJob,searchJob=nil,nil
+        resultSetRevision,resultSetDirty=-1,false
         if frame then frame:Hide() end; return
     end
     local k=realm..'\001'..guild
     if active and identity==name and profile==k then return end
     if Recipes.CancelPicker then Recipes:CancelPicker() end
     tabStates={}
-    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex={},{},{}; indexJob,searchJob=nil,nil
+    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}; indexJob,searchJob=nil,nil
+    resultSetRevision,resultSetDirty=-1,false
     local db=OldKraken.DB; if type(db.workshop)~='table' then db.workshop={} end
     if type(db.workshop.recipeCatalog)~='table' then db.workshop.recipeCatalog={} end
     recipeCatalog,catalogCursor,catalogPending=db.workshop.recipeCatalog,nil,true
@@ -476,15 +479,26 @@ local function displayRecipeName(r)
     if activeDisplayNames then activeDisplayNames[r]=result end
     return result
 end
-matches=function(r,query)
-    if not validRecord(r) then return false end
+local function parseQuery(query)
+    if type(query)~='string' then return nil,nil,nil,nil end
     local profession=query:match('^prof:(%d+)$')
-    if profession then return r.profession==tonumber(profession) end
+    if profession then return 'prof',tonumber(profession),nil,nil end
     local item=query:match('^item:(%d+)$')
-    if item then return r.item==tonumber(item) end
+    if item then return 'item',nil,tonumber(item),nil end
     local recipe=query:match('^recipe:(%d+)$')
-    if recipe then return r.recipe==tonumber(recipe) end
+    if recipe then return 'recipe',nil,nil,tonumber(recipe) end
+    return 'text',nil,nil,nil
+end
+local function matchesParsed(r,kind,profId,itemId,recipeId,query)
+    if not validRecord(r) then return false end
+    if kind=='prof' then return r.profession==profId end
+    if kind=='item' then return r.item==itemId end
+    if kind=='recipe' then return r.recipe==recipeId end
     return lower(r.name):find(query,1,true)~=nil or lower(r.product):find(query,1,true)~=nil or lower(displayRecipeName(r)):find(query,1,true)~=nil
+end
+matches=function(r,query)
+    local kind,profId,itemId,recipeId=parseQuery(query)
+    return matchesParsed(r,kind,profId,itemId,recipeId,query)
 end
 local function resolveProduct(r)
     if validRecord(r) and r.product=='' and r.item>0 then
@@ -537,9 +551,12 @@ end
 local function ensureRecipeIndex()
     if indexedRevision==indexRevision or indexJob then return end
     local job={revision=indexRevision}; indexJob=job
-    local summaries,seen,items,itemProfs={},{},{},{}
+    local summaries,seen,items,itemProfs,profEntries={},{},{},{},{}
     scanCachedRecords(function(name,r)
         if validRecord(r) then
+            local profList=profEntries[r.profession]
+            if not profList then profList={}; profEntries[r.profession]=profList end
+            profList[#profList+1]={owner=name,record=r}
             local summary=summaries[r.profession] or {recipes=0,members=0}; summaries[r.profession]=summary
             local id=r.profession..':'..r.recipe
             if not seen[id] then seen[id]=true; summary.recipes=summary.recipes+1 end
@@ -554,28 +571,82 @@ local function ensureRecipeIndex()
             end
         end
     end,function()
-        summaryCache,itemIndex,itemProfessionIndex=summaries,items,itemProfs; indexedRevision=job.revision; indexJob=nil
+        if indexJob~=job then return end
+        summaryCache,itemIndex,itemProfessionIndex,professionIndex=summaries,items,itemProfs,profEntries
+        indexedRevision=job.revision; indexJob=nil
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
+        if indexedRevision~=indexRevision then ensureRecipeIndex() end
     end,function() return indexJob==job end)
 end
 local function addCached(query,filter,professionFilter)
     resultQuery=query
     resultSet={}
     renderDataRevision=renderDataRevision+1
-    local limit=(query=='' or query:match('^prof:%d+$')) and 5000 or 500
+    local qKind,qProf,qItem,qRecipe=parseQuery(query)
+    local isAllOrProf=(query=='' or qKind=='prof')
+    local limit=isAllOrProf and 5000 or 500
+    local hasFilter=filter~=nil and filter~=''
+    local filterRecipeId=hasFilter and tonumber(filter:match('^recipe:(%d+)$')) or nil
+    local filterTerm=hasFilter and not filterRecipeId and (filter:match('item:(%d+)') or filter) or nil
+    local orders=selectRecipe and OldKraken.WorkshopOrders or nil
     local found=0
-    local job={}; searchJob=job
+    if isAllOrProf and indexedRevision>0 then
+        searchJob=nil
+        resultSetRevision=indexedRevision
+        resultSetDirty=(indexedRevision~=indexRevision)
+        local function addEntries(entries)
+            if not entries then return false end
+            for i=1,#entries do
+                if found>=limit then return true end
+                local entry=entries[i]
+                local name,r=entry.owner,entry.record
+                resolveProduct(r)
+                if validRecord(r) and (not professionFilter or professionFilter==0 or r.profession==professionFilter)
+                    and (not hasFilter or (filterRecipeId and r.recipe==filterRecipeId or (filterTerm and matchesFilterTerm(r,filterTerm))))
+                    and (not selectRecipe or (orders and orders:SupportsProfession(r.profession))) then
+                    local key=name..'\001'..r.recipe
+                    if not resultSet[key] then found=found+1 end
+                    resultSet[key]=entry
+                end
+            end
+            return false
+        end
+        if qKind=='prof' then
+            if not professionFilter or professionFilter==0 or professionFilter==qProf then
+                addEntries(professionIndex[qProf])
+            end
+        elseif professionFilter and professionFilter~=0 then
+            addEntries(professionIndex[professionFilter])
+        else
+            for prof,entries in pairs(professionIndex) do
+                if not selectRecipe or (orders and orders:SupportsProfession(prof)) then
+                    if addEntries(entries) then break end
+                end
+            end
+        end
+        return
+    end
+    local startRevision=indexRevision
+    resultSetRevision=startRevision
+    resultSetDirty=false
+    local job={revision=startRevision}; searchJob=job
     scanCachedRecords(function(name,r)
         if found>=limit then return false end
         resolveProduct(r)
-        if matches(r,query) and (not professionFilter or professionFilter==0 or r.profession==professionFilter) then
-            if (not filter or matchesFilter(r,filter)) and (not selectRecipe or (OldKraken.WorkshopOrders and OldKraken.WorkshopOrders:SupportsProfession(r.profession))) then
+        if matchesParsed(r,qKind,qProf,qItem,qRecipe,query) and (not professionFilter or professionFilter==0 or r.profession==professionFilter) then
+            if (not hasFilter or (filterRecipeId and r.recipe==filterRecipeId or (filterTerm and matchesFilterTerm(r,filterTerm))))
+                and (not selectRecipe or (orders and orders:SupportsProfession(r.profession))) then
                 local key=name..'\001'..r.recipe
                 if not resultSet[key] then found=found+1 end
                 resultSet[key]={owner=name,record=r}
             end
         end
-    end,function() changed('addCached') end,function() return searchJob==job end)
+    end,function()
+        if searchJob~=job then return end
+        resultSetRevision=job.revision
+        resultSetDirty=(job.revision~=indexRevision)
+        changed('addCached')
+    end,function() return searchJob==job end)
 end
 local function search(value)
     if not active or not safeText(value,1,200) then chatError(T('Old Kraken: введіть назву або посилання на предмет.')); return false end
@@ -601,7 +672,8 @@ comm:RegisterHandler('WRQUERY',function(sender,_,payload)
     if not lastIncoming[sender] and count(lastIncoming)>=1000 then return end
     lastIncoming[sender]=now
     local found={}
-    for _,r in pairs(people[identity] or {}) do resolveProduct(r); if matches(r,f[2]) then found[#found+1]=r end end
+    local qKind,qProf,qItem,qRecipe=parseQuery(f[2])
+    for _,r in pairs(people[identity] or {}) do resolveProduct(r); if matchesParsed(r,qKind,qProf,qItem,qRecipe,f[2]) then found[#found+1]=r end end
     table.sort(found,function(a,b) return a.recipe<b.recipe end)
     if f[2]:match('^prof:%d+$') then
         local batch={sender,f[1]}; local n=0
@@ -1028,10 +1100,45 @@ end
 local function typeContextKey()
     return (professionContext or 0)..'\001'..(viewOwner or '')..'\001'..(selectRecipe and pickerProfession or -1)
 end
+local function buildAvailableTypesResult(present)
+    local list,set={'all'},{all=true}
+    for _,key in ipairs(RECIPE_TYPE_ORDER) do
+        if present[key] then list[#list+1]=key; set[key]=true end
+    end
+    for _,slot in ipairs(ARMOR_SLOT_ORDER) do
+        if present[slot] then set[slot]=true end
+    end
+    return list,set
+end
 local function ensureAvailableTypes()
     local contextKey=typeContextKey()
     if availableTypeCache.rev==indexRevision and availableTypeCache.itemRev==itemDataRevision and availableTypeCache.key==contextKey then
         return availableTypeCache.list, availableTypeCache.set, true
+    end
+    if indexedRevision~=indexRevision then
+        ensureRecipeIndex()
+        typeScanJob=nil
+        return {'all'}, {all=true}, false
+    end
+    local targetOwner,targetProf,targetSelect,targetPicker=viewOwner,professionContext,selectRecipe,pickerProfession
+    local orders=targetSelect and OldKraken.WorkshopOrders or nil
+    if not targetOwner and (targetProf or (targetSelect and targetPicker>0)) then
+        typeScanJob=nil
+        local present={}
+        local profId=targetProf or targetPicker
+        for _,entry in ipairs(professionIndex[profId] or {}) do
+            local r=entry.record
+            if validRecord(r) and (not targetProf or r.profession==targetProf)
+                and (not targetSelect or ((targetPicker==0 or r.profession==targetPicker) and orders and orders:SupportsProfession(r.profession)))
+                and not isBindOnPickup(r) then
+                local cat=classifyRecipe(r)
+                present[cat]=true
+                if cat:sub(1,6)=='armor:' then present.armor=true end
+            end
+        end
+        local list,set=buildAvailableTypesResult(present)
+        availableTypeCache={rev=indexRevision,itemRev=itemDataRevision,key=contextKey,list=list,set=set}
+        return list, set, true
     end
     if typeScanJob and typeScanJob.rev==indexRevision and typeScanJob.itemRev==itemDataRevision and typeScanJob.key==contextKey then
         return {'all'}, {all=true}, false
@@ -1039,11 +1146,10 @@ local function ensureAvailableTypes()
     local job={rev=indexRevision,itemRev=itemDataRevision,key=contextKey}
     typeScanJob=job
     local present={}
-    local targetOwner,targetProf,targetSelect,targetPicker=viewOwner,professionContext,selectRecipe,pickerProfession
     scanCachedRecords(function(owner,r)
         if not targetOwner or owner==targetOwner then
             if validRecord(r) and (not targetProf or r.profession==targetProf)
-                and (not targetSelect or ((targetPicker==0 or r.profession==targetPicker) and OldKraken.WorkshopOrders and OldKraken.WorkshopOrders:SupportsProfession(r.profession)))
+                and (not targetSelect or ((targetPicker==0 or r.profession==targetPicker) and orders and orders:SupportsProfession(r.profession)))
                 and not isBindOnPickup(r) then
                 local cat=classifyRecipe(r)
                 present[cat]=true
@@ -1053,13 +1159,7 @@ local function ensureAvailableTypes()
     end,function()
         if typeScanJob~=job then return end
         typeScanJob=nil
-        local list,set={'all'},{all=true}
-        for _,key in ipairs(RECIPE_TYPE_ORDER) do
-            if present[key] then list[#list+1]=key; set[key]=true end
-        end
-        for _,slot in ipairs(ARMOR_SLOT_ORDER) do
-            if present[slot] then set[slot]=true end
-        end
+        local list,set=buildAvailableTypesResult(present)
         availableTypeCache={rev=job.rev,itemRev=job.itemRev,key=job.key,list=list,set=set}
         changed('typeScan')
     end,function() return typeScanJob==job end)
@@ -1453,6 +1553,30 @@ local function renderBody()
         if tDetail then OldKraken:PerfRecord('wk.recipes.masters.detail', debugprofilestop() - tDetail) end
         return
     end
+    local indexReady=indexedRevision==indexRevision
+    if not indexReady then
+        ensureRecipeIndex()
+        indexReady=indexedRevision==indexRevision
+    end
+    if resultSetDirty then
+        if (indexedRevision>0 and (resultQuery=='' or (type(resultQuery)=='string' and resultQuery:match('^prof:%d+$')~=nil))) or (not searchJob) then
+            if isRecipesViewVisible() then
+                local qFilter=textFilter(frame and frame.query and frame.query:GetText() or '')
+                if selectRecipe then
+                    local q=(resultQuery and resultQuery~='') and resultQuery or ''
+                    addCached(q,q=='' and qFilter or nil,pickerProfession)
+                elseif professionContext then
+                    addCached('prof:'..professionContext)
+                elseif exactMasterQuery then
+                    addCached(exactMasterQuery)
+                elseif resultQuery and resultQuery~='' then
+                    addCached(resultQuery)
+                else
+                    addCached('',qFilter)
+                end
+            end
+        end
+    end
     local byRecipe=not viewOwner and not (filter and (filter:find('^item:') or filter:find('^recipe:')))
     local rKey=table.concat({tostring(renderDataRevision),tostring(indexRevision),tostring(viewOwner or ''),tostring(professionContext or ''),tostring(selectRecipe~=nil),tostring(pickerProfession or 0),tostring(showTypeFilter and selectedType or 'none'),tostring(mastersOnline==true),tostring(filter or '')},'\001')
     local groupCounts
@@ -1509,8 +1633,6 @@ local function renderBody()
     offset=math.max(0,math.min(offset,math.max(0,math.ceil(#list/PAGE_SIZE)-1)))
     frame.page:SetText((offset+1)..' / '..math.max(1,math.ceil(#list/PAGE_SIZE)))
     frame.count:SetText(T('Знайдено: ')..#list..T(' · результати можуть бути застарілими або неповними'))
-    local indexReady=indexedRevision==indexRevision
-    if not indexReady then ensureRecipeIndex() end
     local tRows=perf and debugprofilestop() or nil
     for i,row in ipairs(rows) do
         local entry=list[offset*PAGE_SIZE+i]
@@ -2224,12 +2346,37 @@ function Recipes:RefreshPanel() recipesCache,mastersCache=nil,nil; render('refre
 function Recipes:IsPicking() return selectRecipe~=nil end
 function Recipes:CancelPicker() selectRecipe=nil; pickerProfession=0 end
 function Recipes:GetTab() return selectRecipe and 'recipes' or tab end
+isRecipesViewVisible=function()
+    if not frame or not frame:IsShown() then return false end
+    local parent=type(frame.GetParent)=='function' and frame:GetParent() or nil
+    if parent and type(parent.IsShown)=='function' and not parent:IsShown() then return false end
+    return true
+end
+local function rebuildActiveResultSet()
+    if not active or not frame then resultSetDirty=true; return false end
+    if tab=='masters' and not selectRecipe then resultSetDirty=true; return false end
+    if not isRecipesViewVisible() then resultSetDirty=true; return false end
+    local qFilter=textFilter(frame.query and frame.query:GetText() or '')
+    if selectRecipe then
+        local q=(resultQuery and resultQuery~='') and resultQuery or ''
+        addCached(q,q=='' and qFilter or nil,pickerProfession)
+    elseif professionContext then
+        addCached('prof:'..professionContext)
+    elseif exactMasterQuery then
+        addCached(exactMasterQuery)
+    elseif resultQuery and resultQuery~='' then
+        addCached(resultQuery)
+    else
+        addCached('',qFilter)
+    end
+    return true
+end
+local showRecipes
 function Recipes:SelectTab(nextTab)
     if nextTab~='recipes' and nextTab~='masters' then return end
     if selectRecipe and OldKraken.UIHub and OldKraken.Workshop then OldKraken.Workshop:Back() end
     if not OldKraken.Workshop or OldKraken.Workshop.currentView~='recipes' then
-        self:Show(); if not active or not frame then return end
-        addCached('')
+        showRecipes(self,false,nextTab~='recipes'); if not active or not frame then return end
         exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
         restoringView=true; frame.query:SetText(''); restoringView=false
         if OldKraken.Workshop then OldKraken.Workshop:RefreshNativeProfessions() end
@@ -2250,7 +2397,8 @@ function Recipes:RestoreView(state)
     renderDataRevision=renderDataRevision+1; mastersDataRevision=mastersDataRevision+1
     self:CancelPicker()
     activeQuery=state.activeQuery and GetTime()<=state.activeQuery.untilTime and state.activeQuery or nil
-    if resultQuery then addCached(resultQuery) end
+    local rebuildOnRecipes=tab=='recipes' and not professionContext and not exactMasterQuery
+    if resultQuery and not rebuildOnRecipes and tab~='masters' then addCached(resultQuery) end
     if selectedEntry then
         local stored=people[selectedEntry.owner] and people[selectedEntry.owner][selectedEntry.record.recipe]
         selectedEntry=validRecord(stored) and {owner=selectedEntry.owner,record=stored} or nil
@@ -2264,10 +2412,10 @@ function Recipes:RestoreView(state)
     end
     exactMasterQuery,exactMasterLabel,exactMasterText=state.exactMasterQuery,state.exactMasterLabel,state.exactMasterText
     restoringView=true; frame.query:SetText(state.query or ''); restoringView=false
-    if tab=='recipes' and not professionContext and not exactMasterQuery then addCached('',textFilter(state.query)) end
+    if rebuildOnRecipes then addCached('',textFilter(state.query)) elseif tab=='masters' then resultSetDirty=true end
     frame.status:SetText(state.status or ''); render()
 end
-local function showRecipes(self,forceNavigation)
+showRecipes=function(self,forceNavigation,skipSearch)
     connect(); if not active then chatError(T('Old Kraken: пошук рецептів доступний членам гільдії.')); return end
     if OldKraken.UIHub and OldKraken.Workshop then
         OldKraken.UIHub:ShowPage('workshop')
@@ -2278,12 +2426,13 @@ local function showRecipes(self,forceNavigation)
     professionContext,temporaryProfessionContext,selectedMaster,tab,viewOwner,selectRecipe,mastersOnline,selectedType=nil,false,nil,'recipes',nil,nil,false,'all'
     exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
     restoringView=true; frame.query:SetText(''); restoringView=false
-    addCached('')
-    frame:Show(); render('show')
+    if not skipSearch then addCached('') end
+    frame:Show()
+    if not skipSearch then render('show') end
 end
 function Recipes:Show(forceNavigation)
     local t0 = OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
-    showRecipes(self,forceNavigation)
+    showRecipes(self,forceNavigation,false)
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.recipes.show', debugprofilestop() - t0) end
 end
 function Recipes:ExportSnapshotMeta()
@@ -2344,7 +2493,7 @@ function Recipes:ShowProfession(profession,forceNavigation)
     if not forceNavigation and OldKraken.Workshop and OldKraken.Workshop.currentView=='recipes' and professionContext==profession and tab=='recipes' and not viewOwner and not selectRecipe then
         self:Show(); return
     end
-    self:Show(true); if not active or not frame then return end
+    showRecipes(self,true,true); if not active or not frame then return end
     selectRecipe=nil; selectedEntry=nil; selectedRecipeMaster=nil; viewOwner=nil; professionContext=profession; temporaryProfessionContext=false; selectedMaster=nil; tab='recipes'; mastersOnline=false; selectedType='all'
     if OldKraken.Workshop then OldKraken.Workshop:RefreshNativeProfessions() end
     frame.query:SetText('')
@@ -2365,7 +2514,7 @@ function Recipes:ShowMemberProfession(name,profession,onBack)
 end
 function Recipes:Choose(callback,profession)
     if type(callback)~='function' then return end
-    self:Show(); if not active or not frame then return end
+    showRecipes(self,false,true); if not active or not frame then return end
     selectRecipe=callback; selectedEntry=nil; selectedRecipeMaster=nil; viewOwner=nil; resultSet={}; resultQuery=nil; activeQuery=nil; offset=0; selectedType='all'
     exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
     renderDataRevision=renderDataRevision+1
@@ -2434,7 +2583,7 @@ function Recipes:Knows(itemID,recipeID)
     return ownItems[itemID]==true
 end
 function Recipes:ShowMasters(itemID,recipeID)
-    self:Show(true); if not active or not frame then return end
+    showRecipes(self,true,true); if not active or not frame then return end
     selectRecipe=nil; selectedEntry=nil; selectedRecipeMaster=nil; viewOwner=nil
     local query=itemID>0 and ('item:'..itemID) or ('recipe:'..recipeID)
     local label
@@ -2456,7 +2605,13 @@ OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function()
     mastersDataRevision=mastersDataRevision+1
     if tab=='masters' then changed('professions') end
 end)
-OldKraken:On('WORKSHOP_INDEX_CHANGED',function() changed('index') end)
+OldKraken:On('WORKSHOP_INDEX_CHANGED',function()
+    if indexedRevision~=resultSetRevision then
+        resultSetDirty=true
+        rebuildActiveResultSet()
+    end
+    changed('index')
+end)
 
 if OldKraken.LocalizeTable then
     OldKraken.LocalizeTable(professionNames)

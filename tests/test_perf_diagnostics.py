@@ -1221,9 +1221,13 @@ def test_workshop_recipes_first_open_perf_labels():
         store['Alice Mon'] = store['Alice Mon'] or {}
         store['Bob Mon'] = store['Bob Mon'] or {}
         store['Carol Mon'] = store['Carol Mon'] or {}
-        store['Carol Mon'][9991] = { recipe = 9991, item = 77771, profession = 171, seen = 1700000000, name = 'Uncached', product = '' }
+        store['Bob Mon'][9991] = { recipe = 9991, item = 77771, profession = 171, seen = 1700000000, name = 'Uncached', product = '' }
+        OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {store['Bob Mon'][9991]})
         OldKraken.WorkshopRecipes:Show(true)
-        for _, fn in ipairs(afterQueue) do fn() end
+        while #afterQueue > 0 do
+            local q = afterQueue; afterQueue = {}
+            for _, fn in ipairs(q) do fn() end
+        end
         afterQueue = {}
         OldKraken.perfStats = {}
         itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 77771, true)
@@ -1334,6 +1338,8 @@ def test_workshop_recipes_render_name_cache_and_sort_keys():
         end
         store['Crafter20 Mon'][5011] = { recipe = 5011, item = 0, profession = 171, seen = 1700000001, name = 'T1', product = '' }
         store['Crafter01 Mon'][5012] = { recipe = 5012, item = 0, profession = 171, seen = 1700000001, name = 'T2', product = '' }
+        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter20 Mon', {store['Crafter20 Mon'][5011]})
+        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter01 Mon', {store['Crafter01 Mon'][5012]})
         -- Force non-grouped view via owner filter or check grouped tie-break when only one owner per recipe
         for ownerIdx = 1, 19 do store[string.format('Crafter%02d Mon', ownerIdx)][5011] = nil end
         for ownerIdx = 2, 20 do store[string.format('Crafter%02d Mon', ownerIdx)][5012] = nil end
@@ -1596,6 +1602,16 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         OldKraken.perfStats = {}
         flushTimers()
         assert(OldKraken.perfStats['wk.recipes.chg.index'] and OldKraken.perfStats['wk.recipes.chg.index'].calls >= 1)
+        local function rowForRecipe(recipeId)
+            for _, r in ipairs(frames) do
+                if type(r.entry) == 'table' and r.entry.record and r.entry.record.recipe == recipeId and r:IsShown() and r.meta then
+                    return r
+                end
+            end
+            return nil
+        end
+        row = rowForRecipe(2001)
+        assert(row ~= nil, 'BS Sword row must be visible after index rebuild')
         assert(row.meta:GetText():find('2 ', 1, true), 'row must show 2 masters after index rebuild, got: ' .. tostring(row.meta:GetText()))
         assert(rv.detailInfo:GetText():find('Майстри: 2', 1, true), 'detail must show 2 masters after index rebuild')
 
@@ -2172,6 +2188,191 @@ def test_workshop_recipes_targeted_count_invalidation():
     ''')
 
 
+def test_workshop_recipes_profession_index_fast_path_and_guards():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local timers = {}
+        C_Timer.After = function(_, fn) timers[#timers + 1] = fn end
+        local items = {
+            [88001] = {'Alch Potion', 'Consumable', 'Potion', '', 0, 1, 0},
+            [88002] = {'BS Plate', 'Armor', 'Plate', 'INVTYPE_CHEST', 4, 4, 0},
+            [88003] = {'BS Weapon', 'Weapon', 'Sword', 'INVTYPE_WEAPON', 2, 7, 0},
+        }
+        GetItemInfo = nil
+        C_Item = C_Item or {}
+        C_Item.GetItemInfo = function(id)
+            local d = items[id]
+            if not d then return nil end
+            return d[1], nil, 1, 1, 1, d[2], d[3], 1, d[4], 134400, 0, d[5], d[6], d[7]
+        end
+
+        local function flushTimers()
+            local guard = 0
+            while #timers > 0 do
+                guard = guard + 1; assert(guard < 5000)
+                local batch = timers; timers = {}
+                for _, fn in ipairs(batch) do fn() end
+            end
+        end
+
+        local scope = OldKraken.DB.workshop.guilds['Realm\\001Guild']
+        -- Seed 5200 Alchemy recipes (above 5000 limit) and 300 Blacksmithing recipes
+        for i = 1, 26 do
+            local owner = string.format('Alch%02d Mon', i)
+            local t = {}
+            for r = 1, 200 do
+                local id = 10000 + i * 250 + r
+                t[id] = { recipe = id, item = 88001, profession = 171, seen = 1700000000, name = 'Potion ' .. id, product = 'Alch Potion' }
+            end
+            scope.recipes[owner] = t
+        end
+        scope.recipes['Dual Mon'] = {
+            [20001] = { recipe = 20001, item = 88001, profession = 171, seen = 1700000000, name = 'Dual Potion', product = 'Alch Potion' },
+            [20002] = { recipe = 20002, item = 88002, profession = 164, seen = 1700000000, name = 'Dual Plate', product = 'BS Plate' },
+        }
+        scope.recipes['Smith Mon'] = {
+            [20003] = { recipe = 20003, item = 88003, profession = 164, seen = 1700000000, name = 'Smith Sword', product = 'BS Weapon' },
+        }
+
+        _G.OldKrakenRecipeTypeFilterButton = CreateFrame('Button')
+        debugprofilestop = function() return 10 end
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, total = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.total = s.total + (elapsedMs or 0)
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+
+        -- 1. Cold open builds index, then fast-path prof:<id> and '' use professionIndex with zero scanCachedRecords
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:ShowProfession(171)
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'prof:<id> fast-path must not run scanCachedRecords')
+        local countText = rv.count:GetText()
+        local shownCount = tonumber(countText:match('Знайдено:%s*(%d+)'))
+        assert(shownCount == 5000, 'prof:171 fast-path must respect limit=5000, got ' .. tostring(shownCount))
+
+        -- Profession typeFilter uses professionIndex synchronously without scanCachedRecords
+        local dd = OldKrakenRecipeTypeFilter
+        choices = {}
+        dd.dropdown(dd, 1)
+        local hasPotion, hasArmor = false, false
+        for _, o in ipairs(choices) do
+            if o.value == 'potion' then hasPotion = true end
+            if o.value == 'armor' then hasArmor = true end
+        end
+        assert(hasPotion and not hasArmor, 'profession typeFilter must show only potion for Alchemy')
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'profession-only typeFilter must not run scanCachedRecords')
+
+        -- SelectTab('masters') -> SelectTab('recipes') without redundant scans
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'SelectTab(masters) must not run scanCachedRecords')
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'SelectTab(recipes) must use professionIndex fast-path')
+
+        -- 2. Picker mode (Choose) + filter uses fast-path and respects SupportsProfession
+        OldKraken.Workshop:Show('orders')
+        local picked = nil
+        OldKraken.WorkshopRecipes:Choose(function(r) picked = r end, 164)
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'Choose() must use professionIndex fast-path')
+        assert(rv.count:GetText():find('Знайдено: 2 ', 1, true), 'Choose(164) must show 2 Blacksmithing recipes')
+        rv.query:SetText('Sword')
+        rv.query.scripts.OnTextChanged(rv.query)
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'Choose() text filter must use professionIndex fast-path')
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'Choose(164) filtered by Sword must show 1 recipe')
+        OldKraken.Workshop:Back()
+
+        -- 3. viewOwner + professionContext intersection in ensureAvailableTypes()
+        OldKraken.WorkshopRecipes:ShowMemberProfession('Dual Mon', 164)
+        flushTimers()
+        choices = {}
+        dd.dropdown(dd, 1)
+        local dualHasArmor, dualHasPotion = false, false
+        for _, o in ipairs(choices) do
+            if o.value == 'armor' then dualHasArmor = true end
+            if o.value == 'potion' then dualHasPotion = true end
+        end
+        assert(dualHasArmor and not dualHasPotion, 'viewOwner + professionContext must intersect to Blacksmithing only')
+
+        -- 4. Stale resultSet refresh on WORKSHOP_INDEX_CHANGED + deferred rebuild when hidden / on masters
+        OldKraken.WorkshopRecipes:ShowProfession(164)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 2 ', 1, true))
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20004, item = 88002, profession = 164, seen = 1700000010, name = 'Smith Plate 2', product = 'BS Plate' }
+        }, false, true))
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'visible recipes view must auto-refresh resultSet after WORKSHOP_INDEX_CHANGED')
+
+        -- Defer while on masters tab, then rebuild when switching back
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20005, item = 88002, profession = 164, seen = 1700000020, name = 'Smith Plate 3', product = 'BS Plate' }
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 4 ', 1, true), 'returning from masters tab must rebuild deferred dirty resultSet')
+
+        -- Defer while hidden, then rebuild when shown
+        rv:Hide()
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20006, item = 88002, profession = 164, seen = 1700000030, name = 'Smith Plate 4', product = 'BS Plate' }
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 5 ', 1, true), 'showing hidden view must rebuild deferred dirty resultSet')
+
+        -- 5. indexRevision bump during active scan triggers retry, and typeFilter waits without parallel global scan
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20007, item = 88002, profession = 164, seen = 1700000040, name = 'Smith Plate 5', product = 'BS Plate' }
+        }, false, true))
+        -- Start index scan via RefreshPanel() without flushing
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        -- While index scan is in-flight, typeFilter must return loading without spawning parallel global typeScan
+        OldKraken.perfStats = {}
+        choices = {}
+        dd.dropdown(dd, 1)
+        local sawLoading = false
+        for _, o in ipairs(choices) do if o.text == 'Завантаження…' then sawLoading = true end end
+        assert(sawLoading, 'typeFilter must wait while index is rebuilding')
+        -- Bump indexRevision again mid-scan
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20008, item = 88002, profession = 164, seen = 1700000050, name = 'Smith Plate 6', product = 'BS Plate' }
+        }, false, true))
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 7 ', 1, true), 'mid-scan indexRevision bump must retry and include latest recipe')
+
+        -- 6. Query parsing semantics: item:, recipe:, and chunked text search
+        OldKraken.WorkshopRecipes:ShowMasters(88003, 0)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'item:88003 query must match 1 record')
+        OldKraken.WorkshopRecipes:Show(true)
+        rv.query:SetText('recipe:20002')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'recipe:20002 query must match 1 record')
+
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:Show(true)
+        rv.query:SetText('Smith Sword')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.scan'] and OldKraken.perfStats['wk.recipes.scan'].calls >= 1,
+            'text search must still use chunked scanCachedRecords')
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'text search must find Smith Sword')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -2191,4 +2392,5 @@ if __name__ == '__main__':
     test_workshop_get_all_profession_masters_equivalence()
     test_workshop_recipes_render_filter_short_circuit()
     test_workshop_recipes_masters_counts_diagnostics()
+    test_workshop_recipes_profession_index_fast_path_and_guards()
     print('Perf diagnostics and codec/cache checks passed')
