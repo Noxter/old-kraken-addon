@@ -495,12 +495,14 @@ end
 local function textFilter(text)
     return lower((text or ''):match('^%s*(.-)%s*$'))
 end
+local function matchesFilterTerm(r,term)
+    return lower(r.name):find(term,1,true)~=nil or lower(r.product):find(term,1,true)~=nil or lower(displayRecipeName(r)):find(term,1,true)~=nil or tostring(r.item):find(term,1,true)~=nil
+end
 local function matchesFilter(r,filter)
     if filter=='' then return true end
     local recipe=filter:match('^recipe:(%d+)$')
     if recipe then return r.recipe==tonumber(recipe) end
-    filter=filter:match('item:(%d+)') or filter
-    return lower(r.name):find(filter,1,true)~=nil or lower(r.product):find(filter,1,true)~=nil or lower(displayRecipeName(r)):find(filter,1,true)~=nil or tostring(r.item):find(filter,1,true)~=nil
+    return matchesFilterTerm(r, filter:match('item:(%d+)') or filter)
 end
 local function scanCachedRecords(visit,done,valid)
     local owners={}; for name in pairs(people) do owners[#owners+1]=name end
@@ -1362,16 +1364,15 @@ local function renderBody()
             local tCount=perf and debugprofilestop() or nil
             local hasRecipes={}
             for _,entry in ipairs(list) do
-                local k=entry.name..'\001'..(entry.profession or 0)
-                if hasRecipes[k]==nil then hasRecipes[k]=countCachedMasterRecipes(entry.name,entry.profession)>0 end
+                hasRecipes[entry]=countCachedMasterRecipes(entry.name,entry.profession)>0
             end
             if tCount then OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list) end
             local tSort=perf and debugprofilestop() or nil
             table.sort(list,function(a,b)
                 local aOnline=a.name==identity or online[a.name]==true; local bOnline=b.name==identity or online[b.name]==true
                 if aOnline~=bOnline then return aOnline end
-                local aHas=hasRecipes[a.name..'\001'..(a.profession or 0)]==true
-                local bHas=hasRecipes[b.name..'\001'..(b.profession or 0)]==true
+                local aHas=hasRecipes[a]==true
+                local bHas=hasRecipes[b]==true
                 if aHas~=bHas then return aHas end
                 if a.name~=b.name then return a.name<b.name end
                 return (professionNames[a.profession] or '')<(professionNames[b.profession] or '')
@@ -1440,20 +1441,34 @@ local function renderBody()
         local filterScanned=0
         local grouped={}
         groupCounts={}
+        local hasFilter=filter~=nil and filter~=''
+        local filterRecipeId=hasFilter and tonumber(filter:match('^recipe:(%d+)$')) or nil
+        local filterTerm=hasFilter and not filterRecipeId and (filter:match('item:(%d+)') or filter) or nil
+        local checkOnline=not selectRecipe and not viewOwner and mastersOnline
+        local checkType=showTypeFilter and selectedType~='all'
+        local isSelect=not not selectRecipe
+        local orders=isSelect and OldKraken.WorkshopOrders or nil
         for _,entry in pairs(resultSet) do
             if perf then filterScanned=filterScanned+1 end
-            if validRecord(entry.record) and (not viewOwner or entry.owner==viewOwner) and (not professionContext or entry.record.profession==professionContext)
-                and (not selectRecipe or (entry.owner~=identity and (pickerProfession==0 or entry.record.profession==pickerProfession) and OldKraken.WorkshopOrders and OldKraken.WorkshopOrders:SupportsProfession(entry.record.profession)))
-                and not isBindOnPickup(entry.record)
-                and (not showTypeFilter or selectedType=='all' or matchesRecipeType(classifyRecipe(entry.record),selectedType))
-                and (selectRecipe or viewOwner or not mastersOnline or entry.owner==identity or online[entry.owner]==true)
-                and matchesFilter(entry.record,filter) then
+            local owner,r=entry.owner,entry.record
+            if type(r)=='table'
+                and (not viewOwner or owner==viewOwner)
+                and (not checkOnline or owner==identity or online[owner]==true)
+                and (not professionContext or r.profession==professionContext)
+                and (not isSelect or (orders and owner~=identity and (pickerProfession==0 or r.profession==pickerProfession) and orders:SupportsProfession(r.profession)))
+                and (not filterRecipeId or r.recipe==filterRecipeId)
+                and validRecord(r)
+                and not isBindOnPickup(r)
+                and (not checkType or matchesRecipeType(classifyRecipe(r),selectedType))
+                and (not filterTerm or matchesFilterTerm(r,filterTerm)) then
                 if byRecipe then
-                    local id=entry.record.recipe; local old=grouped[id]
+                    local id=r.recipe; local old=grouped[id]
                     groupCounts[id]=(groupCounts[id] or 0)+1
-                    local other=entry.owner~=identity
+                    local other=owner~=identity
                     local oldOther=old and old.owner~=identity
-                    if not old or (other and not oldOther) or (other==oldOther and ((online[entry.owner] and not online[old.owner]) or ((online[entry.owner] and true or false)==(online[old.owner] and true or false) and entry.record.seen>old.record.seen))) then grouped[id]=entry end
+                    local ownerOnline=online[owner]==true
+                    local oldOnline=old and (online[old.owner]==true) or false
+                    if not old or (other and not oldOther) or (other==oldOther and ((ownerOnline and not oldOnline) or (ownerOnline==oldOnline and r.seen>old.record.seen))) then grouped[id]=entry end
                 else list[#list+1]=entry end
             end
         end

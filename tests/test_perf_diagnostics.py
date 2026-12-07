@@ -1811,6 +1811,96 @@ def test_workshop_get_all_profession_masters_equivalence():
     ''')
 
 
+def test_workshop_recipes_render_filter_short_circuit():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local itemReady = false
+        local callsById = {}
+        GetItemInfo = function(id)
+            callsById[id] = (callsById[id] or 0) + 1
+            if not itemReady then return nil end
+            if id == 91002 then
+                return 'BoP Sword', nil, 4, 1, 1, 'Weapon', 'Sword', 1, 'INVTYPE_WEAPON', 135349, 0, 2, 0, 1, 0
+            end
+            return 'Item ' .. tostring(id), nil, 2, 1, 1, 'Trade Goods', 'Parts', 20, nil, 134400, 0, 7, 0, 0, 0
+        end
+        C_Item = { GetItemInfo = GetItemInfo }
+        C_Spell = nil
+
+        -- Alice Mon is online (player); Bob Mon is online; Carol Mon is offline
+        GetNumGuildMembers = function() return 3 end
+        GetGuildRosterInfo = function(i)
+            if i == 1 then return 'Alice Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+            elseif i == 2 then return 'Bob Mon', 'Member', 2, 60, 'Warrior', '', '', '', true, 0, 'WARRIOR'
+            elseif i == 3 then return 'Carol Mon', 'Member', 2, 60, 'Priest', '', '', '', false, 0, 'PRIEST'
+            end
+        end
+
+        local store = OldKraken.DB.workshop.guilds['Realm\\001Guild'].recipes
+        store['Bob Mon'] = {
+            [9101] = { recipe = 9101, item = 91001, profession = 171, seen = 1700000100, name = 'Online Elixir', product = 'Online Elixir' },
+            [9102] = { recipe = 9102, item = 91002, profession = 171, seen = 1700000100, name = 'BoP Blade', product = 'BoP Blade' },
+        }
+        store['Carol Mon'] = {
+            [9103] = { recipe = 9103, item = 91003, profession = 171, seen = 1700000200, name = 'Offline Flask', product = 'Offline Flask' },
+            [9104] = { recipe = 9104, item = 91004, profession = 202, seen = 1700000200, name = 'Offline Gadget', product = 'Offline Gadget' },
+        }
+
+        OldKraken.WorkshopRecipes:Show()
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        local function visibleRecipes()
+            local out = {}
+            for _, row in ipairs(frames) do
+                if type(row.entry) == 'table' and row:IsShown() and row.entry.record then
+                    out[row.entry.record.recipe] = row.entry.owner
+                end
+            end
+            return out
+        end
+
+        -- Now enable item metadata and reset call counters; availableTypeCache is already populated for this context
+        itemReady = true
+        callsById = {}
+
+        -- 1. mastersOnline = true must short-circuit offline Carol Mon before isBindOnPickup/GetItemInfo
+        rv.onlineOnly.scripts.OnClick(rv.onlineOnly)
+        assert((callsById[91003] or 0) == 0, 'offline owner item 91003 must not be queried when mastersOnline=true, got ' .. tostring(callsById[91003]))
+        assert((callsById[91004] or 0) == 0, 'offline owner item 91004 must not be queried when mastersOnline=true, got ' .. tostring(callsById[91004]))
+        local visOnline = visibleRecipes()
+        assert(visOnline[9101] == 'Bob Mon', 'online recipe 9101 must be shown')
+        assert(visOnline[9102] == nil, 'BoP recipe 9102 must be filtered out')
+        assert(visOnline[9103] == nil and visOnline[9104] == nil, 'offline recipes must be filtered out')
+
+        -- 2. Turn mastersOnline back off and filter by recipe:9104 -> must not query 91001/91003
+        rv.onlineOnly.scripts.OnClick(rv.onlineOnly)
+        callsById = {}
+        rv.query:SetText('recipe:9104')
+        rv.query.scripts.OnTextChanged(rv.query, true)
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert((callsById[91001] or 0) == 0, 'non-matching recipe 9101 item must not be queried under recipe:9104 filter')
+        assert((callsById[91003] or 0) == 0, 'non-matching recipe 9103 item must not be queried under recipe:9104 filter')
+        local visRecipe = visibleRecipes()
+        assert(visRecipe[9104] == 'Carol Mon' and visRecipe[9101] == nil, 'recipe:9104 filter must show only recipe 9104')
+
+        -- 3. item:91003 filter and text search filter still match accurately
+        rv.query:SetText('item:91003')
+        rv.query.scripts.OnTextChanged(rv.query, true)
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        local visItem = visibleRecipes()
+        assert(visItem[9103] == 'Carol Mon' and visItem[9104] == nil, 'item:91003 filter must show only recipe 9103')
+
+        rv.query:SetText('elixir')
+        rv.query.scripts.OnTextChanged(rv.query, true)
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        local visText = visibleRecipes()
+        assert(visText[9101] == 'Bob Mon' and visText[9103] == nil, 'text filter must match Online Elixir')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -1827,4 +1917,5 @@ if __name__ == '__main__':
     test_workshop_recipes_indexes_count_cache_and_masters_perf()
     test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild()
     test_workshop_get_all_profession_masters_equivalence()
+    test_workshop_recipes_render_filter_short_circuit()
     print('Perf diagnostics and codec/cache checks passed')
