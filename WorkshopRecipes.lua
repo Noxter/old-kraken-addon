@@ -933,7 +933,7 @@ local function requestItemData(id)
         if C_Item and type(C_Item.RequestLoadItemDataByID)=='function' then pcall(C_Item.RequestLoadItemDataByID,id) end
     end
 end
-local function isBindOnPickup(r)
+local function isBindOnPickup(r, perfCounters)
     local id=r and r.item or 0
     if id<=0 then return false end
     local cached=bopCache[id]
@@ -944,6 +944,7 @@ local function isBindOnPickup(r)
         bopCache[id]=cached
         return cached
     end
+    if perfCounters then perfCounters.unknownItemData=perfCounters.unknownItemData+1 end
     requestItemData(id)
     return false
 end
@@ -1093,7 +1094,7 @@ itemEvents:SetScript('OnEvent',function(_,_,id,success)
     end
 end)
 local masterRecipeCountCache={rev=-1,itemRev=-1,counts={}}
-local function countCachedMasterRecipes(ownerName, profession)
+local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local bucket=ownerName and people[ownerName]
     if type(bucket)~='table' then return 0 end
     if masterRecipeCountCache.rev~=indexRevision or masterRecipeCountCache.itemRev~=itemDataRevision then
@@ -1102,9 +1103,11 @@ local function countCachedMasterRecipes(ownerName, profession)
     local key=ownerName..'\001'..(profession or 0)
     local cached=masterRecipeCountCache.counts[key]
     if cached~=nil then return cached end
+    if perfCounters then perfCounters.bucketCacheMiss=perfCounters.bucketCacheMiss+1 end
     local count=0
     for _,r in pairs(bucket) do
-        if validRecord(r) and (not profession or r.profession==profession) and not isBindOnPickup(r) then
+        if perfCounters then perfCounters.scanned=perfCounters.scanned+1 end
+        if validRecord(r) and (not profession or r.profession==profession) and not isBindOnPickup(r, perfCounters) then
             count=count+1
         end
     end
@@ -1362,11 +1365,17 @@ local function renderBody()
             end
             if tCollect then OldKraken:PerfRecord('wk.recipes.masters.collect', debugprofilestop() - tCollect, #masters) end
             local tCount=perf and debugprofilestop() or nil
+            local countPerf=tCount and {bucketCacheMiss=0,scanned=0,unknownItemData=0} or nil
             local hasRecipes={}
             for _,entry in ipairs(list) do
-                hasRecipes[entry]=countCachedMasterRecipes(entry.name,entry.profession)>0
+                hasRecipes[entry]=countCachedMasterRecipes(entry.name,entry.profession,countPerf)>0
             end
-            if tCount then OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list) end
+            if tCount then
+                OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.bucketCacheMiss', 0, countPerf.bucketCacheMiss)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.scanned', 0, countPerf.scanned)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.unknownItemData', 0, countPerf.unknownItemData)
+            end
             local tSort=perf and debugprofilestop() or nil
             table.sort(list,function(a,b)
                 local aOnline=a.name==identity or online[a.name]==true; local bOnline=b.name==identity or online[b.name]==true

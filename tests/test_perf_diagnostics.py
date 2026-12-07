@@ -1901,6 +1901,136 @@ def test_workshop_recipes_render_filter_short_circuit():
     ''')
 
 
+def test_workshop_recipes_masters_counts_diagnostics():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+
+    def setup_fixture(c):
+        c.execute('''
+            GetItemInfo = function(id)
+                if id == 92001 then
+                    return 'Known Normal', nil, 1, 1, 1, 'Trade Goods', 'Parts', 20, nil, 134400, 0, 7, 0, 0, 0
+                elseif id == 92002 then
+                    return 'Known BoP', nil, 4, 1, 1, 'Weapon', 'Sword', 1, 'INVTYPE_WEAPON', 135349, 0, 2, 0, 1, 0
+                end
+                return nil
+            end
+            C_Item = { GetItemInfo = GetItemInfo, RequestLoadItemDataByID = function() end }
+            C_Spell = nil
+            debugprofilestop = function() return 10 end
+            OldKraken.perfStats = {}
+            function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+                local s = self.perfStats[label] or { calls = 0, items = 0 }
+                s.calls = s.calls + 1
+                s.items = s.items + (itemCount or 0)
+                self.perfStats[label] = s
+            end
+
+            GetNumGuildMembers = function() return 3 end
+            GetGuildRosterInfo = function(i)
+                if i == 1 then return 'Alice Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+                elseif i == 2 then return 'Bob Mon', 'Member', 2, 60, 'Warrior', '', '', '', true, 0, 'WARRIOR'
+                elseif i == 3 then return 'Carol Mon', 'Member', 2, 60, 'Priest', '', '', '', true, 0, 'PRIEST'
+                end
+            end
+
+            local store = OldKraken.DB.workshop.guilds['Realm\\001Guild'].recipes
+            store['Alice Mon'] = {
+                [9201] = { recipe = 9201, item = 92001, profession = 164, seen = 1700000100, name = 'Valid Non-BoP', product = 'Known Normal' },
+                [9202] = { recipe = 9202, item = 92002, profession = 164, seen = 1700000100, name = 'Valid BoP', product = 'Known BoP' },
+                [9203] = { recipe = 9203, item = 92003, profession = 202, seen = 1700000100, name = 'Other Prof', product = '' },
+                [9204] = { recipe = 0, item = 92001, profession = 164, seen = 1700000100, name = 'Invalid Recipe', product = 'Known Normal' },
+            }
+            store['Bob Mon'] = {
+                [9211] = { recipe = 9211, item = 92003, profession = 202, seen = 1700000100, name = 'Unknown A1', product = '' },
+                [9212] = { recipe = 9212, item = 92003, profession = 202, seen = 1700000100, name = 'Unknown A2', product = '' },
+                [9213] = { recipe = 9213, item = 92004, profession = 202, seen = 1700000100, name = 'Unknown B1', product = '' },
+            }
+            store['Carol Mon'] = nil
+
+            local profs = OldKraken.DB.workshop.guilds['Realm\\001Guild'].records
+            profs['Alice Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+            profs['Bob Mon'] = { timestamp = 1700000100, list = { { id = 202, rank = 300, maximum = 300 } } }
+            profs['Carol Mon'] = { timestamp = 1700000100, list = { { id = 171, rank = 300, maximum = 300 } } }
+            OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
+        ''')
+
+    # 1. Perf off: no perfStats entries created, functional counts unchanged
+    c_off = make_client('Alice', embedded=True)
+    setup_fixture(c_off)
+    c_off.execute('''
+        OldKraken.perfEnabled = false
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:Show()
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        OldKraken.WorkshopRecipes:RefreshPanel()
+
+        assert(OldKraken.perfStats['wk.recipes.masters.counts'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData'] == nil)
+
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        local function clickMaster(name)
+            for _, row in ipairs(frames) do
+                if type(row.entry) == 'table' and row.entry.name == name and row:IsShown() and row.scripts and row.scripts.OnClick then
+                    row.scripts.OnClick(row)
+                    return true
+                end
+            end
+            return false
+        end
+        assert(clickMaster('Alice Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 1', 1, true))
+        assert(clickMaster('Bob Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 3', 1, true))
+        assert(clickMaster('Carol Mon') and rv.detailInfo:GetText():find('Рецепти ще не синхронізовані', 1, true))
+    ''')
+
+    # 2. Perf on: cold pass counts, warm-cache re-render, and detail-panel isolation
+    c_on = make_client('Alice', embedded=True)
+    setup_fixture(c_on)
+    c_on.execute('''
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:Show()
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+
+        assert(OldKraken.perfStats['wk.recipes.masters.counts'] and OldKraken.perfStats['wk.recipes.masters.counts'].calls == 1)
+        local miss = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
+        local scanned = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
+        local unknown = OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData']
+        assert(miss and miss.calls == 1 and miss.items == 2, 'expected 2 bucket cache misses (Carol missing bucket excluded), got ' .. tostring(miss and miss.items))
+        assert(scanned and scanned.calls == 1 and scanned.items == 7, 'expected 7 raw scanned records (4 Alice + 3 Bob), got ' .. tostring(scanned and scanned.items))
+        assert(unknown and unknown.calls == 1 and unknown.items == 3, 'expected 3 unknownItemData calls (Bob 9211/9212/9213), got ' .. tostring(unknown and unknown.items))
+
+        -- Warm-cache re-render (toggle onlineOnly to miss mastersCache while masterRecipeCountCache stays warm)
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        OldKraken.perfStats = {}
+        rv.onlineOnly.scripts.OnClick(rv.onlineOnly)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts'] and OldKraken.perfStats['wk.recipes.masters.counts'].calls == 1)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0, 'warm-cache re-render must record 0 bucketCacheMiss')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0, 'warm-cache re-render must record 0 scanned')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData'].items == 0, 'warm-cache re-render must record 0 unknownItemData')
+
+        -- Detail-panel and recipes-tab calls must not pollute masters.counts counters
+        OldKraken.perfStats = {}
+        for _, row in ipairs(frames) do
+            if type(row.entry) == 'table' and row.entry.name == 'Bob Mon' and row:IsShown() and row.scripts and row.scripts.OnClick then
+                row.scripts.OnClick(row)
+                break
+            end
+        end
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData'] == nil)
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -1918,4 +2048,5 @@ if __name__ == '__main__':
     test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild()
     test_workshop_get_all_profession_masters_equivalence()
     test_workshop_recipes_render_filter_short_circuit()
+    test_workshop_recipes_masters_counts_diagnostics()
     print('Perf diagnostics and codec/cache checks passed')
