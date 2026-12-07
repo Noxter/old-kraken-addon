@@ -394,6 +394,7 @@ for _,event in ipairs({'PLAYER_LOGIN','PLAYER_ENTERING_WORLD','PLAYER_GUILD_UPDA
     pcall(listener.RegisterEvent,listener,event)
 end
 listener:SetScript('OnEvent',function(_,event)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     ownProfessionCache=nil
     if event=='GUILD_ROSTER_UPDATE' then
         local wasActive,prevProfile,prevIdentity=active,profile,identity
@@ -401,6 +402,7 @@ listener:SetScript('OnEvent',function(_,event)
         if active~=wasActive or profile~=prevProfile or identity~=prevIdentity then changed() else scheduleRender() end
     elseif event=='PLAYER_LOGIN' or event=='PLAYER_ENTERING_WORLD' or event=='PLAYER_GUILD_UPDATE' then connect(); changed()
     elseif active then nextScan=0; changed() end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.event', debugprofilestop() - t0) end
 end)
 local function runWorkshopTick()
     connect(); if not active then return end

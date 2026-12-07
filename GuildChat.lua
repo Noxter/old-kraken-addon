@@ -932,6 +932,7 @@ pcall(eventFrame.RegisterEvent, eventFrame, 'CHAT_MSG_GUILD')
 pcall(eventFrame.RegisterEvent, eventFrame, 'GUILD_ROSTER_UPDATE')
 pcall(eventFrame.RegisterEvent, eventFrame, 'GET_ITEM_INFO_RECEIVED')
 eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _, _, _, _, guid)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event == 'CHAT_MSG_GUILD' then
         GuildChat:RecordMessage(arg1, arg2, guid)
     elseif event == 'GUILD_ROSTER_UPDATE' then
@@ -963,6 +964,7 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
             end
         end
     end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('chat.event', debugprofilestop() - t0) end
 end)
 
 OldKraken:On('INITIALIZED', function()

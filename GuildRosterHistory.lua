@@ -942,6 +942,7 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
 eventFrame:RegisterEvent("GUILD_EVENT_LOG_UPDATE")
 eventFrame:SetScript("OnEvent", function(_, event)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == "function" and debugprofilestop() or nil
     if event == "PLAYER_ENTERING_WORLD" then
         History:RequestLog()
     elseif event == "GUILD_ROSTER_UPDATE" then
@@ -959,6 +960,7 @@ eventFrame:SetScript("OnEvent", function(_, event)
     elseif event == "GUILD_EVENT_LOG_UPDATE" then
         History:ProcessEventLog()
     end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord("history.event", debugprofilestop() - t0) end
 end)
 
 if OldKraken.LocalizeTable then

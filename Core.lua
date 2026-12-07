@@ -1504,9 +1504,21 @@ frame:SetScript("OnEvent", function(self, event, loadedAddon)
         return
     end
 
+    if type(OldKrakenDB) == "table" and type(OldKrakenDB.settings) == "table" and OldKrakenDB.settings._perfBootOnce == true then
+        OldKrakenDB.settings._perfBootOnce = nil
+        OldKraken.perfStats = {}
+        OldKraken.perfEnabled = true
+    end
+
+    local tDb = OldKraken.perfEnabled and type(debugprofilestop) == "function" and debugprofilestop() or nil
     OldKraken.Database.Initialize()
+    if tDb and OldKraken.PerfRecord then OldKraken:PerfRecord("init.db", debugprofilestop() - tDb) end
+
     if OldKraken.InitializeLocale then OldKraken.InitializeLocale(OldKraken.DB) end
+
+    local tInit = OldKraken.perfEnabled and type(debugprofilestop) == "function" and debugprofilestop() or nil
     OldKraken:Fire("INITIALIZED", OldKraken.DB)
+    if tInit and OldKraken.PerfRecord then OldKraken:PerfRecord("init.initialized", debugprofilestop() - tInit) end
 
     OldKraken:Print(T("|cff2ec4b6Old Kraken|r: аддон завантажено."))
     self:UnregisterEvent("ADDON_LOADED")

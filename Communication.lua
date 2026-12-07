@@ -1736,7 +1736,7 @@ local function InstallTalentHooks()
     end
 end
 
-frame:SetScript("OnEvent", function(_, event, ...)
+local function handleCommFrameEvent(event, ...)
     if event == "PLAYER_LOGIN" then
         InstallTalentHooks()
         local chatInfo = C_ChatInfo
@@ -1781,7 +1781,15 @@ frame:SetScript("OnEvent", function(_, event, ...)
         Communication:ScheduleRosterPresencePrune()
     elseif event == 'CHAT_MSG_SYSTEM' then
         Communication:OnSystemMessage(...)
-    elseif event == "CHAT_MSG_ADDON" then
-        Communication:OnAddonMessage(...)
     end
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+    if event == "CHAT_MSG_ADDON" then
+        Communication:OnAddonMessage(...)
+        return
+    end
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+    handleCommFrameEvent(event, ...)
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('comm.event', debugprofilestop() - t0) end
 end)

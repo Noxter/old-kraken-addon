@@ -692,8 +692,11 @@ if type(CreateFrame) == 'function' then
         eventFrame:RegisterEvent('PLAYER_ENTERING_WORLD')
         eventFrame:RegisterEvent('GUILD_ROSTER_UPDATE')
         eventFrame:SetScript('OnEvent', function()
-            if not connected or not OldKraken.DB then return end
-            runInitialSync()
+            local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+            if connected and OldKraken.DB then
+                runInitialSync()
+            end
+            if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('alts.event', debugprofilestop() - t0) end
         end)
     end
 end

@@ -239,7 +239,11 @@ comm:RegisterHandler('WRPAGE',function(sender,_,payload)
 end)
 local listener=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE'}) do pcall(listener.RegisterEvent,listener,event) end
-listener:SetScript('OnEvent',connect)
+listener:SetScript('OnEvent',function()
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+    connect()
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.sync.event', debugprofilestop() - t0) end
+end)
 local function failoverPending(owner,pending,now)
     pending.failed=pending.failed or {}
     pending.failed[pending.provider]=true

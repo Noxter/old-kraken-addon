@@ -662,11 +662,13 @@ local function refreshCraftersPreview()
     end
 end
 listener:SetScript('OnEvent',function(_,event)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     connect()
     if event=='GUILD_ROSTER_UPDATE' then
         if refresh and window and window:IsShown() then refresh() end
         refreshCraftersPreview()
     end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.orders.event', debugprofilestop() - t0) end
 end)
 local function pumpRelay(scheduled,entries,kind,validation,encodeEntry)
     if #comm.queue>8 then return end
