@@ -2420,6 +2420,47 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         OldKraken.WorkshopRecipes:RestoreView(vAll)
         flushTimers()
         assert(rv.detailTitle:GetText() == 'Рецепти не синхронізовані', 'kAll must invalidate to 0 after BoP resolution')
+
+        -- 9. Race regression: GET_ITEM_INFO_RECEIVED arriving mid-ensureRecipeIndex must prevent publishing stale masterCounts
+        unknownBop = false
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Race BoP', {
+            { recipe = 29998, item = 88998, profession = 164, seen = 1700000095, name = 'Race BoP Craft', product = 'Race BoP Item' }
+        }, false, true))
+        local prevGetInfo2 = C_Item.GetItemInfo
+        C_Item.GetItemInfo = function(id)
+            if id == 88998 then
+                if not unknownBop then return nil end
+                return 'Race BoP Item', nil, nil, nil, nil, 'Consumable', 'Potion', 1, '', 134400, 0, 0, 0, 1
+            end
+            return prevGetInfo2(id)
+        end
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        -- Step one timer chunk so ensureRecipeIndex starts scanning while item 88998 is still unknown
+        if #timers > 0 then
+            local batch = timers; timers = {}
+            for _, fn in ipairs(batch) do fn() end
+        end
+        -- Now item 88998 resolves as BoP MID-INDEX-SCAN before ensureRecipeIndex completes
+        unknownBop = true
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then
+                f.scripts.OnEvent(f, 'GET_ITEM_INFO_RECEIVED', 88998, true)
+            end
+        end
+        -- Finish ensureRecipeIndex scan
+        flushTimers()
+        -- Both kProf (164) and kAll (0) must report 0 cached recipes (stale masterCounts must NOT be published)
+        OldKraken.WorkshopRecipes:ShowMemberProfession('Race BoP', 164)
+        rv.query:SetText('zzz_nomatch_zzz')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Рецепти не синхронізовані', 'kProf must be 0 when item resolved as BoP mid-index')
+        local vRaceAll = OldKraken.WorkshopRecipes:CaptureView()
+        vRaceAll.viewOwner = 'Race BoP'; vRaceAll.professionContext = nil; vRaceAll.tab = 'recipes'; vRaceAll.query = 'zzz_nomatch_zzz'; vRaceAll.offset = 0
+        OldKraken.WorkshopRecipes:RestoreView(vRaceAll)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Рецепти не синхронізовані', 'kAll must be 0 when item resolved as BoP mid-index')
+
         C_Item.GetItemInfo = prevItemInfo
 
         OldKraken.perfStats = {}

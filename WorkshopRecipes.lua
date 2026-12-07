@@ -600,7 +600,11 @@ ensureRecipeIndex=function()
         summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex=summaries,items,itemProfs,profEntries,recipeProfs
         indexedRevision=job.revision; indexJob=nil
         findMastersCache={rev=job.revision,entries={}}
-        masterRecipeCountCache={rev=job.revision,counts=masterCounts,complete=true,dirty={}}
+        if job.itemRev==itemDataRevision then
+            masterRecipeCountCache={rev=job.revision,counts=masterCounts,complete=true,dirty={}}
+        else
+            masterRecipeCountCache={rev=job.revision,counts={}}
+        end
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
         if indexedRevision~=indexRevision then ensureRecipeIndex() end
