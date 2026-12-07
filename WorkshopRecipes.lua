@@ -643,6 +643,7 @@ local function addCached(query,filter,professionFilter)
         end
     end,function()
         if searchJob~=job then return end
+        searchJob=nil
         resultSetRevision=job.revision
         resultSetDirty=(job.revision~=indexRevision)
         changed('addCached')
@@ -2397,6 +2398,7 @@ function Recipes:RestoreView(state)
     renderDataRevision=renderDataRevision+1; mastersDataRevision=mastersDataRevision+1
     self:CancelPicker()
     activeQuery=state.activeQuery and GetTime()<=state.activeQuery.untilTime and state.activeQuery or nil
+    exactMasterQuery,exactMasterLabel,exactMasterText=state.exactMasterQuery,state.exactMasterLabel,state.exactMasterText
     local rebuildOnRecipes=tab=='recipes' and not professionContext and not exactMasterQuery
     if resultQuery and not rebuildOnRecipes and tab~='masters' then addCached(resultQuery) end
     if selectedEntry then
@@ -2410,7 +2412,6 @@ function Recipes:RestoreView(state)
             if master.name==previousName then master.profession=selectedProfession; selectedMaster=master; break end
         end
     end
-    exactMasterQuery,exactMasterLabel,exactMasterText=state.exactMasterQuery,state.exactMasterLabel,state.exactMasterText
     restoringView=true; frame.query:SetText(state.query or ''); restoringView=false
     if rebuildOnRecipes then addCached('',textFilter(state.query)) elseif tab=='masters' then resultSetDirty=true end
     frame.status:SetText(state.status or ''); render()

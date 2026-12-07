@@ -2370,6 +2370,46 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         assert(OldKraken.perfStats['wk.recipes.scan'] and OldKraken.perfStats['wk.recipes.scan'].calls >= 1,
             'text search must still use chunked scanCachedRecords')
         assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'text search must find Smith Sword')
+
+        -- 7. Completed chunked search clears searchJob so deferred rebuild works for item:/text queries
+        OldKraken.WorkshopRecipes:ShowMasters(88003, 0)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'item:88003 must initially match 1 record')
+        rv:Hide()
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Two', {
+            { recipe = 20009, item = 88003, profession = 164, seen = 1700000060, name = 'Smith Sword 2', product = 'BS Sword' }
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 2 ', 1, true), 'deferred rebuild after completed item: search must include new record')
+
+        OldKraken.WorkshopRecipes:Show(true)
+        rv.query:SetText('Smith Sword')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 2 ', 1, true), 'text search must match 2 Smith Sword records')
+        rv:Hide()
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Three', {
+            { recipe = 20010, item = 88003, profession = 164, seen = 1700000070, name = 'Smith Sword 3', product = 'BS Sword' }
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'deferred rebuild after completed text search must include new record')
+
+        -- 8. RestoreView restores exactMasterQuery before deciding rebuildOnRecipes
+        OldKraken.WorkshopRecipes:ShowMasters(88003, 0)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 3 ', 1, true))
+        local capturedExact = OldKraken.WorkshopRecipes:CaptureView()
+        assert(capturedExact and capturedExact.exactMasterQuery == 'item:88003', 'CaptureView must preserve exactMasterQuery')
+        OldKraken.WorkshopRecipes:Show(true)
+        flushTimers()
+        assert(not rv.count:GetText():find('Знайдено: 3 ', 1, true), 'Show(true) must leave exactMasterQuery view')
+        OldKraken.WorkshopRecipes:RestoreView(capturedExact)
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'RestoreView must restore exactMasterQuery result set instead of general recipes')
     ''')
 
 
