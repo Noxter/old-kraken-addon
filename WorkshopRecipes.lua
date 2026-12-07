@@ -33,6 +33,7 @@ local recipeChanged=false
 local indexRevision=0
 local summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}
 local findMastersCache = { rev = -1, entries = {} }
+local masterRecipeCountCache = { rev = -1, counts = {} }
 local indexedRevision=-1
 local indexJob,searchJob
 local resultSetRevision,resultSetDirty=-1,false
@@ -1306,7 +1307,6 @@ function Recipes:ItemLabel(id)
     if type(getIcon)=='function' then local ok,value=pcall(getIcon,id); if ok and (usable(value,'number') or usable(value,'string')) then icon=value end end
     return '|T'..tostring(icon or 134400)..':22:22:0:0|t |cffffffff'..(name or T('Завантаження назви…'))..'|r'
 end
-local masterRecipeCountCache={rev=-1,counts={}}
 local itemEvents=CreateFrame('Frame')
 for _,event in ipairs({'GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(itemEvents.RegisterEvent,itemEvents,event) end
 itemEvents:SetScript('OnEvent',function(_,_,id,success)
