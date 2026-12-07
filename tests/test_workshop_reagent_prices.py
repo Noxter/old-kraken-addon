@@ -224,8 +224,47 @@ def test_per_render_deduplication_and_invalid_values():
     """)
 
 
+def test_gold_silver_boundary_formatting():
+    lua = _setup_client()
+    lua.execute("""
+        TSM_API = {
+            GetCustomPriceValue = function(_, itemStr)
+                if itemStr == 'i:4305' then
+                    return 10005 -- 1g 00s 05c -> ~1з
+                elseif itemStr == 'i:7067' then
+                    return 10500 -- 1g 05s 00c -> ~1з 05с
+                end
+                return nil
+            end,
+        }
+        Auctionator = nil
+        C_TradeSkillUI.GetRecipeSchematic = function(recipeID)
+            if recipeID == 3813 then
+                return {
+                    reagentSlotSchematics = {
+                        { reagentType = 1, quantityRequired = 1, reagents = { { itemID = 4305 } } },
+                        { reagentType = 1, quantityRequired = 1, reagents = { { itemID = 7067 } } },
+                    },
+                }
+            end
+            return nil
+        end
+
+        local row = _findRecipeRow(3813)
+        row.scripts.OnClick(row, 'LeftButton')
+        local f = OldKraken.UIHub.pages.workshop.frame.recipesView
+        local p1 = f.reagentRows[1].price:GetText()
+        local p2 = f.reagentRows[2].price:GetText()
+        assert(p1:find('1з', 1, true) and not p1:find('с', 1, true) and not p1:find('м', 1, true),
+               'expected 10005 to format as ~1з without silver/copper, got: ' .. tostring(p1))
+        assert(p2:find('1з', 1, true) and p2:find('05с', 1, true) and not p2:find('м', 1, true),
+               'expected 10500 to format as ~1з 05с, got: ' .. tostring(p2))
+    """)
+
+
 if __name__ == "__main__":
     test_no_addons_hides_prices()
     test_tsm_priority_and_auctionator_fallback_and_tooltips()
     test_per_render_deduplication_and_invalid_values()
+    test_gold_silver_boundary_formatting()
     print("Workshop reagent price tests passed")
