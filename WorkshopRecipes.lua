@@ -600,7 +600,7 @@ ensureRecipeIndex=function()
         summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex=summaries,items,itemProfs,profEntries,recipeProfs
         indexedRevision=job.revision; indexJob=nil
         findMastersCache={rev=job.revision,entries={}}
-        masterRecipeCountCache={rev=job.revision,counts=masterCounts}
+        masterRecipeCountCache={rev=job.revision,counts=masterCounts,complete=true,dirty={}}
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
         if indexedRevision~=indexRevision then ensureRecipeIndex() end
@@ -1310,6 +1310,7 @@ itemEvents:SetScript('OnEvent',function(_,_,id,success)
         if unknownBuckets then
             for bucketKey in pairs(unknownBuckets) do
                 masterRecipeCountCache.counts[bucketKey]=nil
+                if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[bucketKey]=true end
             end
             unknownBucketsByItem[id]=nil
         end
@@ -1328,6 +1329,10 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local key=ownerName..'\001'..(profession or 0)
     local cached=masterRecipeCountCache.counts[key]
     if cached~=nil then return cached end
+    if masterRecipeCountCache.complete and not (masterRecipeCountCache.dirty and masterRecipeCountCache.dirty[key]) then
+        masterRecipeCountCache.counts[key]=0
+        return 0
+    end
     if perfCounters then perfCounters.bucketCacheMiss=perfCounters.bucketCacheMiss+1 end
     local count=0
     for _,r in pairs(bucket) do
@@ -1337,6 +1342,7 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
         end
     end
     masterRecipeCountCache.counts[key]=count
+    if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[key]=nil end
     return count
 end
 local function showItemTooltip(anchor,itemID,recipeID)
