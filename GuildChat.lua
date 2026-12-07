@@ -343,116 +343,31 @@ function GuildChat:ClearHistory()
     return true
 end
 
-local function utf8SafeEnd(text, startPos, maxBytes)
-    local limit = startPos + maxBytes - 1
-    if limit >= #text then return #text end
-    local spacePos = nil
-    for i = limit, startPos, -1 do
-        local b = string.byte(text, i)
-        if b == 32 then
-            spacePos = i
-            break
-        end
-    end
-    if spacePos and spacePos > startPos then
-        return spacePos
-    end
-    local pos = limit
-    while pos > startPos do
+local MAX_GUILD_CHAT_BYTES = 255
+
+local function trimUtf8ToBytes(text, maxBytes)
+    if type(text) ~= 'string' then return '' end
+    if #text <= maxBytes then return text end
+    local pos = maxBytes
+    while pos > 0 do
         local nextB = string.byte(text, pos + 1)
         if not nextB or nextB < 128 or nextB >= 192 then
-            return pos
+            return string.sub(text, 1, pos)
         end
         pos = pos - 1
     end
-    return limit
-end
-
-local function findNextHyperlink(text, pos)
-    local s1, e1 = string.find(text, '|c%x%x%x%x%x%x%x%x|H.-|h.-|h|r', pos)
-    local s2, e2 = string.find(text, '|H.-|h.-|h|r', pos)
-    local s3, e3 = string.find(text, '|H.-|h.-|h', pos)
-    local bestS, bestE = nil, nil
-    for _, pair in ipairs({{s1, e1}, {s2, e2}, {s3, e3}}) do
-        if pair[1] and (not bestS or pair[1] < bestS or (pair[1] == bestS and pair[2] > bestE)) then
-            bestS, bestE = pair[1], pair[2]
-        end
-    end
-    return bestS, bestE
-end
-
-local function splitGuildMessage(text, maxBytes)
-    maxBytes = maxBytes or 255
-    if type(text) ~= 'string' or text == '' then return nil end
-    if #text <= maxBytes then return {text} end
-    local chunks = {}
-    local current = ''
-    local function pushCurrent()
-        local cleaned = string.gsub(current, '^%s*(.-)%s*$', '%1')
-        if cleaned ~= '' then chunks[#chunks + 1] = cleaned end
-        current = ''
-    end
-    local function appendPlain(segment)
-        local p = 1
-        while p <= #segment do
-            local avail = maxBytes - #current
-            if avail <= 0 then
-                pushCurrent()
-                avail = maxBytes
-            end
-            if #segment - p + 1 <= avail then
-                current = current .. string.sub(segment, p)
-                break
-            end
-            local cut = utf8SafeEnd(segment, p, avail)
-            local piece = string.sub(segment, p, cut)
-            if current ~= '' and cut == p + avail - 1 and not string.find(piece, '%s') then
-                pushCurrent()
-            else
-                current = current .. piece
-                pushCurrent()
-                p = cut + 1
-                while p <= #segment and string.byte(segment, p) == 32 do p = p + 1 end
-            end
-        end
-    end
-    local pos = 1
-    while pos <= #text do
-        local ls, le = findNextHyperlink(text, pos)
-        if not ls then
-            appendPlain(string.sub(text, pos))
-            break
-        end
-        if ls > pos then
-            appendPlain(string.sub(text, pos, ls - 1))
-        end
-        local link = string.sub(text, ls, le)
-        if #link > maxBytes then return nil end
-        if #current + #link > maxBytes then
-            pushCurrent()
-        end
-        current = current .. link
-        pos = le + 1
-    end
-    pushCurrent()
-    if #chunks == 0 then return nil end
-    return chunks
+    return ''
 end
 
 function GuildChat:SendMessage(text)
     if type(text) ~= 'string' then return false end
     local trimmed = string.gsub(text, '^%s*(.-)%s*$', '%1')
-    if trimmed == '' then return false end
+    if trimmed == '' or #trimmed > MAX_GUILD_CHAT_BYTES then return false end
     local sendFn = (type(SendChatMessage) == 'function' and SendChatMessage)
         or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
     if type(sendFn) ~= 'function' then return false end
-    local chunks = splitGuildMessage(trimmed, 255)
-    if not chunks or #chunks == 0 then return false end
-    for i = 1, #chunks do
-        local ok = pcall(sendFn, chunks[i], 'GUILD')
-        if not ok then return i > 1 end
-    end
-    return true
+    local ok = pcall(sendFn, trimmed, 'GUILD')
+    return ok and true or false
 end
 
 local function updateOnlineCount()
@@ -912,11 +827,38 @@ local function createPage(parent)
     compose:SetPoint('TOPLEFT', feedPanel, 'BOTTOMLEFT', 0, -10)
     compose:SetPoint('TOPRIGHT', feedPanel, 'BOTTOMRIGHT', -120, -10)
     compose:SetAutoFocus(false)
+    if type(compose.SetMaxBytes) == 'function' then pcall(compose.SetMaxBytes, compose, MAX_GUILD_CHAT_BYTES) end
     local composeHint = UIStyle.Label(compose, T('Гільдія: повідомлення в гільдчат... (Enter — надіслати)'), 11, 'mutedText')
     composeHint:SetPoint('LEFT', compose, 'LEFT', 12, 0)
+    local byteCounter = UIStyle.Label(page, '0 / ' .. MAX_GUILD_CHAT_BYTES, 11, 'mutedText')
+    local function updateByteCounter(txt)
+        local n = #(txt or '')
+        byteCounter:SetText(n .. ' / ' .. MAX_GUILD_CHAT_BYTES)
+        if type(byteCounter.SetTextColor) == 'function' then
+            if n >= MAX_GUILD_CHAT_BYTES then
+                byteCounter:SetTextColor(0.95, 0.35, 0.35, 1)
+            elseif n >= 220 then
+                byteCounter:SetTextColor(0.95, 0.78, 0.35, 1)
+            else
+                local m = UIStyle.Colors and UIStyle.Colors.mutedText
+                if m then byteCounter:SetTextColor(m[1], m[2], m[3], m[4] or 1) end
+            end
+        end
+    end
+    local trimmingCompose = false
     compose:SetScript('OnTextChanged', function(self)
+        local txt = self:GetText() or ''
+        if not trimmingCompose and #txt > MAX_GUILD_CHAT_BYTES then
+            trimmingCompose = true
+            local clipped = trimUtf8ToBytes(txt, MAX_GUILD_CHAT_BYTES)
+            self:SetText(clipped)
+            if type(self.SetCursorPosition) == 'function' then pcall(self.SetCursorPosition, self, #clipped) end
+            txt = clipped
+            trimmingCompose = false
+        end
         local focused = self.HasFocus and self:HasFocus()
-        composeHint:SetShown((self:GetText() or '') == '' and not focused)
+        composeHint:SetShown(txt == '' and not focused)
+        updateByteCounter(txt)
     end)
     compose:SetScript('OnEditFocusGained', function() composeHint:Hide() end)
     compose:SetScript('OnEditFocusLost', function(self) composeHint:SetShown((self:GetText() or '') == '') end)
@@ -936,6 +878,7 @@ local function createPage(parent)
     sendBtn:SetText(T('Надіслати'))
     UIStyle.Button(sendBtn, 'primary', {rounded = true})
     sendBtn:SetScript('OnClick', submitCompose)
+    byteCounter:SetPoint('TOPRIGHT', sendBtn, 'BOTTOMRIGHT', -2, -6)
 
     local countLabel = UIStyle.Label(page, '', 11, 'mutedText')
     countLabel:SetPoint('TOPLEFT', compose, 'BOTTOMLEFT', 2, -6)

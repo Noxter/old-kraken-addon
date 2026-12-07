@@ -779,30 +779,20 @@ assert(msg6:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'level 61 must not be
 local entries6 = OldKraken.GuildChat:GetEntries()
 assert(entries6[#entries6].l == nil, 'level 61 must not be stored in history')
 
--- Long guild messages (>255 UTF-8 bytes) split safely without breaking UTF-8 or WoW hyperlinks
+-- GuildChat enforces 255 UTF-8 byte cap safely without breaking UTF-8 or reversing chunks
 local sentCalls = {}
 local origSendChat = SendChatMessage
 SendChatMessage = function(msg, chatType)
     sentCalls[#sentCalls + 1] = {msg = msg, chatType = chatType}
 end
-local link = '|cff0070dd|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r'
-local cyr = string.rep('Привіт гільдія ', 20) -- > 400 UTF-8 bytes
-local longMsg = cyr .. link .. ' ' .. string.rep('тест ', 20)
-assert(OldKraken.GuildChat:SendMessage(longMsg), 'long message with hyperlink must succeed')
-assert(#sentCalls >= 2, 'multiple chunks must be sent synchronously in hardware event')
-local joined = ''
-for _, call in ipairs(sentCalls) do
-    assert(call.chatType == 'GUILD')
-    assert(#call.msg <= 255, 'each chunk must be <= 255 bytes, got ' .. #call.msg)
-    joined = joined .. ' ' .. call.msg
-end
-assert(joined:find(link, 1, true), 'hyperlink must remain intact across chunks')
+local okMsg = string.rep('а', 127) -- 254 UTF-8 bytes
+assert(OldKraken.GuildChat:SendMessage(okMsg), '254-byte message must succeed')
+assert(#sentCalls == 1 and sentCalls[1].msg == okMsg)
 
--- Oversized single hyperlink (>255 bytes) must fail closed before sending
 sentCalls = {}
-local hugeLink = '|cff0070dd|Hitem:19019::::::::60:::::|h[' .. string.rep('A', 240) .. ']|h|r'
-assert(not OldKraken.GuildChat:SendMessage(hugeLink), 'oversized atomic hyperlink must return false')
-assert(#sentCalls == 0, 'failed oversized hyperlink must not send anything')
+local overMsg = string.rep('Привіт ', 30) -- > 255 UTF-8 bytes
+assert(not OldKraken.GuildChat:SendMessage(overMsg), 'message > 255 bytes must fail closed')
+assert(#sentCalls == 0, 'oversized message must not send')
 
 SendChatMessage = origSendChat
 ''')
