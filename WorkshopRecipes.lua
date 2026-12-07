@@ -40,7 +40,7 @@ local ownItems,ownItemsRevision={},-1
 local scanStatus
 local initialScanStatus = 'Відкрийте свої професії; шукайте назву рецепта, предмета або вставте посилання на предмет.'
 local render, matches, isRecipesViewVisible
-local isBindOnPickup, classifyRecipe, buildAvailableTypesResult, onlineIndex
+local isBindOnPickup, classifyRecipe, buildAvailableTypesResult, onlineIndex, ensureRecipeIndex
 local activeItemNames, activeSpellNames, activeDisplayNames
 local renderApiCalls = 0
 local function usable(v,t) return not (type(issecretvalue)=='function' and issecretvalue(v)) and type(v)==t end
@@ -553,11 +553,11 @@ local function scanCachedRecords(visit,done,valid)
     end
     if C_Timer and C_Timer.After then C_Timer.After(0,step) else step() end
 end
-local function ensureRecipeIndex()
+ensureRecipeIndex=function()
     if indexedRevision==indexRevision or indexJob then return end
     local job={revision=indexRevision,itemRev=itemDataRevision}; indexJob=job
     local summaries,seen,items,itemProfs,profEntries,recipeProfs={},{},{},{},{},{}
-    local globalPresent,orderPresent={},{}
+    local globalPresent,orderPresent,masterCounts={},{},{}
     local orders=OldKraken.WorkshopOrders
     scanCachedRecords(function(name,r)
         if validRecord(r) then
@@ -577,9 +577,15 @@ local function ensureRecipeIndex()
                 owners[name]=math.max(owners[name] or 0,r.seen)
                 local byItemProf=itemProfs[r.item] or {}; itemProfs[r.item]=byItemProf
                 local profOwners=byItemProf[r.profession] or {}; byItemProf[r.profession]=profOwners
-                profOwners[name]=math.max(profOwners[name] or 0,r.seen)
+                profOwners[name]=math.max(profOwners[r.profession] or 0,r.seen)
             end
-            if not isBindOnPickup(r) then
+            local kProf=name..'\001'..r.profession
+            local kAll=name..'\0010'
+            masterCounts[kProf]=masterCounts[kProf] or 0
+            masterCounts[kAll]=masterCounts[kAll] or 0
+            if not isBindOnPickup(r,nil,kProf) then
+                masterCounts[kProf]=masterCounts[kProf]+1
+                masterCounts[kAll]=masterCounts[kAll]+1
                 local cat=classifyRecipe(r)
                 globalPresent[cat]=true
                 if cat:sub(1,6)=='armor:' then globalPresent.armor=true end
@@ -594,6 +600,7 @@ local function ensureRecipeIndex()
         summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex=summaries,items,itemProfs,profEntries,recipeProfs
         indexedRevision=job.revision; indexJob=nil
         findMastersCache={rev=job.revision,entries={}}
+        masterRecipeCountCache={rev=job.revision,counts=masterCounts}
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
         if indexedRevision~=indexRevision then ensureRecipeIndex() end
@@ -839,6 +846,17 @@ events:SetScript('OnEvent',function(_,event,recipeID)
             mastersDataRevision=mastersDataRevision+1
         end
         connect()
+        if event=='PLAYER_LOGIN' and active and indexedRevision~=indexRevision and not indexJob and C_Timer and type(C_Timer.After)=='function' then
+            local hasAny=false
+            for _,bucket in pairs(people) do
+                if type(bucket)=='table' and next(bucket)~=nil then hasAny=true; break end
+            end
+            if hasAny then
+                C_Timer.After(4, function()
+                    if active and indexedRevision~=indexRevision and not indexJob then ensureRecipeIndex() end
+                end)
+            end
+        end
         if event=='GUILD_ROSTER_UPDATE' and active and frame and frame:IsShown() then changed('roster') end
     elseif event=='NEW_RECIPE_LEARNED' then
         connect()

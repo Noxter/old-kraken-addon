@@ -2364,6 +2364,18 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         flushTimers()
         assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'recipe:20002 query must match 1 record')
 
+        -- 7. ensureRecipeIndex seeds masterRecipeCountCache so Masters view avoids bucketCacheMiss/rescan
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        flushTimers()
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:ShowProfession(164)
+        rv.masterTab.scripts.OnClick(rv.masterTab)
+        flushTimers()
+        local missStat = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
+        local scanStat = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
+        assert(missStat and missStat.items == 0, 'expected 0 bucketCacheMiss after ensureRecipeIndex, got ' .. tostring(missStat and missStat.items))
+        assert(scanStat and scanStat.items == 0, 'expected 0 scanned items in masters.counts after ensureRecipeIndex, got ' .. tostring(scanStat and scanStat.items))
+
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:Show(true)
         rv.query:SetText('Smith Sword')
