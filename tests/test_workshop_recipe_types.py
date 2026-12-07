@@ -754,12 +754,12 @@ def test_reagent_entries_bag_and_bank():
             C_Item.GetItemCount = fn
             GetItemCount = nil
             OldKraken.WorkshopRecipes:RefreshPanel()
-            return rv.reagentRows[1].label.text
+            return (rv.reagentRows[1].label.text or '') .. ' ' .. (rv.reagentRows[1].suffix and rv.reagentRows[1].suffix.text or '')
         end
 
         -- 1. Bags only (insufficient -> amber)
         local t1 = renderWithCounts(function(_, includeBank) return includeBank and 3 or 3 end)
-        assert(t1:find('|cffffd36bу сумках: 3|r', 1, true), 'case 1 bags only amber: ' .. tostring(t1))
+        assert(t1:find('|cffffd36bє: 3|r', 1, true), 'case 1 bags only amber: ' .. tostring(t1))
 
         -- 2. Bank only (sufficient -> green)
         local t2 = renderWithCounts(function(_, includeBank) return includeBank and 5 or 0 end)
@@ -771,29 +771,29 @@ def test_reagent_entries_bag_and_bank():
 
         -- 4. Sufficient in bags only (green)
         local t4 = renderWithCounts(function(_, includeBank) return includeBank and 4 or 4 end)
-        assert(t4:find('|cff69dc8cу сумках: 4|r', 1, true), 'case 4 sufficient bags green: ' .. tostring(t4))
+        assert(t4:find('|cff69dc8cє: 4|r', 1, true), 'case 4 sufficient bags green: ' .. tostring(t4))
 
         -- 5. Zero in bags and bank (muted)
         local t5 = renderWithCounts(function(_, includeBank) return 0 end)
-        assert(t5:find('|cff9aa5b1у сумках: 0|r', 1, true), 'case 5 zero muted: ' .. tostring(t5))
+        assert(t5:find('|cff9aa5b1є: 0|r', 1, true), 'case 5 zero muted: ' .. tostring(t5))
 
         -- 6. Missing GetItemCount API
         local t6 = renderWithCounts(nil)
-        assert(not t6:find('у сумках:', 1, true) and not t6:find('банк', 1, true), 'case 6 missing API: ' .. tostring(t6))
+        assert(not t6:find('є:', 1, true) and not t6:find('банк', 1, true), 'case 6 missing API: ' .. tostring(t6))
 
         -- 7. GetItemCount throws error
         local t7 = renderWithCounts(function() error('api failure') end)
-        assert(not t7:find('у сумках:', 1, true) and not t7:find('банк', 1, true), 'case 7 error caught: ' .. tostring(t7))
+        assert(not t7:find('є:', 1, true) and not t7:find('банк', 1, true), 'case 7 error caught: ' .. tostring(t7))
 
         -- 8. Invalid return values (negative bags omits count; non-numeric total falls back to bags)
         local t8a = renderWithCounts(function() return -1 end)
-        assert(not t8a:find('у сумках:', 1, true), 'case 8a negative bags: ' .. tostring(t8a))
+        assert(not t8a:find('є:', 1, true), 'case 8a negative bags: ' .. tostring(t8a))
         local t8b = renderWithCounts(function(_, includeBank) return includeBank and 'bad' or 2 end)
-        assert(t8b:find('|cffffd36bу сумках: 2|r', 1, true), 'case 8b invalid total fallback: ' .. tostring(t8b))
+        assert(t8b:find('|cffffd36bє: 2|r', 1, true), 'case 8b invalid total fallback: ' .. tostring(t8b))
 
         -- 9. Bank never negative when total < bags
         local t9 = renderWithCounts(function(_, includeBank) return includeBank and 2 or 5 end)
-        assert(t9:find('у сумках: 5|r', 1, true) and not t9:find('банк', 1, true) and not t9:find('-', 1, true), 'case 9 non-negative bank: ' .. tostring(t9))
+        assert(t9:find('є: 5|r', 1, true) and not t9:find('банк', 1, true) and not t9:find('-', 1, true), 'case 9 non-negative bank: ' .. tostring(t9))
     ''')
 
 

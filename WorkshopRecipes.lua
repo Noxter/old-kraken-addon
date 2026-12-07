@@ -1152,10 +1152,62 @@ local function insertModifiedLink(itemID,recipeID)
     end
     return false
 end
-local function reagentEntries(r)
+local function validPrice(value)
+    if type(value)~='number' or value~=value or value<=0 or value>=math.huge then return nil end
+    local rounded=math.floor(value+0.5)
+    return rounded>=1 and rounded or nil
+end
+local function formatCopper(copper)
+    local rounded=validPrice(copper)
+    if not rounded then return nil end
+    local g=math.floor(rounded/10000)
+    local s=math.floor((rounded%10000)/100)
+    local c=rounded%100
+    local parts={}
+    if g>0 then
+        parts[#parts+1]='|cffffd100'..g..T('з')..'|r'
+        if s>0 then parts[#parts+1]='|cffd1d5db'..string.format('%02d',s)..T('с')..'|r' end
+    elseif s>0 then
+        parts[#parts+1]='|cffd1d5db'..s..T('с')..'|r'
+        if c>0 then parts[#parts+1]='|cffe08b53'..string.format('%02d',c)..T('м')..'|r' end
+    else
+        parts[#parts+1]='|cffe08b53'..c..T('м')..'|r'
+    end
+    return table.concat(parts,' ')
+end
+local function lookupReagentPrice(itemID,priceCache)
+    if not integer(itemID,1,100000000) then return nil end
+    if priceCache and priceCache[itemID]~=nil then
+        return priceCache[itemID] or nil
+    end
+    local found=nil
+    if type(TSM_API)=='table' and type(TSM_API.GetCustomPriceValue)=='function' then
+        local ok,value=pcall(TSM_API.GetCustomPriceValue,'DBMarket','i:'..tostring(itemID))
+        local unit=ok and validPrice(value) or nil
+        if unit then found={unit=unit,source='tsm'} end
+    end
+    if not found and type(Auctionator)=='table' and type(Auctionator.API)=='table' and type(Auctionator.API.v1)=='table' then
+        local api=Auctionator.API.v1
+        local gotInfo,_,link=getItemInfo(itemID)
+        if gotInfo and type(link)=='string' and link~='' and type(api.GetAuctionPriceByItemLink)=='function' then
+            local ok,value=pcall(api.GetAuctionPriceByItemLink,'OldKraken',link)
+            local unit=ok and validPrice(value) or nil
+            if unit then found={unit=unit,source='auctionator'} end
+        end
+        if not found and type(api.GetAuctionPriceByItemID)=='function' then
+            local ok,value=pcall(api.GetAuctionPriceByItemID,'OldKraken',itemID)
+            local unit=ok and validPrice(value) or nil
+            if unit then found={unit=unit,source='auctionator'} end
+        end
+    end
+    if priceCache then priceCache[itemID]=found or false end
+    return found
+end
+local function reagentEntries(r,priceCache)
     if type(C_TradeSkillUI)~='table' or type(C_TradeSkillUI.GetRecipeSchematic)~='function' then return T('Матеріали: дані гри недоступні.'),{} end
     local ok,schematic=pcall(C_TradeSkillUI.GetRecipeSchematic,r.recipe,false)
     if not ok or not usable(schematic,'table') or not usable(schematic.reagentSlotSchematics,'table') then return T('Матеріали: гра не надала даних для цього рецепта.'),{} end
+    local basicType=type(Enum)=='table' and type(Enum.CraftingReagentType)=='table' and Enum.CraftingReagentType.Basic or nil
     local items={}
     for _,slot in ipairs(schematic.reagentSlotSchematics) do
         if #items>=8 then items[#items+1]={text='…'}; break end
@@ -1172,10 +1224,19 @@ local function reagentEntries(r)
                         local totalCount=(gotTotal and integer(total,0,10000000)) and total or bags
                         local bank=math.max(0,totalCount-bags)
                         local color=totalCount>=amount and '|cff69dc8c' or (totalCount>0 and '|cffffd36b' or '|cff9aa5b1')
-                        countText=bank>0 and (' · '..color..T('є: ')..bags..' (+'..bank..T(' банк)|r')) or (' · '..color..T('у сумках: ')..bags..'|r')
+                        countText=bank>0 and (' · '..color..T('є: ')..bags..' (+'..bank..T(' банк)|r')) or (' · '..color..T('є: ')..bags..'|r')
                     end
                 end
-                items[#items+1]={id=id,text=Recipes:ItemLabel(id)..' |cffffd36b×'..amount..'|r'..countText}
+                local priceInfo=nil
+                if basicType~=nil and slot.reagentType==basicType and #slot.reagents==1 then
+                    local rawPrice=lookupReagentPrice(id,priceCache)
+                    if rawPrice then
+                        priceInfo={unit=rawPrice.unit,total=rawPrice.unit*amount,amount=amount,source=rawPrice.source}
+                    end
+                end
+                local nameText=Recipes:ItemLabel(id)
+                local suffixText='|cffffd36b×'..amount..'|r'..countText
+                items[#items+1]={id=id,name=nameText,suffix=suffixText,text=nameText..' '..suffixText,price=priceInfo}
             end
         end
     end
@@ -1205,7 +1266,14 @@ local function renderBody()
     local online,classes=onlineIndex(); local list={}; local grouped={}
     local mastersView=tab=='masters' and not selectRecipe
     local function hideReagentRows()
-        for _,row in ipairs(frame.reagentRows or {}) do row.itemID=nil; row:Hide() end
+        for _,row in ipairs(frame.reagentRows or {}) do
+            row.itemID=nil
+            if row.priceFrame then row.priceFrame.priceInfo=nil; row.priceFrame:Hide() end
+            if row.price then row.price:SetText('') end
+            if row.suffix then row.suffix:SetText(''); row.suffix:Hide() end
+            if row.label then row.label:ClearAllPoints(); row.label:SetAllPoints(row) end
+            row:Hide()
+        end
     end
     local filter=exactMasterQuery or textFilter(frame.query:GetText())
     if frame.queryClear then frame.queryClear:SetShown((frame.query:GetText() or '') ~= '') end
@@ -1354,6 +1422,7 @@ local function renderBody()
             local cacheLine=cachedCount>0 and (T('\nЗбережено рецептів: ')..cachedCount) or T('\n|cffffb347Рецепти ще не синхронізовані|r')
             frame.detailInfo:SetText(professionNames[selectedMaster.profession]..T('\nРівень: ')..level..T('\nСтатус: ')..state..T('\nОновлено: ')..updated..(selectedMaster.relayed and T('\nОтримано через гільдію') or '')..cacheLine)
             frame.detailReagents:SetText(''); hideReagentRows()
+        if frame.reagentsDivider then frame.reagentsDivider:Hide() end
         else
             frame.detailTitle:SetText(T('Оберіть майстра')); frame.detailInfo:SetText(T('Виберіть майстра зі списку.')); frame.detailReagents:SetText(''); hideReagentRows()
         end
@@ -1525,15 +1594,74 @@ local function renderBody()
             end
         end
         if frame.embedded and frame.detailReagents then
+            if frame.reagentsDivider then
+                frame.reagentsDivider:ClearAllPoints()
+                frame.reagentsDivider:SetPoint('TOPLEFT',anchorBelow,'BOTTOMLEFT',0,-10)
+                frame.reagentsDivider:Show()
+            end
             frame.detailReagents:ClearAllPoints()
-            frame.detailReagents:SetPoint('TOPLEFT',anchorBelow,'BOTTOMLEFT',0,-10)
+            frame.detailReagents:SetPoint('TOPLEFT',frame.reagentsDivider or anchorBelow,'BOTTOMLEFT',0,frame.reagentsDivider and -10 or -12)
+        elseif frame.reagentsDivider then
+            frame.reagentsDivider:Hide()
         end
-        local header,items=reagentEntries(r)
+        local header,items=reagentEntries(r,{})
         frame.detailReagents:SetText(header)
         for i,row in ipairs(frame.reagentRows or {}) do
             local item=items[i]
-            if item then row.itemID=item.id; row.label:SetText(item.text); row:Show()
-            else row.itemID=nil; row:Hide() end
+            if item then
+                row.itemID=item.id
+                local priceText=item.price and formatCopper(item.price.total) or nil
+                local priceReserve=0
+                if priceText and row.priceFrame and row.price then
+                    row.priceFrame.priceInfo=item.price
+                    row.price:SetText('|cff9aa5b1~|r'..priceText)
+                    local pw=math.min(96,math.max(52,math.ceil((type(row.price.GetStringWidth)=='function' and row.price:GetStringWidth() or 60)+6)))
+                    row.priceFrame:SetWidth(pw)
+                    row.priceFrame:Show()
+                    priceReserve=pw+6
+                else
+                    if row.priceFrame then row.priceFrame.priceInfo=nil; row.priceFrame:Hide() end
+                    if row.price then row.price:SetText('') end
+                end
+                if item.suffix and row.suffix then
+                    row.label:SetText(item.name)
+                    row.suffix:SetText(item.suffix)
+                    local rw=type(row.GetWidth)=='function' and row:GetWidth() or 0
+                    if not rw or rw<=0 then rw=frame.embedded and 344 or 275 end
+                    local suffixW=math.ceil((type(row.suffix.GetStringWidth)=='function' and row.suffix:GetStringWidth() or 0)+2)
+                    row.label:ClearAllPoints()
+                    row.label:SetPoint('TOPLEFT',row,'TOPLEFT',0,0)
+                    row.label:SetPoint('BOTTOMLEFT',row,'BOTTOMLEFT',0,0)
+                    row.label:SetWidth(0)
+                    local naturalW=math.ceil((type(row.label.GetStringWidth)=='function' and row.label:GetStringWidth() or 0)+2)
+                    local maxNameW=math.max(40,rw-priceReserve-suffixW-4)
+                    if naturalW>0 then
+                        row.label:SetWidth(math.min(naturalW,maxNameW))
+                    else
+                        row.label:SetWidth(maxNameW)
+                    end
+                    row.suffix:ClearAllPoints()
+                    row.suffix:SetPoint('LEFT',row.label,'RIGHT',4,0)
+                    row.suffix:Show()
+                else
+                    if row.suffix then row.suffix:SetText(''); row.suffix:Hide() end
+                    row.label:SetText(item.text)
+                    row.label:ClearAllPoints()
+                    if priceReserve>0 and row.priceFrame then
+                        row.label:SetPoint('TOPLEFT',row,'TOPLEFT',0,0)
+                        row.label:SetPoint('BOTTOMRIGHT',row.priceFrame,'BOTTOMLEFT',-6,0)
+                    else
+                        row.label:SetAllPoints(row)
+                    end
+                end
+                row:Show()
+            else
+                row.itemID=nil
+                if row.priceFrame then row.priceFrame.priceInfo=nil; row.priceFrame:Hide() end
+                if row.price then row.price:SetText('') end
+                if row.suffix then row.suffix:SetText(''); row.suffix:Hide() end
+                row:Hide()
+            end
         end
     else
         frame.whisper:Hide(); frame.order:Hide()
@@ -1559,6 +1687,7 @@ local function renderBody()
             frame.detailTitle:SetText(T('Оберіть рецепт')); frame.detailInfo:SetText(T('Перегляньте збережені рецепти або знайдіть предмет.'))
         end
         frame.detailReagents:SetText(''); hideReagentRows()
+        if frame.reagentsDivider then frame.reagentsDivider:Hide() end
     end
     resizeInfo()
     if tDetail then OldKraken:PerfRecord('wk.recipes.render.detail', debugprofilestop() - tDetail) end
@@ -1882,13 +2011,51 @@ local function createWindow(parent)
     f.detailExtraMasters:SetWidth(245)
     f.detailExtraMasters:SetJustifyH('LEFT')
     f.detailExtraMasters:Hide()
+    f.reagentsDivider=f.infoContent:CreateTexture(nil,'ARTWORK')
+    f.reagentsDivider:SetSize(344,1)
+    f.reagentsDivider:SetColorTexture(0.18,0.22,0.30,0.9)
+    f.reagentsDivider:Hide()
     f.detailReagents=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.detailReagents:SetPoint('TOPLEFT',f,'TOPLEFT',450,-302); f.detailReagents:SetWidth(275); f.detailReagents:SetJustifyH('LEFT'); f.detailReagents:SetJustifyV('TOP')
+    if colors.mutedText then f.detailReagents:SetTextColor(colors.mutedText[1],colors.mutedText[2],colors.mutedText[3]) end
     f.reagentRows={}
     for i=1,9 do
         local row=CreateFrame('Frame',nil,f)
         row:SetSize(275,22); row:SetPoint('TOPLEFT',f.detailReagents,'BOTTOMLEFT',0,-8-(i-1)*26); row:EnableMouse(true)
         row.label=row:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); row.label:SetAllPoints(row); row.label:SetJustifyH('LEFT'); row.label:SetWordWrap(false)
         readableFont(row.label,13)
+        row.suffix=row:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); row.suffix:SetJustifyH('LEFT'); row.suffix:SetWordWrap(false); row.suffix:Hide()
+        readableFont(row.suffix,13)
+        row.priceFrame=CreateFrame('Frame',nil,row)
+        row.priceFrame:SetSize(88,22); row.priceFrame:SetPoint('TOPRIGHT',row,'TOPRIGHT',0,0); row.priceFrame:EnableMouse(true)
+        row.price=row.priceFrame:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); row.price:SetAllPoints(row.priceFrame); row.price:SetJustifyH('RIGHT'); row.price:SetWordWrap(false)
+        readableFont(row.price,13)
+        row.priceFrame:SetScript('OnEnter',function(self)
+            local info=self.priceInfo
+            if not info or not GameTooltip then return end
+            local totalText=formatCopper(info.total)
+            local unitText=formatCopper(info.unit)
+            if not totalText or not unitText then return end
+            local function addPair(left,right,lr,lg,lb,rr,rg,rb)
+                if type(GameTooltip.AddDoubleLine)=='function' then
+                    GameTooltip:AddDoubleLine(left,right,lr,lg,lb,rr,rg,rb)
+                else
+                    GameTooltip:AddLine(left..' '..right,rr,rg,rb,true)
+                end
+            end
+            GameTooltip:SetOwner(self,'ANCHOR_TOP')
+            GameTooltip:SetText(T('Орієнтовна вартість'))
+            if info.amount>1 then
+                addPair(T('За ×')..info.amount..':','~'..totalText,0.85,0.88,0.94,1,1,1)
+            end
+            addPair(T('За 1 шт.:'),'~'..unitText,0.85,0.88,0.94,1,1,1)
+            GameTooltip:AddLine(' ')
+            addPair(T('Джерело:'),info.source=='tsm' and 'TSM (DBMarket)' or 'Auctionator',0.65,0.72,0.80,0.92,0.95,1)
+            GameTooltip:AddLine(T('Ринкова оцінка; не є гарантованою ціною купівлі.'),0.58,0.65,0.74,true)
+            GameTooltip:Show()
+        end)
+        row.priceFrame:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
+        row.priceFrame:SetScript('OnMouseUp',function(_,mouseButton) if type(row.itemID)=='number' and row.itemID>0 and isLinkClick(mouseButton) then insertModifiedLink(row.itemID,0) end end)
+        row.priceFrame:Hide()
         row:SetScript('OnEnter',function(self) if self.itemID then showItemTooltip(self,self.itemID,0) end end)
         row:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
         row:SetScript('OnMouseUp',function(self,mouseButton) if type(self.itemID)=='number' and self.itemID>0 and isLinkClick(mouseButton) then insertModifiedLink(self.itemID,0) end end)
