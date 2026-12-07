@@ -343,9 +343,6 @@ function GuildChat:ClearHistory()
     return true
 end
 
-local sendQueue = {}
-local sendTimerPending = false
-
 local function utf8SafeEnd(text, startPos, maxBytes)
     local limit = startPos + maxBytes - 1
     if limit >= #text then return #text end
@@ -442,17 +439,6 @@ local function splitGuildMessage(text, maxBytes)
     return chunks
 end
 
-local function flushSendQueue(sendFn)
-    sendTimerPending = false
-    local nextChunk = table.remove(sendQueue, 1)
-    if not nextChunk then return end
-    pcall(sendFn, nextChunk, 'GUILD')
-    if #sendQueue > 0 and C_Timer and type(C_Timer.After) == 'function' then
-        sendTimerPending = true
-        C_Timer.After(0.15, function() flushSendQueue(sendFn) end)
-    end
-end
-
 function GuildChat:SendMessage(text)
     if type(text) ~= 'string' then return false end
     local trimmed = string.gsub(text, '^%s*(.-)%s*$', '%1')
@@ -462,22 +448,9 @@ function GuildChat:SendMessage(text)
     if type(sendFn) ~= 'function' then return false end
     local chunks = splitGuildMessage(trimmed, 255)
     if not chunks or #chunks == 0 then return false end
-    local ok = pcall(sendFn, chunks[1], 'GUILD')
-    if not ok then return false end
-    if #chunks > 1 then
-        if C_Timer and type(C_Timer.After) == 'function' then
-            for i = 2, #chunks do
-                sendQueue[#sendQueue + 1] = chunks[i]
-            end
-            if not sendTimerPending then
-                sendTimerPending = true
-                C_Timer.After(0.15, function() flushSendQueue(sendFn) end)
-            end
-        else
-            for i = 2, #chunks do
-                pcall(sendFn, chunks[i], 'GUILD')
-            end
-        end
+    for i = 1, #chunks do
+        local ok = pcall(sendFn, chunks[i], 'GUILD')
+        if not ok then return i > 1 end
     end
     return true
 end
