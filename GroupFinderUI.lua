@@ -2625,21 +2625,34 @@ local function paintAlertRoster(group)
                 if coords then control.icon:SetTexCoord(unpack(coords)) else control.icon:SetTexCoord(0,1,0,1) end
                 control.icon:SetDesaturated(not member); control.icon:SetAlpha(member and 1 or 0.4)
                 local state=not member and T('Вільне місце') or (member==group.owner and T('Автор збору') or (group.partyObserved and (group.partyObserved[member] and T('У групі') or T('Резерв')) or T('Стан групи невідомий')))
+                local isOwner = member ~= nil and member == group.owner
                 if not member then control.ring:SetVertexColor(0.4,0.44,0.5)
-                elseif group.partyObserved and member~=group.owner and not group.partyObserved[member] then control.ring:SetVertexColor(1,0.72,0.25)
+                elseif isOwner then control.ring:SetVertexColor(1,0.82,0.25)
+                elseif group.partyObserved and not group.partyObserved[member] then control.ring:SetVertexColor(1,0.72,0.25)
                 else control.ring:SetVertexColor(0.3,1,0.55) end
+                local info = member and ownerRecord(member)
+                local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
+                local coloredMember = member
+                if classColor and classColor.r and classColor.g and classColor.b then
+                    coloredMember = string.format('|cff%02x%02x%02x%s|r', math.floor(classColor.r * 255), math.floor(classColor.g * 255), math.floor(classColor.b * 255), member)
+                elseif member then
+                    coloredMember = '|cfff0f2f5' .. member .. '|r'
+                end
                 if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.label, member and 12 or 13, false) end
                 control.label:SetHeight(member and 40 or 21)
-                control.label:SetText(member and ('|cffffd36b'..member..'|r') or roleLabel(slot.role))
-                control.vacancy:SetShown(not member)
+                control.label:SetText(member and coloredMember or roleLabel(slot.role))
+                if not member then
+                    control.vacancy:SetText(T('|cffbfc3caВільне місце|r'))
+                    control.vacancy:Show()
+                elseif isOwner then
+                    control.vacancy:SetText('|cffd8b25a' .. T('Автор') .. '|r')
+                    control.vacancy:Show()
+                else
+                    control.vacancy:Hide()
+                end
                 control.label:SetTextColor(member and 1 or 0.85,member and 1 or 0.88,member and 1 or 0.93)
                 if member then
-                    local info = ownerRecord(member)
-                    local header = member
-                    local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
-                    if classColor and classColor.r and classColor.g and classColor.b then
-                        header = string.format('|cff%02x%02x%02x%s|r', math.floor(classColor.r * 255), math.floor(classColor.g * 255), math.floor(classColor.b * 255), member)
-                    end
+                    local header = (classColor and classColor.r and classColor.g and classColor.b) and coloredMember or member
                     control.tooltipText = header .. '\n' .. roleLabel(displayedRole) .. ' · ' .. state
                     local meta = {}
                     local classText = info and memberClassLabel(info.class)
@@ -2942,6 +2955,7 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
     if groupAlert.alertSubtitle.SetWidth then groupAlert.alertSubtitle:SetWidth(textWidth) end
     local caption = alertCaptions[kind] or 'OLD KRAKEN'
     if kind == 'group' and type(rosterGroup) == 'table' and type(rosterGroup.owner) == 'string' and rosterGroup.owner ~= '' then
+        groupAlert.alertCaption:SetTextColor(0.60, 0.64, 0.70)
         local info = ownerRecord(rosterGroup.owner)
         local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
         local ownerText = playerLabel(rosterGroup.owner)
@@ -2951,6 +2965,8 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
             ownerText = '|cfff0f2f5' .. ownerText .. '|r'
         end
         caption = caption .. ' · ' .. ownerText
+    else
+        groupAlert.alertCaption:SetTextColor(1, 0.78, 0.35)
     end
     groupAlert.alertCaption:SetText(caption)
     groupAlert.alertTitle:SetText(title or '')
