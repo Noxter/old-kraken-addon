@@ -602,8 +602,14 @@ ensureRecipeIndex=function()
         findMastersCache={rev=job.revision,entries={}}
         if job.itemRev==itemDataRevision then
             masterRecipeCountCache={rev=job.revision,counts=masterCounts,complete=true,dirty={}}
+            if OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function' then
+                OldKraken:PerfRecord('wk.recipes.idx.itemRevMatch', 0)
+            end
         else
             masterRecipeCountCache={rev=job.revision,counts={}}
+            if OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function' then
+                OldKraken:PerfRecord('wk.recipes.idx.itemRevMismatch', 0)
+            end
         end
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
@@ -1333,6 +1339,7 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     if masterRecipeCountCache.rev~=indexRevision then
         masterRecipeCountCache={rev=indexRevision,counts={}}
         unknownBucketsByItem={}
+        if perfCounters then perfCounters.missRevReset=perfCounters.missRevReset+1 end
     end
     local key=ownerName..'\001'..(profession or 0)
     local cached=masterRecipeCountCache.counts[key]
@@ -1341,7 +1348,14 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
         masterRecipeCountCache.counts[key]=0
         return 0
     end
-    if perfCounters then perfCounters.bucketCacheMiss=perfCounters.bucketCacheMiss+1 end
+    if perfCounters then
+        perfCounters.bucketCacheMiss=perfCounters.bucketCacheMiss+1
+        if masterRecipeCountCache.complete and masterRecipeCountCache.dirty and masterRecipeCountCache.dirty[key] then
+            perfCounters.missDirty=perfCounters.missDirty+1
+        else
+            perfCounters.missIncomplete=perfCounters.missIncomplete+1
+        end
+    end
     local count=0
     for _,r in pairs(bucket) do
         if perfCounters then perfCounters.scanned=perfCounters.scanned+1 end
@@ -1510,7 +1524,11 @@ local function resizeInfo()
 end
 local function renderBody()
     if not frame or not frame:IsShown() then return end
-    local online,classes=onlineIndex(); local list={}; local grouped={}
+    local perf=OldKraken.perfEnabled and type(debugprofilestop)=='function' and type(OldKraken.PerfRecord)=='function'
+    local tOnline=perf and debugprofilestop() or nil
+    local online,classes=onlineIndex()
+    if tOnline then OldKraken:PerfRecord('wk.recipes.render.onlineIndex', debugprofilestop() - tOnline) end
+    local list={}; local grouped={}
     local mastersView=tab=='masters' and not selectRecipe
     local function hideReagentRows()
         for _,row in ipairs(frame.reagentRows or {}) do
@@ -1581,7 +1599,6 @@ local function renderBody()
             frame.onlineOnly:SetText(mastersOnline and T('Лише онлайн: так') or T('Лише онлайн: ні'))
         end
     end
-    local perf=OldKraken.perfEnabled and type(debugprofilestop)=='function' and type(OldKraken.PerfRecord)=='function'
     if mastersView then
         local mKey=table.concat({tostring(mastersDataRevision),tostring(indexRevision),tostring(professionContext or ''),tostring(viewOwner or ''),tostring(mastersOnline==true),tostring(filter or '')},'\001')
         if mastersCache and mastersCache.key==mKey then
@@ -1607,7 +1624,7 @@ local function renderBody()
             end
             if tCollect then OldKraken:PerfRecord('wk.recipes.masters.collect', debugprofilestop() - tCollect, #masters) end
             local tCount=perf and debugprofilestop() or nil
-            local countPerf=tCount and {bucketCacheMiss=0,scanned=0,unknownItemData=0} or nil
+            local countPerf=tCount and {bucketCacheMiss=0,missRevReset=0,missDirty=0,missIncomplete=0,scanned=0,unknownItemData=0} or nil
             local hasRecipes={}
             for _,entry in ipairs(list) do
                 hasRecipes[entry]=countCachedMasterRecipes(entry.name,entry.profession,countPerf)>0
@@ -1615,6 +1632,9 @@ local function renderBody()
             if tCount then
                 OldKraken:PerfRecord('wk.recipes.masters.counts', debugprofilestop() - tCount, #list)
                 OldKraken:PerfRecord('wk.recipes.masters.counts.bucketCacheMiss', 0, countPerf.bucketCacheMiss)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.missRevReset', 0, countPerf.missRevReset)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.missDirty', 0, countPerf.missDirty)
+                OldKraken:PerfRecord('wk.recipes.masters.counts.missIncomplete', 0, countPerf.missIncomplete)
                 OldKraken:PerfRecord('wk.recipes.masters.counts.scanned', 0, countPerf.scanned)
                 OldKraken:PerfRecord('wk.recipes.masters.counts.unknownItemData', 0, countPerf.unknownItemData)
             end

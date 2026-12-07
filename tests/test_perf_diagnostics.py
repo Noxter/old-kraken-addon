@@ -2948,6 +2948,203 @@ def test_perf_boot_once_and_startup_spans():
     )
 
 
+def test_workshop_recipes_cache_miss_reason_instrumentation():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice Mon', embedded=True)
+    c.execute('''
+        local timers = {}
+        C_Timer.After = function(_, fn) timers[#timers + 1] = fn end
+        local function drainTimers()
+            while #timers > 0 do
+                local batch = timers
+                timers = {}
+                for _, fn in ipairs(batch) do fn() end
+            end
+        end
+
+        local itemMeta = {
+            [94001] = { name = 'Known A', bindType = 0 },
+            [94002] = { name = 'Known B', bindType = 0 },
+        }
+        GetItemInfo = function(id)
+            local m = itemMeta[id]
+            if not m then return nil end
+            return m.name, nil, 1, 1, 1, 'Trade Goods', 'Parts', 20, nil, 134400, 0, 7, 0, m.bindType, 0
+        end
+        C_Item = { GetItemInfo = GetItemInfo, RequestLoadItemDataByID = function() end }
+        C_Spell = nil
+        debugprofilestop = function() return 10 end
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+
+        GetNumGuildMembers = function() return 3 end
+        GetGuildRosterInfo = function(i)
+            if i == 1 then return 'Alice Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+            elseif i == 2 then return 'Bob Mon', 'Member', 2, 60, 'Warrior', '', '', '', true, 0, 'WARRIOR'
+            elseif i == 3 then return 'Carol Mon', 'Member', 2, 60, 'Priest', '', '', '', true, 0, 'PRIEST'
+            end
+        end
+
+        local store = OldKraken.DB.workshop.guilds['Realm\\001Guild'].recipes
+        store['Alice Mon'] = {
+            [9411] = { recipe = 9411, item = 94001, profession = 164, seen = 1700000100, name = 'Alice A', product = 'Known A' },
+        }
+        store['Bob Mon'] = {
+            [9421] = { recipe = 9421, item = 94001, profession = 202, seen = 1700000100, name = 'Bob Known', product = 'Known A' },
+            [9422] = { recipe = 9422, item = 94003, profession = 202, seen = 1700000100, name = 'Bob Unk', product = '' },
+        }
+        store['Carol Mon'] = {
+            [9431] = { recipe = 9431, item = 94002, profession = 171, seen = 1700000100, name = 'Carol Known', product = 'Known B' },
+        }
+
+        local profs = OldKraken.DB.workshop.guilds['Realm\\001Guild'].records
+        profs['Alice Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+        profs['Bob Mon'] = { timestamp = 1700000100, list = { { id = 202, rank = 300, maximum = 300 } } }
+        profs['Carol Mon'] = { timestamp = 1700000100, list = { { id = 171, rank = 300, maximum = 300 } } }
+        OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
+
+        local itemFrame, recipeEventFrame
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then
+                itemFrame = f
+            elseif f.events and f.events.PLAYER_GUILD_UPDATE and f.scripts and f.scripts.OnEvent then
+                recipeEventFrame = f
+            end
+        end
+        assert(itemFrame ~= nil, 'itemEvents frame must exist')
+        assert(recipeEventFrame ~= nil, 'recipe event frame must exist')
+
+        -- 1. With perfEnabled = false, none of the new diagnostics record and render output is baseline
+        OldKraken.perfEnabled = false
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:Show()
+        drainTimers()
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        drainTimers()
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        local baselineCountText = rv.count:GetText()
+        local baselineOrder = {}
+        for _, row in ipairs(frames) do
+            if type(row.entry) == 'table' and row:IsShown() then
+                baselineOrder[#baselineOrder + 1] = row.entry.name .. ':' .. tostring(row.entry.profession)
+            end
+        end
+        assert(#baselineOrder == 3, 'baseline masters render must show 3 rows')
+        assert(OldKraken.perfStats['wk.recipes.render.onlineIndex'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMatch'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMismatch'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missRevReset'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'] == nil)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'] == nil)
+
+        -- 2. Enable perf and verify render.onlineIndex does not alter render output/order
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.render.onlineIndex'] and OldKraken.perfStats['wk.recipes.render.onlineIndex'].calls == 1,
+            'onlineIndex span must be recorded when perfEnabled is true')
+        assert(rv.count:GetText() == baselineCountText, 'onlineIndex span must not change render count text')
+        local perfOrder = {}
+        for _, row in ipairs(frames) do
+            if type(row.entry) == 'table' and row:IsShown() then
+                perfOrder[#perfOrder + 1] = row.entry.name .. ':' .. tostring(row.entry.profession)
+            end
+        end
+        assert(#perfOrder == #baselineOrder, 'onlineIndex span must not change row count')
+        for i = 1, #baselineOrder do
+            assert(perfOrder[i] == baselineOrder[i], 'onlineIndex span must not change render row order')
+        end
+
+        -- 3. Trigger index rebuild with no itemDataRevision change -> itemRevMatch, complete cache
+        OldKraken.perfStats = {}
+        local okAdd = OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 9432, item = 94002, profession = 171, seen = 1700000200, name = 'Carol Known 2', product = 'Known B' },
+        }, false, true)
+        assert(okAdd)
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        drainTimers()
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMatch'] and OldKraken.perfStats['wk.recipes.idx.itemRevMatch'].calls == 1,
+            'completed index job with matching itemRev must increment itemRevMatch once')
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMismatch'] == nil)
+
+        -- Switch to masters: because local masterRecipeCountCache is still at previous rev,
+        -- counts sees rev ~= indexRevision -> 1 missRevReset and 3 missIncomplete (missDirty == 0)
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        drainTimers()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 3)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missRevReset'].items == 1)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'].items == 3)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'].items
+            + OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'].items
+            == OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items)
+
+        -- 4. Item event on same indexRevision: missRevReset == 0, bucketCacheMiss == 1, missDirty + missIncomplete == 1
+        itemMeta[94003] = { name = 'Bob Resolved BoP', bindType = 1 }
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 94003, true)
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 1)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missRevReset'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'].items
+            + OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'].items == 1)
+
+        -- 5. Mid-job itemDataRevision change -> itemRevMismatch, incomplete cache -> missIncomplete == 3
+        store['Bob Mon'][9423] = { recipe = 9423, item = 94004, profession = 202, seen = 1700000250, name = 'Bob Unk 2', product = '' }
+        OldKraken.perfStats = {}
+        local okAdd2 = OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 9433, item = 94002, profession = 171, seen = 1700000300, name = 'Carol Known 3', product = 'Known B' },
+        }, false, true)
+        assert(okAdd2)
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        assert(#timers >= 1)
+        local firstStep = table.remove(timers, 1)
+        firstStep()
+        OldKraken.WorkshopRecipes:ItemName(94099)
+        itemMeta[94099] = { name = 'Mid-job Item', bindType = 0 }
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 94099, true)
+        drainTimers()
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMismatch'] and OldKraken.perfStats['wk.recipes.idx.itemRevMismatch'].calls == 1,
+            'completed index job with changed itemDataRevision must increment itemRevMismatch once')
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMatch'] == nil)
+
+        -- Now switch to masters: rev changed again -> 1 missRevReset, 3 missIncomplete
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        drainTimers()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 3)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missRevReset'].items == 1)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'].items == 3,
+            'incomplete cache misses must all count as missIncomplete')
+
+        -- 6. Subsequent warm render on same indexRevision -> 0 misses, 0 missRevReset
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missRevReset'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missDirty'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.missIncomplete'].items == 0)
+
+        -- 7. Cancelled/preempted index job must NOT increment itemRevMatch or itemRevMismatch
+        local origGetGuildInfo = GetGuildInfo
+        GetGuildInfo = function() return 'OtherGuild' end
+        OldKraken.perfStats = {}
+        recipeEventFrame.scripts.OnEvent(recipeEventFrame, 'PLAYER_GUILD_UPDATE')
+        drainTimers()
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMatch'] == nil, 'cancelled job must not increment itemRevMatch')
+        assert(OldKraken.perfStats['wk.recipes.idx.itemRevMismatch'] == nil, 'cancelled job must not increment itemRevMismatch')
+        GetGuildInfo = origGetGuildInfo
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -2969,4 +3166,5 @@ if __name__ == '__main__':
     test_workshop_recipes_masters_counts_diagnostics()
     test_workshop_recipes_profession_index_fast_path_and_guards()
     test_perf_boot_once_and_startup_spans()
+    test_workshop_recipes_cache_miss_reason_instrumentation()
     print('Perf diagnostics and codec/cache checks passed')
