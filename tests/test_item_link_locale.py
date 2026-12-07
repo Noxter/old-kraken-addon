@@ -563,7 +563,7 @@ lua_db.execute(
     assert(db.settings.localizeItemLinks == true)
     db.settings.language = 'enUS'
     OldKraken.InitializeLocale(db)
-    assert(OldKraken.Translate('Назви предметів у чаті') == 'Chat item link names')
+    assert(OldKraken.Translate('Назви посилань у чаті') == 'Chat link names')
 
     -- Existing SavedVariables with explicit false must preserve false
     OldKrakenDB = { schemaVersion = 3, settings = { localizeItemLinks = false } }
@@ -1151,6 +1151,211 @@ eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 1520, true)
 assert(#invalidations == 1 and invalidations[1] == 'v1')
 assert(display.v1.text == '|cff1eff00|Hitem:1520:0:0:0:0:0:12:0|h[Шкіряні чоботи мавпи]|h|r')
 assert(display.v2.text == backing.v2.text)
+''')
+
+# 24: Spell, talent (|Hspell:), enchant/recipe (|Henchant:), and quest (|Hquest:) localization
+lua_multi = make_client('''
+    spellLinks = {}
+    spellLinkCalls = 0
+    recipeLinks = {}
+    recipeLinkCalls = 0
+    questTitles = {}
+    questTitleCalls = 0
+    questRequestCalls = 0
+    questRequestedIds = {}
+
+    C_Spell = {
+        GetSpellLink = function(id)
+            spellLinkCalls = spellLinkCalls + 1
+            return spellLinks[id]
+        end,
+    }
+    C_TradeSkillUI = {
+        GetRecipeLink = function(id)
+            recipeLinkCalls = recipeLinkCalls + 1
+            return recipeLinks[id]
+        end,
+    }
+    C_QuestLog = {
+        GetTitleForQuestID = function(id)
+            questTitleCalls = questTitleCalls + 1
+            return questTitles[id]
+        end,
+        RequestLoadQuestByID = function(id)
+            questRequestCalls = questRequestCalls + 1
+            questRequestedIds[#questRequestedIds + 1] = id
+        end,
+    }
+''')
+lua_multi.execute('''
+    local filter = registered['CHAT_MSG_GUILD']
+
+    -- Spell with rank preserved, active/passive talent via |Hspell:, enchant recipe via |Henchant:, cached quest via |Hquest:
+    spellLinks[133] = '|cff71d5ff|Hspell:133:0|h[Fireball (Rank 1)]|h|r'
+    spellLinks[19598] = '|cff71d5ff|Hspell:19598:0|h[Ferocity]|h|r'
+    recipeLinks[1229432] = '|cffffd000|Henchant:1229432|h[Leatherworking: Camp Tent]|h|r'
+    questTitles[504] = 'Crushridge Warmongers'
+
+    local msgSpell = 'Cast |cff71d5ff|Hspell:133:0|h[Вогняна куля (Рівень 1)]|h|r and |cff71d5ff|Hspell:19598:0|h[Лють]|h|r'
+    local hideS, outS = filter(nil, 'CHAT_MSG_GUILD', msgSpell, 'Alice')
+    assert(hideS == false)
+    assert(outS == 'Cast |cff71d5ff|Hspell:133:0|h[Fireball (Rank 1)]|h|r and |cff71d5ff|Hspell:19598:0|h[Ferocity]|h|r')
+
+    -- Cache hit for spell (no extra API call)
+    local callsBefore = spellLinkCalls
+    local _, outS2 = filter(nil, 'CHAT_MSG_GUILD', msgSpell, 'Alice')
+    assert(outS2 == outS and spellLinkCalls == callsBefore)
+
+    -- Item-specific anti-downgrade guard (oldName starts with resolvedName .. ' ') MUST NOT block spell/enchant/quest
+    spellLinks[19883] = '|cff71d5ff|Hspell:19883:0|h[Fireball]|h|r'
+    local _, outNoAntiDowngrade = filter(nil, 'CHAT_MSG_GUILD', '|cff71d5ff|Hspell:19883:0|h[Fireball (Rank 1)]|h|r', 'Alice')
+    assert(outNoAntiDowngrade == '|cff71d5ff|Hspell:19883:0|h[Fireball]|h|r')
+
+    -- Enchant recipe link preserves profession prefix & payload
+    local msgEnchant = 'Craft |cffffd000|Henchant:1229432|h[Кожевничество: Походный шатер]|h|r'
+    local hideE, outE = filter(nil, 'CHAT_MSG_GUILD', msgEnchant, 'Bob')
+    assert(hideE == false)
+    assert(outE == 'Craft |cffffd000|Henchant:1229432|h[Leatherworking: Camp Tent]|h|r')
+
+    -- Cached quest link
+    local msgQuest = 'Do |cffffff00|Hquest:504:0|h[Разбойники из клана Камнелобов]|h|r'
+    local hideQ, outQ = filter(nil, 'CHAT_MSG_GUILD', msgQuest, 'Charlie')
+    assert(hideQ == false)
+    assert(outQ == 'Do |cffffff00|Hquest:504:0|h[Crushridge Warmongers]|h|r')
+
+    -- Unknown link type (e.g. |Hachievement:) and invalid IDs pass through untouched
+    local msgUnknown = '|cffffff00|Hachievement:123:0|h[Some Achievement]|h|r |Hspell:0:0|h[BadZero]|h |Henchant:abc|h[BadAlpha]|h'
+    local hideU, outU = filter(nil, 'CHAT_MSG_GUILD', msgUnknown, 'Dave')
+    assert(hideU == false and outU == nil)
+
+    -- Numeric ID collision prevention across item, spell, enchant, quest with identical ID = 777
+    itemNames[777] = 'Item 777'
+    spellLinks[777] = '|cff71d5ff|Hspell:777:0|h[Spell 777]|h|r'
+    recipeLinks[777] = '|cffffd000|Henchant:777|h[Enchant: 777]|h|r'
+    questTitles[777] = 'Quest 777'
+    local msgCollision = '|Hitem:777:0:0:0:0:0:0:0|h[I]|h |Hspell:777:0|h[S]|h |Henchant:777|h[E]|h |Hquest:777:0|h[Q]|h'
+    local hideC, outC = filter(nil, 'CHAT_MSG_GUILD', msgCollision, 'Eve')
+    assert(hideC == false)
+    assert(outC == '|Hitem:777:0:0:0:0:0:0:0|h[Item 777]|h |Hspell:777:0|h[Spell 777]|h |Henchant:777|h[Enchant: 777]|h |Hquest:777:0|h[Quest 777]|h')
+
+    -- Mixed message with item + spell + enchant + quest
+    local msgMixed = 'Mix: |cff1eff00|Hitem:777:0:0:0:0:0:0:0|h[OrigI]|h|r |cff71d5ff|Hspell:777:0|h[OrigS]|h|r |cffffd000|Henchant:777|h[OrigE]|h|r |cffffff00|Hquest:777:0|h[OrigQ]|h|r'
+    local _, outMixed = filter(nil, 'CHAT_MSG_GUILD', msgMixed, 'Frank')
+    assert(outMixed == 'Mix: |cff1eff00|Hitem:777:0:0:0:0:0:0:0|h[Item 777]|h|r |cff71d5ff|Hspell:777:0|h[Spell 777]|h|r |cffffd000|Henchant:777|h[Enchant: 777]|h|r |cffffff00|Hquest:777:0|h[Quest 777]|h|r')
+''')
+
+# 25: Fail-closed when spell/enchant/quest APIs are missing, error, or return nil/empty/secret
+lua_fail = make_client('''
+    C_Spell = { GetSpellLink = function() error('spell boom') end }
+    C_TradeSkillUI = { GetRecipeLink = function() return '|cffffd000|Henchant:55|h[]|h|r' end }
+    C_QuestLog = {
+        GetTitleForQuestID = function() return nil end,
+        RequestLoadQuestByID = function() error('quest req boom') end,
+    }
+''')
+lua_fail.execute('''
+    local filter = registered['CHAT_MSG_GUILD']
+    local msg = '|Hspell:10:0|h[OrigS]|h |Henchant:55|h[OrigE]|h |Hquest:7:0|h[OrigQ]|h'
+    local hide, out = filter(nil, 'CHAT_MSG_GUILD', msg, 'Alice')
+    assert(hide == false and out == nil)
+
+    -- Secret return values must also fail closed
+    local sec = 'SECRET_LINK'
+    secretValues[sec] = true
+    C_Spell.GetSpellLink = function() return sec end
+    C_TradeSkillUI.GetRecipeLink = function() return sec end
+    C_QuestLog.GetTitleForQuestID = function() return sec end
+    local hide2, out2 = filter(nil, 'CHAT_MSG_GUILD', msg, 'Alice')
+    assert(hide2 == false and out2 == nil)
+''')
+
+# 26: Async quest loading via TransformMessages, negative result, dedup, and ID collision with item
+lua_quest_async = make_client('''
+    timers = {}
+    C_Timer = {
+        After = function(delay, fn)
+            timers[#timers + 1] = { delay = delay, fn = fn }
+        end,
+    }
+    questTitles = {}
+    questRequestCalls = 0
+    questRequestedIds = {}
+    C_QuestLog = {
+        GetTitleForQuestID = function(id) return questTitles[id] end,
+        RequestLoadQuestByID = function(id)
+            questRequestCalls = questRequestCalls + 1
+            questRequestedIds[#questRequestedIds + 1] = id
+        end,
+    }
+    chatLines = {}
+    ChatFrame1 = {
+        TransformMessages = function(_, predicate, transform)
+            for idx, entry in ipairs(chatLines) do
+                if predicate(entry) then
+                    transform(entry)
+                end
+            end
+        end,
+    }
+''')
+lua_quest_async.execute('''
+    local filter = registered['CHAT_MSG_GUILD']
+    -- Uncached quest 7 and uncached item 7 (same numeric ID!)
+    local qMsg = 'Quest: |cffffff00|Hquest:7:0|h[Зачистка лагеря Кобольдов]|h|r'
+    local iMsg = 'Item: |cff1eff00|Hitem:7:0:0:0:0:0:0:0|h[Old Item 7]|h|r'
+    chatLines[1] = { message = qMsg }
+    chatLines[2] = { message = iMsg }
+
+    local h1, o1 = filter(nil, 'CHAT_MSG_GUILD', qMsg, 'Alice')
+    assert(h1 == false and o1 == nil)
+    assert(questRequestCalls == 1 and questRequestedIds[1] == 7)
+    -- Duplicate request while pending is deduplicated
+    filter(nil, 'CHAT_MSG_GUILD', qMsg, 'Bob')
+    assert(questRequestCalls == 1)
+
+    local h2, o2 = filter(nil, 'CHAT_MSG_GUILD', iMsg, 'Alice')
+    assert(h2 == false and o2 == nil)
+    assert(requestCalls == 1 and requestedIds[1] == 7)
+
+    -- Item event for ID 7 must NOT resolve or clear quest 7
+    itemNames[7] = 'Localized Item 7'
+    eventHandler(nil, 'GET_ITEM_INFO_RECEIVED', 7, true)
+    assert(#timers == 1)
+    timers[1].fn()
+    assert(chatLines[2].message == 'Item: |cff1eff00|Hitem:7:0:0:0:0:0:0:0|h[Localized Item 7]|h|r')
+    assert(chatLines[1].message == qMsg)
+
+    -- Quest negative result clears pending so a subsequent request can fire again
+    eventHandler(nil, 'QUEST_DATA_LOAD_RESULT', 7, false)
+    assert(#timers == 1)
+    filter(nil, 'CHAT_MSG_GUILD', qMsg, 'Charlie')
+    assert(questRequestCalls == 2)
+
+    -- Quest positive result resolves and updates shown message
+    questTitles[7] = 'Kobold Camp Cleanup'
+    eventHandler(nil, 'QUEST_DATA_LOAD_RESULT', 7, true)
+    assert(#timers == 2)
+    timers[2].fn()
+    assert(chatLines[1].message == 'Quest: |cffffff00|Hquest:7:0|h[Kobold Camp Cleanup]|h|r')
+''')
+
+# 27: Chattynator async quest resolution
+lua_chatty_quest = make_client(CHATTY_SETUP + '''
+    questTitles = {}
+    questRequestCalls = 0
+    C_QuestLog = {
+        GetTitleForQuestID = function(id) return questTitles[id] end,
+        RequestLoadQuestByID = function(id) questRequestCalls = questRequestCalls + 1 end,
+    }
+''')
+lua_chatty_quest.execute('''
+    backing.q1 = { id = 'q1', text = '|cffffff00|Hquest:15:0|h[Охота на кобольдов]|h|r' }
+    render('q1')
+    assert(questRequestCalls == 1 and #invalidations == 0)
+    questTitles[15] = 'Investigate Echo Ridge'
+    eventHandler(nil, 'QUEST_DATA_LOAD_RESULT', 15, true)
+    assert(#invalidations == 1 and invalidations[1] == 'q1')
+    assert(display.q1.text == '|cffffff00|Hquest:15:0|h[Investigate Echo Ridge]|h|r')
 ''')
 
 print('ItemLinkLocale checks passed')

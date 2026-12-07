@@ -75,6 +75,20 @@ local function now()
     return 0
 end
 
+local SUPPORTED_KINDS = {
+    item = true,
+    spell = true,
+    enchant = true,
+    quest = true,
+}
+
+local function hasSupportedLink(message)
+    return message:find('|Hitem:', 1, true) ~= nil
+        or message:find('|Hspell:', 1, true) ~= nil
+        or message:find('|Henchant:', 1, true) ~= nil
+        or message:find('|Hquest:', 1, true) ~= nil
+end
+
 local function isAccessibleString(value)
     if type(issecretvalue) == 'function' then
         local ok, secret = pcall(issecretvalue, value)
@@ -205,23 +219,29 @@ local function clearPending(id)
     pendingCount = pendingCount > 0 and (pendingCount - 1) or 0
 end
 
-local function requestItemLoad(id)
-    if type(C_Item) ~= 'table' or type(C_Item.RequestLoadItemDataByID) ~= 'function' then return false end
+local function requestAsyncLoad(kind, id, pendingKey)
+    local reqFn
+    if kind == 'item' then
+        reqFn = type(C_Item) == 'table' and type(C_Item.RequestLoadItemDataByID) == 'function' and C_Item.RequestLoadItemDataByID or nil
+    elseif kind == 'quest' then
+        reqFn = type(C_QuestLog) == 'table' and type(C_QuestLog.RequestLoadQuestByID) == 'function' and C_QuestLog.RequestLoadQuestByID or nil
+    end
+    if not reqFn then return false end
     local currentTime = now()
     purgeExpiredPending(currentTime)
-    if pendingItems[id] ~= nil then return true end
+    if pendingItems[pendingKey] ~= nil then return true end
     if pendingCount >= MAX_PENDING then return false end
     pendingSeq = pendingSeq + 1
     local seq = pendingSeq
-    pendingItems[id] = seq
+    pendingItems[pendingKey] = seq
     pendingTail = pendingTail + 1
-    pendingOrderId[pendingTail] = id
+    pendingOrderId[pendingTail] = pendingKey
     pendingOrderTs[pendingTail] = currentTime
     pendingOrderSeq[pendingTail] = seq
     pendingCount = pendingCount + 1
-    local ok = pcall(C_Item.RequestLoadItemDataByID, id)
+    local ok = pcall(reqFn, id)
     if not ok then
-        clearPending(id)
+        clearPending(pendingKey)
         return false
     end
     return true
@@ -316,6 +336,14 @@ local function parseItemPayload(data)
     return id, f7
 end
 
+local function parseSimpleId(data)
+    if not isAccessibleString(data) or data == '' then return nil end
+    local idStr = data:match('^(%d+)$') or data:match('^(%d+):')
+    local id = idStr and tonumber(idStr)
+    if not id or id <= 0 or id % 1 ~= 0 then return nil end
+    return id
+end
+
 local function extractLinkDisplayName(link, parseFn)
     if not isAccessibleString(link) then return nil, nil, nil end
     local _, _, linkData, displayName = link:find('|Hitem:([^|]*)|h%[(.-)%]|h')
@@ -329,7 +357,7 @@ local function extractLinkDisplayName(link, parseFn)
     return displayName, linkId, linkF7
 end
 
-local function resolveItemName(id, data, f7, noRequest, oldName)
+local function resolveItemName(id, data, f7, cacheKey, pendingKey, noRequest, oldName)
     local fn = getItemInfoFn()
     if not fn then return nil, false end
     local ok, name, itemLink = pcall(fn, 'item:' .. data)
@@ -368,46 +396,111 @@ local function resolveItemName(id, data, f7, noRequest, oldName)
         end
         return resolvedName, false
     end
-    if not noRequest and requestItemLoad(id) then
-        markLate(id, data)
+    if not noRequest and requestAsyncLoad('item', id, pendingKey) then
+        markLate(pendingKey, cacheKey)
         return nil, true
     end
     return nil, false
 end
 
+local function resolveSpellName(id)
+    if type(C_Spell) ~= 'table' or type(C_Spell.GetSpellLink) ~= 'function' then
+        return nil, false
+    end
+    local ok, link = pcall(C_Spell.GetSpellLink, id)
+    if not ok or not isAccessibleString(link) or link == '' then
+        return nil, false
+    end
+    local _, _, displayName = link:find('|Hspell:[^|]*|h%[(.-)%]|h')
+    if not isAccessibleString(displayName) or displayName == '' then
+        return nil, false
+    end
+    return displayName, false
+end
+
+local function resolveEnchantName(id)
+    if type(C_TradeSkillUI) ~= 'table' or type(C_TradeSkillUI.GetRecipeLink) ~= 'function' then
+        return nil, false
+    end
+    local ok, link = pcall(C_TradeSkillUI.GetRecipeLink, id)
+    if not ok or not isAccessibleString(link) or link == '' then
+        return nil, false
+    end
+    local _, _, displayName = link:find('|Henchant:[^|]*|h%[(.-)%]|h')
+    if not isAccessibleString(displayName) or displayName == '' then
+        return nil, false
+    end
+    return displayName, false
+end
+
+local function resolveQuestName(id, cacheKey, pendingKey, noRequest)
+    if type(C_QuestLog) ~= 'table' or type(C_QuestLog.GetTitleForQuestID) ~= 'function' then
+        return nil, false
+    end
+    local ok, title = pcall(C_QuestLog.GetTitleForQuestID, id)
+    if ok and isAccessibleString(title) and title ~= '' then
+        return title, false
+    end
+    if not noRequest and requestAsyncLoad('quest', id, pendingKey) then
+        markLate(pendingKey, cacheKey)
+        return nil, true
+    end
+    return nil, false
+end
+
+local function resolveByKind(kind, id, data, f7, cacheKey, pendingKey, noRequest, oldName)
+    if kind == 'item' then
+        return resolveItemName(id, data, f7, cacheKey, pendingKey, noRequest, oldName)
+    elseif kind == 'spell' then
+        return resolveSpellName(id)
+    elseif kind == 'enchant' then
+        return resolveEnchantName(id)
+    elseif kind == 'quest' then
+        return resolveQuestName(id, cacheKey, pendingKey, noRequest)
+    end
+    return nil, false
+end
+
 function Module:LocalizeMessage(message, noRequest)
-    if not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then
+    if not isAccessibleString(message) or not hasSupportedLink(message) then
         return nil, nil
     end
     local seen = {}
     local unresolved = nil
     local changed = false
-    local out = message:gsub('(|Hitem:([^|]*)|h%[)(.-)(%]|h)', function(head, data, oldName, tail)
-        if not isAccessibleString(oldName) then return nil end
-        local id, f7 = parseItemPayload(data)
+    local out = message:gsub('(|H(%a+):([^|]*)|h%[)(.-)(%]|h)', function(head, kind, data, oldName, tail)
+        if not SUPPORTED_KINDS[kind] or not isAccessibleString(oldName) then return nil end
+        local id, f7
+        if kind == 'item' then
+            id, f7 = parseItemPayload(data)
+        else
+            id = parseSimpleId(data)
+        end
         if not id then return nil end
-        local name = seen[data]
+        local cacheKey = kind .. ':' .. data
+        local pendingKey = kind .. ':' .. id
+        local name = seen[cacheKey]
         if name == nil then
-            name = cache[data]
+            name = cache[cacheKey]
             if name == nil then
                 local isPending
-                name, isPending = resolveItemName(id, data, f7, noRequest, oldName)
+                name, isPending = resolveByKind(kind, id, data, f7, cacheKey, pendingKey, noRequest, oldName)
                 if name then
-                    cachePut(data, name)
+                    cachePut(cacheKey, name)
                 else
-                    seen[data] = false
+                    seen[cacheKey] = false
                     if isPending then
                         unresolved = unresolved or {}
-                        unresolved[data] = id
+                        unresolved[cacheKey] = pendingKey
                     end
                     return nil
                 end
             end
-            seen[data] = name
+            seen[cacheKey] = name
         elseif name == false then
             return nil
         end
-        if oldName:sub(1, #name + 1) == name .. ' ' then return nil end
+        if kind == 'item' and oldName:sub(1, #name + 1) == name .. ' ' then return nil end
         if name == oldName then return nil end
         changed = true
         return head .. name .. tail
@@ -422,27 +515,33 @@ local function fixShown()
     if lateCount == 0 then return end
     local donePayloads = {}
     local doneSet = {}
-    for data in pairs(lateItems) do
-        local id = lateItemIds[data]
-        local _, f7 = parseItemPayload(data)
-        local name = cache[data] or (id and resolveItemName(id, data, f7, true))
+    for cacheKey in pairs(lateItems) do
+        local pendingKey = lateItemIds[cacheKey]
+        local kind, data = cacheKey:match('^([^:]+):(.*)$')
+        local id = pendingKey and tonumber(pendingKey:match(':(%d+)$'))
+        local f7 = nil
+        if kind == 'item' then
+            local _, parsedF7 = parseItemPayload(data)
+            f7 = parsedF7
+        end
+        local name = cache[cacheKey] or (id and resolveByKind(kind, id, data, f7, cacheKey, pendingKey, true))
         if name then
-            cachePut(data, name)
-            donePayloads[#donePayloads + 1] = data
-            doneSet[data] = true
+            cachePut(cacheKey, name)
+            donePayloads[#donePayloads + 1] = cacheKey
+            doneSet[cacheKey] = true
         end
     end
-    for _, data in ipairs(donePayloads) do
-        clearLate(data)
+    for _, cacheKey in ipairs(donePayloads) do
+        clearLate(cacheKey)
     end
     if #donePayloads == 0 then return end
 
     local function has(entryOrMsg)
         local msg = type(entryOrMsg) == 'table' and entryOrMsg.message or entryOrMsg
         if not isAccessibleString(msg) then return false end
-        if not msg:find('|Hitem:', 1, true) then return false end
-        for linkData in msg:gmatch('|Hitem:([^|]*)|h') do
-            if doneSet[linkData] then return true end
+        if not hasSupportedLink(msg) then return false end
+        for linkKind, linkData in msg:gmatch('|H(%a+):([^|]*)|h') do
+            if doneSet[linkKind .. ':' .. linkData] then return true end
         end
         return false
     end
@@ -555,7 +654,7 @@ local function chattyModifierImpl(data)
     if type(data) ~= 'table' then return end
     local text, id = data.text, data.id
     if not isAccessibleString(text) or not isAccessibleString(id) or id == '' then return end
-    if not text:find('|Hitem:', 1, true) then return end
+    if not text:find('|H', 1, true) or not hasSupportedLink(text) then return end
     local localized, unresolved = Module:LocalizeMessage(text)
     pruneChatMessage(id, unresolved)
     addChatWaits(id, unresolved)
@@ -577,26 +676,32 @@ local function registerChattyModifier()
     pcall(api.AddModifier, chattyModifier)
 end
 
-local function invalidateChatWaits(id, success)
+local function invalidateChatWaits(pendingKey, success)
     purgeChatWaits(now())
-    local byId = chatWaitById[id]
+    local byId = chatWaitById[pendingKey]
     if not byId then return end
+    local id = tonumber(pendingKey:match(':(%d+)$'))
     local payloads = {}
-    for data in pairs(byId) do
-        payloads[#payloads + 1] = data
+    for cacheKey in pairs(byId) do
+        payloads[#payloads + 1] = cacheKey
     end
     local toInvalidate = {}
     local api = type(Chattynator) == 'table' and Chattynator.API
     local canInvalidate = success ~= false and type(api) == 'table' and type(api.InvalidateMessage) == 'function'
-    for _, data in ipairs(payloads) do
-        local messages = chatWaits[data]
+    for _, cacheKey in ipairs(payloads) do
+        local messages = chatWaits[cacheKey]
         if messages then
             if success ~= false then
-                local _, f7 = parseItemPayload(data)
-                local name = cache[data] or resolveItemName(id, data, f7, true)
+                local kind, data = cacheKey:match('^([^:]+):(.*)$')
+                local f7 = nil
+                if kind == 'item' then
+                    local _, parsedF7 = parseItemPayload(data)
+                    f7 = parsedF7
+                end
+                local name = cache[cacheKey] or (id and resolveByKind(kind, id, data, f7, cacheKey, pendingKey, true))
                 if name then
-                    cachePut(data, name)
-                    removeChatWaitData(data)
+                    cachePut(cacheKey, name)
+                    removeChatWaitData(cacheKey)
                     for messageID in pairs(messages) do
                         chatWaitCount = chatWaitCount - 1
                         if canInvalidate then
@@ -605,7 +710,7 @@ local function invalidateChatWaits(id, success)
                     end
                 end
             else
-                removeChatWaitData(data)
+                removeChatWaitData(cacheKey)
                 for _ in pairs(messages) do
                     chatWaitCount = chatWaitCount - 1
                 end
@@ -631,7 +736,7 @@ end
 
 local function filterChat(chatFrame, event, message, ...)
     if not isEnabled() then clearChatWaits(); return false end
-    if not isAccessibleString(message) or not message:find('|Hitem:', 1, true) then return false end
+    if not isAccessibleString(message) or not hasSupportedLink(message) then return false end
     if chattynatorMayBeActive() then return false end
     local localized = Module:LocalizeMessage(message)
     if localized then return false, localized, ... end
@@ -666,22 +771,26 @@ frame:RegisterEvent('PLAYER_LOGIN')
 pcall(frame.RegisterEvent, frame, 'ADDON_LOADED')
 pcall(frame.RegisterEvent, frame, 'GET_ITEM_INFO_RECEIVED')
 pcall(frame.RegisterEvent, frame, 'ITEM_DATA_LOAD_RESULT')
+pcall(frame.RegisterEvent, frame, 'QUEST_DATA_LOAD_RESULT')
 frame:SetScript('OnEvent', function(_, event, id, success)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event == 'PLAYER_LOGIN' or event == 'ADDON_LOADED' then
         registerFilter()
         registerChattyModifier()
-    elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
-        clearPending(id)
-        if isEnabled() then
-            invalidateChatWaits(id, success)
-        else
-            clearChatWaits()
-        end
-        if success == false then
-            clearLateById(id)
-        elseif lateById[id] ~= nil and isEnabled() then
-            scheduleFix()
+    elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' or event == 'QUEST_DATA_LOAD_RESULT' then
+        local pendingKey = id ~= nil and ((event == 'QUEST_DATA_LOAD_RESULT' and 'quest:' or 'item:') .. tostring(id)) or nil
+        if pendingKey then
+            clearPending(pendingKey)
+            if isEnabled() then
+                invalidateChatWaits(pendingKey, success)
+            else
+                clearChatWaits()
+            end
+            if success == false then
+                clearLateById(pendingKey)
+            elseif lateById[pendingKey] ~= nil and isEnabled() then
+                scheduleFix()
+            end
         end
     end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('itemlocale.event', debugprofilestop() - t0) end
