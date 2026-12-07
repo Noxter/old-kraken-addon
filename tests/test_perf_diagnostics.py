@@ -3089,29 +3089,51 @@ def test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation():
         assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0)
 
         -- 5. Cancelled/superseded indexJob must not publish stale counts
+        local indexChangedCount = 0
+        OldKraken:On('WORKSHOP_INDEX_CHANGED', function()
+            indexChangedCount = indexChangedCount + 1
+        end)
         assert(OldKraken.WorkshopRecipes:ImportSnapshot('Dual Mon', {
             { recipe = 94103, item = 94002, profession = 164, seen = 1700000200, name = 'Second Recipe', product = 'Second Known Craft' }
         }, false, true))
         OldKraken.WorkshopRecipes:SelectTab('recipes')
         assert(#timers > 0, 'new indexJob must be scheduled')
+        local staleTimers = timers
+        timers = {}
         -- Cancel in-flight indexJob via guild switch (PLAYER_GUILD_UPDATE -> connect()) before completion
         local origGetGuildInfo = GetGuildInfo
-        local guildFrame
+        local guildFrames = {}
         for _, f in ipairs(frames) do
             if f.events and f.events.PLAYER_GUILD_UPDATE and f.scripts and f.scripts.OnEvent then
-                guildFrame = f
-                break
+                guildFrames[#guildFrames + 1] = f
             end
         end
-        assert(guildFrame ~= nil, 'guild event frame must exist')
+        assert(#guildFrames > 0, 'guild event frames must exist')
+        local function fireGuildUpdate()
+            for _, f in ipairs(guildFrames) do
+                f.scripts.OnEvent(f, 'PLAYER_GUILD_UPDATE')
+            end
+        end
         GetGuildInfo = function() return 'Guild2' end
-        guildFrame.scripts.OnEvent(guildFrame, 'PLAYER_GUILD_UPDATE')
+        fireGuildUpdate()
         GetGuildInfo = origGetGuildInfo
-        guildFrame.scripts.OnEvent(guildFrame, 'PLAYER_GUILD_UPDATE')
-        -- Flush any queued callbacks from cancelled job + new job
+        fireGuildUpdate()
         OldKraken.WorkshopRecipes:Show()
+        assert(#timers > 0, 'replacement indexJob must be scheduled after guild switch')
+        -- Drain only cancelled job callbacks before the replacement job runs
+        local newTimers = timers
+        timers = staleTimers
+        indexChangedCount = 0
         flushTimers()
-        assert(_G.masterRecipeCountCache == nil, 'cancelled/restarted job must not create global _G.masterRecipeCountCache')
+        assert(indexChangedCount == 0,
+            'cancelled indexJob must not fire WORKSHOP_INDEX_CHANGED, got ' .. tostring(indexChangedCount))
+        assert(_G.masterRecipeCountCache == nil, 'cancelled job must not create global _G.masterRecipeCountCache')
+        -- Now run only the replacement job callbacks and verify publication
+        timers = newTimers
+        flushTimers()
+        assert(indexChangedCount == 1,
+            'replacement indexJob must fire WORKSHOP_INDEX_CHANGED once, got ' .. tostring(indexChangedCount))
+        assert(_G.masterRecipeCountCache == nil, 'restarted job must not create global _G.masterRecipeCountCache')
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:SelectTab('masters')
         flushTimers()
