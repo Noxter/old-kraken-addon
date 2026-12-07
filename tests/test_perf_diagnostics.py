@@ -2376,6 +2376,52 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         assert(missStat and missStat.items == 0, 'expected 0 bucketCacheMiss after ensureRecipeIndex, got ' .. tostring(missStat and missStat.items))
         assert(scanStat and scanStat.items == 0, 'expected 0 scanned items in masters.counts after ensureRecipeIndex, got ' .. tostring(scanStat and scanStat.items))
 
+        -- 8. Regression: unknown item in ensureRecipeIndex must register BOTH kProf and kAll for BoP invalidation
+        local unknownBop = false
+        local prevItemInfo = C_Item.GetItemInfo
+        C_Item.GetItemInfo = function(id)
+            if id == 88999 then
+                if not unknownBop then return nil end
+                return 'BoP Unknown Craft', nil, nil, nil, nil, 'Consumable', 'Potion', 1, '', 134400, 0, 0, 0, 1
+            end
+            return prevItemInfo(id)
+        end
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Solo BoP', {
+            { recipe = 29999, item = 88999, profession = 164, seen = 1700000090, name = 'Solo BoP Craft', product = 'BoP Unknown Craft' }
+        }, false, true))
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        flushTimers()
+        -- Before item data resolves, both kProf (164) and kAll (nil -> 0) count 1 recipe for Solo BoP
+        OldKraken.WorkshopRecipes:ShowMemberProfession('Solo BoP', 164)
+        rv.query:SetText('zzz_nomatch_zzz')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Нічого не знайдено', 'kProf must initially count unknown recipe as 1')
+        local vAll = OldKraken.WorkshopRecipes:CaptureView()
+        vAll.viewOwner = 'Solo BoP'; vAll.professionContext = nil; vAll.tab = 'recipes'; vAll.query = 'zzz_nomatch_zzz'; vAll.offset = 0
+        OldKraken.WorkshopRecipes:RestoreView(vAll)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Нічого не знайдено', 'kAll must initially count unknown recipe as 1')
+
+        -- Now item 88999 resolves as BoP (bindType=1) and fires GET_ITEM_INFO_RECEIVED
+        unknownBop = true
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then
+                f.scripts.OnEvent(f, 'GET_ITEM_INFO_RECEIVED', 88999, true)
+            end
+        end
+        flushTimers()
+        -- Both kProf (164) and kAll (0) must invalidate and drop to 0
+        OldKraken.WorkshopRecipes:ShowMemberProfession('Solo BoP', 164)
+        rv.query:SetText('zzz_nomatch_zzz')
+        rv.query.scripts.OnEnterPressed(rv.query)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Рецепти не синхронізовані', 'kProf must invalidate to 0 after BoP resolution')
+        OldKraken.WorkshopRecipes:RestoreView(vAll)
+        flushTimers()
+        assert(rv.detailTitle:GetText() == 'Рецепти не синхронізовані', 'kAll must invalidate to 0 after BoP resolution')
+        C_Item.GetItemInfo = prevItemInfo
+
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:Show(true)
         rv.query:SetText('Smith Sword')

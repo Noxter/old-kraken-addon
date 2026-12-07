@@ -583,7 +583,7 @@ ensureRecipeIndex=function()
             local kAll=name..'\0010'
             masterCounts[kProf]=masterCounts[kProf] or 0
             masterCounts[kAll]=masterCounts[kAll] or 0
-            if not isBindOnPickup(r,nil,kProf) then
+            if not isBindOnPickup(r,nil,kProf,nil,kAll) then
                 masterCounts[kProf]=masterCounts[kProf]+1
                 masterCounts[kAll]=masterCounts[kAll]+1
                 local cat=classifyRecipe(r)
@@ -1099,7 +1099,7 @@ local function getItemInfoCached(id, passCache)
     requestItemData(id)
     return nil
 end
-isBindOnPickup=function(r, perfCounters, bucketKey, passCache)
+isBindOnPickup=function(r, perfCounters, bucketKey, passCache, extraBucketKey)
     local id=r and r.item or 0
     if id<=0 then return false end
     local cached=bopCache[id]
@@ -1111,10 +1111,11 @@ isBindOnPickup=function(r, perfCounters, bucketKey, passCache)
         bopCache[id]=cached
         return cached
     end
-    if bucketKey then
+    if bucketKey or extraBucketKey then
         local buckets=unknownBucketsByItem[id]
         if not buckets then buckets={}; unknownBucketsByItem[id]=buckets end
-        buckets[bucketKey]=true
+        if bucketKey then buckets[bucketKey]=true end
+        if extraBucketKey then buckets[extraBucketKey]=true end
     end
     if perfCounters then perfCounters.unknownItemData=perfCounters.unknownItemData+1 end
     if not passCache then requestItemData(id) end
