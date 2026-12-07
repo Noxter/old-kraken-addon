@@ -2560,7 +2560,7 @@ local function paintAlertRoster(group)
             control.label=control:CreateFontString(nil,'OVERLAY','GameFontHighlight')
             if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.label, 13, false) end
             control.label:SetShadowColor(0,0,0,1); control.label:SetShadowOffset(1,-1)
-            control.label:SetPoint('TOPLEFT',control,'TOPLEFT',0,-48); control.label:SetSize(92,21); control.label:SetJustifyH('CENTER'); control.label:SetWordWrap(false)
+            control.label:SetPoint('TOPLEFT',control,'TOPLEFT',0,-48); control.label:SetSize(92,21); control.label:SetJustifyH('CENTER'); control.label:SetJustifyV('TOP'); control.label:SetWordWrap(true)
             control.vacancy=control:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
             if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.vacancy, 11, false) end
             control.vacancy:SetPoint('TOPLEFT',control,'TOPLEFT',0,-70); control.vacancy:SetSize(92,18)
@@ -2628,6 +2628,8 @@ local function paintAlertRoster(group)
                 if not member then control.ring:SetVertexColor(0.4,0.44,0.5)
                 elseif group.partyObserved and member~=group.owner and not group.partyObserved[member] then control.ring:SetVertexColor(1,0.72,0.25)
                 else control.ring:SetVertexColor(0.3,1,0.55) end
+                if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.label, member and 12 or 13, false) end
+                control.label:SetHeight(member and 40 or 21)
                 control.label:SetText(member and ('|cffffd36b'..member..'|r') or roleLabel(slot.role))
                 control.vacancy:SetShown(not member)
                 control.label:SetTextColor(member and 1 or 0.85,member and 1 or 0.88,member and 1 or 0.93)
@@ -2797,9 +2799,9 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
         groupAlert.alertArt:SetSize(60, 60)
         groupAlert.alertArt:SetPoint('LEFT', groupAlert, 'LEFT', 8, 0)
         groupAlert.alertCaption = groupAlert:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(groupAlert.alertCaption, 11, true) end
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(groupAlert.alertCaption, 13, true) end
         groupAlert.alertCaption:SetTextColor(1, 0.78, 0.35)
-        groupAlert.alertCaption:SetHeight(14)
+        groupAlert.alertCaption:SetHeight(16)
         groupAlert.alertTitle = groupAlert:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(groupAlert.alertTitle, 16, true) end
         groupAlert.alertTitle:SetTextColor(0.94, 0.95, 0.96)
@@ -2931,13 +2933,26 @@ local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isP
     groupAlert.alertTitle:ClearAllPoints()
     groupAlert.alertSubtitle:ClearAllPoints()
     groupAlert.alertCaption:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -10)
+    groupAlert.alertCaption:SetPoint('RIGHT', groupAlert, 'RIGHT', -12, 0)
     groupAlert.alertTitle:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -28)
     groupAlert.alertTitle:SetPoint('RIGHT', groupAlert, 'RIGHT', -12, 0)
     if groupAlert.alertTitle.SetWidth then groupAlert.alertTitle:SetWidth(textWidth) end
     groupAlert.alertSubtitle:SetPoint('TOPLEFT', groupAlert, 'TOPLEFT', textLeft, -51)
     groupAlert.alertSubtitle:SetPoint('BOTTOMRIGHT', groupAlert, 'BOTTOMRIGHT', -12, graphical and 12 or 34)
     if groupAlert.alertSubtitle.SetWidth then groupAlert.alertSubtitle:SetWidth(textWidth) end
-    groupAlert.alertCaption:SetText(alertCaptions[kind] or 'OLD KRAKEN')
+    local caption = alertCaptions[kind] or 'OLD KRAKEN'
+    if kind == 'group' and type(rosterGroup) == 'table' and type(rosterGroup.owner) == 'string' and rosterGroup.owner ~= '' then
+        local info = ownerRecord(rosterGroup.owner)
+        local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
+        local ownerText = playerLabel(rosterGroup.owner)
+        if classColor and classColor.r and classColor.g and classColor.b then
+            ownerText = string.format('|cff%02x%02x%02x%s|r', math.floor(classColor.r * 255), math.floor(classColor.g * 255), math.floor(classColor.b * 255), ownerText)
+        else
+            ownerText = '|cfff0f2f5' .. ownerText .. '|r'
+        end
+        caption = caption .. ' · ' .. ownerText
+    end
+    groupAlert.alertCaption:SetText(caption)
     groupAlert.alertTitle:SetText(title or '')
     groupAlert.alertFooter:ClearAllPoints()
     groupAlert.alertFooter:SetPoint('BOTTOMLEFT',groupAlert,'BOTTOMLEFT',textLeft-7,7)
@@ -2970,7 +2985,7 @@ end
 
 function Finder:PreviewAlert(kind)
     if kind == 'group' then
-        showAlert(T('Гравець збирає: Назва групи'), T('Склад 2/5 · Вільно місць: 3'), 'group',nil,'rfc',{category='dungeon',maxSize=5,owner=T('Танк'),role='tank',members={T('Танк'),T('Лікар')},memberRoles={[T('Лікар')]='healer'}}, true)
+        showAlert(T('Назва групи'), T('Склад 2/5 · Вільно місць: 3'), 'group',nil,'rfc',{category='dungeon',maxSize=5,owner=T('Танк'),role='tank',members={T('Танк'),T('Лікар')},memberRoles={[T('Лікар')]='healer'}}, true)
     elseif kind == 'request' then
         showAlert(T('Нова заявка від гравця'), T('Танк · Назва групи'), 'request', nil, nil, nil, true)
     elseif kind == 'event' then
@@ -3039,7 +3054,7 @@ OldKraken:On('GROUP_FINDER_NEW', function(group)
         needed = T('Вільні ролі: ') .. roleLabel('tank') .. ' ' .. missing.tank .. ', ' .. roleLabel('healer') .. ' ' .. missing.healer .. ', ' .. roleLabel('dps') .. ' ' .. missing.dps
     end
     local groupKey = group.owner .. '\001' .. group.id
-    showAlert(playerLabel(group.owner) .. T(' збирає: ') .. displayGroupTitle(group), summary .. ' · ' .. needed, 'group', groupKey, group.dungeon, group)
+    showAlert(displayGroupTitle(group), summary .. ' · ' .. needed, 'group', groupKey, group.dungeon, group)
 end)
 
 local function flushDeferredRequests()

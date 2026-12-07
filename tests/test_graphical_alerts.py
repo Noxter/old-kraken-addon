@@ -50,6 +50,8 @@ OldKraken.listeners.GUILD_EVENTS_NEW_SIGNUP('e1',{owner='Owner',title='Onyxia',a
 assert(alert.alertSubtitle.text:find('(2/10)',1,true),'event_signup must show participant count')
 assert(type(alert.alertArt.texture)=='string' and alert.alertArt.texture:find('Onyxia.tga',1,true),'event_signup must show Onyxia art')
 finder:PreviewAlert('group'); assert(alert.roleSlots[1]:IsShown() and alert.height==204)
+assert(alert.roleSlots[1].label.height==40 and alert.roleSlots[3].label.height==21)
+assert(alert.alertCaption.text:find('Танк',1,true) and alert.alertTitle.text=='Назва групи')
 group.category='raid'; group.maxSize=200; group.members={'Tank Owner'}
 for i=2,200 do group.members[i]='Raider '..i end
 OldKraken.listeners.GROUP_FINDER_NEW(group)
