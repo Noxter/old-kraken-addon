@@ -1158,7 +1158,7 @@ local function ensureAvailableTypes()
         availableTypeCache={rev=indexRevision,itemRev=itemDataRevision,key=contextKey,list=list,set=set}
         return list, set, true
     end
-    if typeScanJob and typeScanJob.rev==indexRevision and typeScanJob.itemRev==itemDataRevision and typeScanJob.key==contextKey then
+    if typeScanJob and typeScanJob.rev==indexRevision and typeScanJob.key==contextKey then
         return {'all'}, {all=true}, false
     end
     local job={rev=indexRevision,itemRev=itemDataRevision,key=contextKey}
@@ -1178,7 +1178,7 @@ local function ensureAvailableTypes()
         if typeScanJob~=job then return end
         typeScanJob=nil
         local list,set=buildAvailableTypesResult(present)
-        availableTypeCache={rev=job.rev,itemRev=job.itemRev,key=job.key,list=list,set=set}
+        availableTypeCache={rev=job.rev,itemRev=itemDataRevision,key=job.key,list=list,set=set}
         changed('typeScan')
     end,function() return typeScanJob==job end)
     return {'all'}, {all=true}, false

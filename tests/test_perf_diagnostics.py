@@ -2431,6 +2431,33 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         weaponOpt.func()
         flushTimers()
         assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'all-recipes fast-path must round-robin professions instead of starving Blacksmithing weapons')
+
+        -- 10. itemDataRevision bump mid-typeScanJob must NOT cancel and restart typeScanJob
+        OldKraken.WorkshopRecipes:ShowProfession(164)
+        flushTimers()
+        local itemFrame
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then itemFrame = f; break end
+        end
+        assert(itemFrame, 'itemFrame must exist')
+        OldKraken.perfStats = {}
+        local afterCalls = 0
+        local origAfter = C_Timer.After
+        C_Timer.After = function(delay, fn)
+            afterCalls = afterCalls + 1
+            return origAfter(delay, fn)
+        end
+        OldKraken.WorkshopRecipes:Show(true)
+        -- Simulate GET_ITEM_INFO_RECEIVED firing mid-typeScanJob (88003 is a known item)
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 88003, true)
+        local callsAfterEvent = afterCalls
+        choices = {}
+        dd.dropdown(dd, 1)
+        assert(afterCalls == callsAfterEvent, 'itemDataRevision bump mid-typeScanJob must not restart typeScanJob')
+        C_Timer.After = origAfter
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.chg.typeScan'] and OldKraken.perfStats['wk.recipes.chg.typeScan'].calls == 1,
+            'typeScanJob must complete in a single pass without restarting on itemDataRevision')
     ''')
 
 
