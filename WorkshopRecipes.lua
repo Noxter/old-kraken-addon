@@ -24,13 +24,15 @@ local professionContext, selectedMaster, tab, mastersOnline, temporaryProfession
 local selectedType, lastTypeContextKey = 'all', ''
 local typeCache, itemDataRevision, typeScanJob = {}, 0, nil
 local availableTypeCache = { rev = -1, itemRev = -1, key = '', list = {'all'}, set = {all = true} }
+local globalTypeCache = { rev = -1, itemRev = -1, all = nil, order = nil }
 local restoringView=false
 local exactMasterQuery,exactMasterLabel,exactMasterText=nil,nil,nil
 local resultQuery
 local tabStates={}
 local recipeChanged=false
 local indexRevision=0
-local summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}
+local summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}
+local findMastersCache = { rev = -1, entries = {} }
 local indexedRevision=-1
 local indexJob,searchJob
 local resultSetRevision,resultSetDirty=-1,false
@@ -38,6 +40,7 @@ local ownItems,ownItemsRevision={},-1
 local scanStatus
 local initialScanStatus = 'Відкрийте свої професії; шукайте назву рецепта, предмета або вставте посилання на предмет.'
 local render, matches, isRecipesViewVisible
+local isBindOnPickup, classifyRecipe, buildAvailableTypesResult, onlineIndex
 local activeItemNames, activeSpellNames, activeDisplayNames
 local renderApiCalls = 0
 local function usable(v,t) return not (type(issecretvalue)=='function' and issecretvalue(v)) and type(v)==t end
@@ -140,7 +143,8 @@ local function connect()
         if Recipes.CancelPicker then Recipes:CancelPicker() end
         active,identity,profile,scope,people=false,nil,nil,nil,{}; activeQuery=nil; sendQueue={}; pendingLearned,learnAttempts,learnWarned={},{},{}
         tabStates={}
-        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}; indexJob,searchJob=nil,nil
+        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil
+        findMastersCache={rev=-1,entries={}}; globalTypeCache={rev=-1,itemRev=-1,all=nil,order=nil}
         resultSetRevision,resultSetDirty=-1,false
         if frame then frame:Hide() end; return
     end
@@ -148,7 +152,8 @@ local function connect()
     if active and identity==name and profile==k then return end
     if Recipes.CancelPicker then Recipes:CancelPicker() end
     tabStates={}
-    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex={},{},{},{}; indexJob,searchJob=nil,nil
+    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil
+    findMastersCache={rev=-1,entries={}}; globalTypeCache={rev=-1,itemRev=-1,all=nil,order=nil}
     resultSetRevision,resultSetDirty=-1,false
     local db=OldKraken.DB; if type(db.workshop)~='table' then db.workshop={} end
     if type(db.workshop.recipeCatalog)~='table' then db.workshop.recipeCatalog={} end
@@ -550,13 +555,18 @@ local function scanCachedRecords(visit,done,valid)
 end
 local function ensureRecipeIndex()
     if indexedRevision==indexRevision or indexJob then return end
-    local job={revision=indexRevision}; indexJob=job
-    local summaries,seen,items,itemProfs,profEntries={},{},{},{},{}
+    local job={revision=indexRevision,itemRev=itemDataRevision}; indexJob=job
+    local summaries,seen,items,itemProfs,profEntries,recipeProfs={},{},{},{},{},{}
+    local globalPresent,orderPresent={},{}
+    local orders=OldKraken.WorkshopOrders
     scanCachedRecords(function(name,r)
         if validRecord(r) then
             local profList=profEntries[r.profession]
             if not profList then profList={}; profEntries[r.profession]=profList end
             profList[#profList+1]={owner=name,record=r}
+            local byRecipe=recipeProfs[r.recipe]; if not byRecipe then byRecipe={}; recipeProfs[r.recipe]=byRecipe end
+            local byProf=byRecipe[r.profession]; if not byProf then byProf={}; byRecipe[r.profession]=byProf end
+            byProf[name]=math.max(byProf[name] or 0,r.seen)
             local summary=summaries[r.profession] or {recipes=0,members=0}; summaries[r.profession]=summary
             local id=r.profession..':'..r.recipe
             if not seen[id] then seen[id]=true; summary.recipes=summary.recipes+1 end
@@ -565,15 +575,26 @@ local function ensureRecipeIndex()
             if r.item>0 then
                 local owners=items[r.item] or {}; items[r.item]=owners
                 owners[name]=math.max(owners[name] or 0,r.seen)
-                local byProf=itemProfs[r.item] or {}; itemProfs[r.item]=byProf
-                local profOwners=byProf[r.profession] or {}; byProf[r.profession]=profOwners
+                local byItemProf=itemProfs[r.item] or {}; itemProfs[r.item]=byItemProf
+                local profOwners=byItemProf[r.profession] or {}; byItemProf[r.profession]=profOwners
                 profOwners[name]=math.max(profOwners[name] or 0,r.seen)
+            end
+            if not isBindOnPickup(r) then
+                local cat=classifyRecipe(r)
+                globalPresent[cat]=true
+                if cat:sub(1,6)=='armor:' then globalPresent.armor=true end
+                if orders and orders:SupportsProfession(r.profession) then
+                    orderPresent[cat]=true
+                    if cat:sub(1,6)=='armor:' then orderPresent.armor=true end
+                end
             end
         end
     end,function()
         if indexJob~=job then return end
-        summaryCache,itemIndex,itemProfessionIndex,professionIndex=summaries,items,itemProfs,profEntries
+        summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex=summaries,items,itemProfs,profEntries,recipeProfs
         indexedRevision=job.revision; indexJob=nil
+        findMastersCache={rev=job.revision,entries={}}
+        globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
         if indexedRevision~=indexRevision then ensureRecipeIndex() end
     end,function() return indexJob==job end)
@@ -621,25 +642,46 @@ local function addCached(query,filter,professionFilter)
         elseif professionFilter and professionFilter~=0 then
             addEntries(professionIndex[professionFilter])
         else
+            local online=onlineIndex()
             local lists={}
             for prof,entries in pairs(professionIndex) do
                 if (not selectRecipe or (orders and orders:SupportsProfession(prof))) and #entries>0 then
                     lists[#lists+1]=entries
                 end
             end
-            local idx=1
-            while found<limit do
-                local any=false
-                for p=1,#lists do
-                    local entry=lists[p][idx]
-                    if entry then
-                        any=true
-                        if addEntry(entry) then break end
+            local seenRecipes={}
+            local function roundRobin(filterFn)
+                local idx=1
+                while found<limit do
+                    local any=false
+                    for p=1,#lists do
+                        local entry=lists[p][idx]
+                        if entry then
+                            any=true
+                            if (not filterFn or filterFn(entry)) and addEntry(entry) then return end
+                        end
                     end
+                    if not any then return end
+                    idx=idx+1
                 end
-                if not any or found>=limit then break end
-                idx=idx+1
             end
+            roundRobin(function(e)
+                if selectRecipe and e.owner==identity then return false end
+                local rid=e.record and e.record.recipe
+                if not rid or seenRecipes[rid] then return false end
+                if online[e.owner]==true or e.owner==identity then seenRecipes[rid]=true; return true end
+                return false
+            end)
+            if found<limit then
+                roundRobin(function(e)
+                    if selectRecipe and e.owner==identity then return false end
+                    local rid=e.record and e.record.recipe
+                    if not rid or seenRecipes[rid] then return false end
+                    seenRecipes[rid]=true
+                    return true
+                end)
+            end
+            if found<limit then roundRobin(nil) end
         end
         return
     end
@@ -979,7 +1021,7 @@ local function button(parent,label,x,y,width,callback,variant,options)
     local b=CreateFrame('Button',nil,parent,'UIPanelButtonTemplate'); OldKraken.UIStyle.Button(b,variant,options)
     b:SetSize(width,(options and options.height) or 28); b:SetPoint('TOPLEFT',parent,'TOPLEFT',x,y); b:SetText(label); b:SetScript('OnClick',callback); return b
 end
-local function onlineIndex()
+onlineIndex=function()
     local result,classes={},{}
     if type(UnitClass)=='function' and identity then
         local ok,_,class=pcall(UnitClass,'player')
@@ -1023,13 +1065,30 @@ local function requestItemData(id)
         if C_Item and type(C_Item.RequestLoadItemDataByID)=='function' then pcall(C_Item.RequestLoadItemDataByID,id) end
     end
 end
-local function isBindOnPickup(r, perfCounters, bucketKey)
+local function getItemInfoCached(id, passCache)
+    if passCache then
+        local cached=passCache[id]
+        if cached==false then return nil end
+        if cached then return cached end
+    end
+    local ok,itemName,_,_,_,_,itemType,itemSubType,_,equipLoc,_,_,classID,_,bindType=getItemInfo(id)
+    if ok and (safeText(itemName,1,160) or type(bindType)=='number') then
+        local info={itemName,itemType,itemSubType,equipLoc,classID,bindType}
+        if passCache then passCache[id]=info end
+        return info
+    end
+    if passCache then passCache[id]=false end
+    requestItemData(id)
+    return nil
+end
+isBindOnPickup=function(r, perfCounters, bucketKey, passCache)
     local id=r and r.item or 0
     if id<=0 then return false end
     local cached=bopCache[id]
     if cached~=nil then return cached end
-    local ok,_,_,_,_,_,_,_,_,_,_,_,_,_,bindType=getItemInfo(id)
-    if ok and type(bindType)=='number' then
+    local info=getItemInfoCached(id, passCache)
+    local bindType=info and info[6]
+    if type(bindType)=='number' then
         cached=bindType==1
         bopCache[id]=cached
         return cached
@@ -1040,7 +1099,7 @@ local function isBindOnPickup(r, perfCounters, bucketKey)
         buckets[bucketKey]=true
     end
     if perfCounters then perfCounters.unknownItemData=perfCounters.unknownItemData+1 end
-    requestItemData(id)
+    if not passCache then requestItemData(id) end
     return false
 end
 local RECIPE_TYPE_LABELS={
@@ -1097,28 +1156,25 @@ local function classifyItemBySubType(itemType, itemSubType, classID)
         or sub:find('leather',1,true) or sub:find('кож',1,true) or sub:find('herb',1,true) or sub:find('трав',1,true) then return 'reagent' end
     return 'other'
 end
-local function classifyRecipe(r)
+classifyRecipe=function(r, passCache)
     if type(r)~='table' then return 'other' end
-    local cacheKey=(r.profession or 0)..'\001'..(r.recipe or 0)..'\001'..(r.item or 0)
-    local cached=typeCache[cacheKey]
+    local id=r.item or 0
+    if id<=0 then return 'other' end
+    local cached=typeCache[id]
     if cached then return cached end
-    if (r.item or 0)<=0 then
-        typeCache[cacheKey]='other'
-        return 'other'
-    end
-    local ok,itemName,_,_,_,_,itemType,itemSubType,_,equipLoc,_,_,classID=getItemInfo(r.item)
-    if ok and safeText(itemName,1,160) then
-        local cat=(equipLoc and EQUIP_LOC_TYPES[equipLoc]) or classifyItemBySubType(itemType,itemSubType,classID)
-        typeCache[cacheKey]=cat
+    local info=getItemInfoCached(id, passCache)
+    if info and safeText(info[1],1,160) then
+        local cat=(info[4] and EQUIP_LOC_TYPES[info[4]]) or classifyItemBySubType(info[2],info[3],info[5])
+        typeCache[id]=cat
         return cat
     end
-    requestItemData(r.item)
+    if not passCache then requestItemData(id) end
     return 'other'
 end
 local function typeContextKey()
     return (professionContext or 0)..'\001'..(viewOwner or '')..'\001'..(selectRecipe and pickerProfession or -1)
 end
-local function buildAvailableTypesResult(present)
+buildAvailableTypesResult=function(present)
     local list,set={'all'},{all=true}
     for _,key in ipairs(RECIPE_TYPE_ORDER) do
         if present[key] then list[#list+1]=key; set[key]=true end
@@ -1158,29 +1214,45 @@ local function ensureAvailableTypes()
         availableTypeCache={rev=indexRevision,itemRev=itemDataRevision,key=contextKey,list=list,set=set}
         return list, set, true
     end
-    if typeScanJob and typeScanJob.rev==indexRevision and typeScanJob.key==contextKey then
-        return {'all'}, {all=true}, false
-    end
-    local job={rev=indexRevision,itemRev=itemDataRevision,key=contextKey}
-    typeScanJob=job
-    local present={}
-    scanCachedRecords(function(owner,r)
-        if not targetOwner or owner==targetOwner then
-            if validRecord(r) and (not targetProf or r.profession==targetProf)
-                and (not targetSelect or ((targetPicker==0 or r.profession==targetPicker) and orders and orders:SupportsProfession(r.profession)))
-                and not isBindOnPickup(r) then
-                local cat=classifyRecipe(r)
-                present[cat]=true
-                if cat:sub(1,6)=='armor:' then present.armor=true end
+    if not targetOwner and not targetProf and (not targetSelect or targetPicker==0) and globalTypeCache.rev==indexRevision then
+        local src=targetSelect and globalTypeCache.order or globalTypeCache.all
+        if src then
+            local list,set=buildAvailableTypesResult(src)
+            if globalTypeCache.itemRev==itemDataRevision then
+                typeScanJob=nil
+                availableTypeCache={rev=indexRevision,itemRev=itemDataRevision,key=contextKey,list=list,set=set}
+                return list, set, true
+            elseif availableTypeCache.rev~=indexRevision or availableTypeCache.key~=contextKey then
+                availableTypeCache={rev=indexRevision,itemRev=globalTypeCache.itemRev,key=contextKey,list=list,set=set}
             end
         end
-    end,function()
-        if typeScanJob~=job then return end
-        typeScanJob=nil
-        local list,set=buildAvailableTypesResult(present)
-        availableTypeCache={rev=job.rev,itemRev=itemDataRevision,key=job.key,list=list,set=set}
-        changed('typeScan')
-    end,function() return typeScanJob==job end)
+    end
+    local hasSameRevCache=availableTypeCache.rev==indexRevision and availableTypeCache.key==contextKey
+    if not (typeScanJob and typeScanJob.rev==indexRevision and typeScanJob.key==contextKey) then
+        local job={rev=indexRevision,itemRev=itemDataRevision,key=contextKey}
+        typeScanJob=job
+        local present={}
+        scanCachedRecords(function(owner,r)
+            if not targetOwner or owner==targetOwner then
+                if validRecord(r) and (not targetProf or r.profession==targetProf)
+                    and (not targetSelect or ((targetPicker==0 or r.profession==targetPicker) and orders and orders:SupportsProfession(r.profession)))
+                    and not isBindOnPickup(r) then
+                    local cat=classifyRecipe(r)
+                    present[cat]=true
+                    if cat:sub(1,6)=='armor:' then present.armor=true end
+                end
+            end
+        end,function()
+            if typeScanJob~=job then return end
+            typeScanJob=nil
+            local list,set=buildAvailableTypesResult(present)
+            availableTypeCache={rev=job.rev,itemRev=job.itemRev,key=job.key,list=list,set=set}
+            changed('typeScan')
+        end,function() return typeScanJob==job end)
+    end
+    if hasSameRevCache then
+        return availableTypeCache.list, availableTypeCache.set, true
+    end
     return {'all'}, {all=true}, false
 end
 local function recipeIcon(r)
@@ -1612,6 +1684,7 @@ local function renderBody()
         local checkType=showTypeFilter and selectedType~='all'
         local isSelect=not not selectRecipe
         local orders=isSelect and OldKraken.WorkshopOrders or nil
+        local passCache={}
         for _,entry in pairs(resultSet) do
             if perf then filterScanned=filterScanned+1 end
             local owner,r=entry.owner,entry.record
@@ -1621,9 +1694,9 @@ local function renderBody()
                 and (not professionContext or r.profession==professionContext)
                 and (not isSelect or (orders and owner~=identity and (pickerProfession==0 or r.profession==pickerProfession) and orders:SupportsProfession(r.profession)))
                 and (not filterRecipeId or r.recipe==filterRecipeId)
-                and validRecord(r)
-                and not isBindOnPickup(r)
-                and (not checkType or matchesRecipeType(classifyRecipe(r),selectedType))
+                and integer(r.recipe,1,100000000) and integer(r.item,0,100000000) and professionNames[r.profession] and type(r.seen)=='number'
+                and not isBindOnPickup(r, nil, nil, passCache)
+                and (not checkType or matchesRecipeType(classifyRecipe(r, passCache),selectedType))
                 and (not filterTerm or matchesFilterTerm(r,filterTerm)) then
                 if byRecipe then
                     local id=r.recipe; local old=grouped[id]
@@ -2544,23 +2617,55 @@ function Recipes:Choose(callback,profession)
     frame:Raise(); render()
 end
 function Recipes:FindMasters(itemID,recipeID,profession)
-    local found={}
     if not integer(itemID,0,100000000) or not integer(recipeID,0,100000000) or (itemID==0 and recipeID==0) then return {} end
+    local stale=indexedRevision~=indexRevision
+    local perf=OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function'
+    if itemID>0 and stale then
+        if perf then OldKraken:PerfRecord('wk.recipes.findMasters.stale', 0) end
+        ensureRecipeIndex()
+    end
+    local cacheReady=indexedRevision==indexRevision
+    local cacheKey=cacheReady and (itemID..'\001'..recipeID..'\001'..(profession or 0)) or nil
+    if cacheReady then
+        if findMastersCache.rev~=indexedRevision then
+            findMastersCache={rev=indexedRevision,entries={}}
+        else
+            local cached=findMastersCache.entries[cacheKey]
+            if cached then
+                local copy={}
+                for i=1,#cached do
+                    local m=cached[i]
+                    copy[i]={name=m.name,seen=m.seen}
+                end
+                return copy
+            end
+        end
+    end
+    local found={}
     if recipeID>0 then
-        for name,records in pairs(people) do
-            local r=type(records)=='table' and records[recipeID]
-            if safeText(name,1,128) and validRecord(r) and (not profession or r.profession==profession) then
-                found[name]=math.max(found[name] or 0,r.seen)
+        if indexedRevision>0 then
+            local byProf=recipeProfessionIndex[recipeID]
+            if profession then
+                for name,seen in pairs((byProf and byProf[profession]) or {}) do
+                    if safeText(name,1,128) then found[name]=math.max(found[name] or 0,seen) end
+                end
+            else
+                for _,profOwners in pairs(byProf or {}) do
+                    for name,seen in pairs(profOwners) do
+                        if safeText(name,1,128) then found[name]=math.max(found[name] or 0,seen) end
+                    end
+                end
+            end
+        else
+            for name,records in pairs(people) do
+                local r=type(records)=='table' and records[recipeID]
+                if safeText(name,1,128) and validRecord(r) and (not profession or r.profession==profession) then
+                    found[name]=math.max(found[name] or 0,r.seen)
+                end
             end
         end
     end
     if itemID>0 then
-        local stale=indexedRevision~=indexRevision
-        local perf=OldKraken.perfEnabled and type(OldKraken.PerfRecord)=='function'
-        if stale then
-            if perf then OldKraken:PerfRecord('wk.recipes.findMasters.stale', 0) end
-            ensureRecipeIndex()
-        end
         if indexedRevision==indexRevision or indexedRevision>0 then
             local owners=not profession and itemIndex[itemID] or (itemProfessionIndex[itemID] and itemProfessionIndex[itemID][profession])
             for name,seen in pairs(owners or {}) do
@@ -2585,7 +2690,17 @@ function Recipes:FindMasters(itemID,recipeID,profession)
         end
     end
     local out={}; for name,seen in pairs(found) do out[#out+1]={name=name,seen=seen} end
-    table.sort(out,function(a,b) return a.name<b.name end); return out
+    table.sort(out,function(a,b) return a.name<b.name end)
+    if cacheReady then
+        findMastersCache.entries[cacheKey]=out
+        local copy={}
+        for i=1,#out do
+            local m=out[i]
+            copy[i]={name=m.name,seen=m.seen}
+        end
+        return copy
+    end
+    return out
 end
 function Recipes:Knows(itemID,recipeID)
     if not active or not identity or not integer(itemID,0,100000000) or not integer(recipeID,0,100000000) or (itemID==0 and recipeID==0) then return false end

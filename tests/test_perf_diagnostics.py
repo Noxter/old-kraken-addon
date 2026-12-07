@@ -2432,7 +2432,7 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         flushTimers()
         assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'all-recipes fast-path must round-robin professions instead of starving Blacksmithing weapons')
 
-        -- 10. itemDataRevision bump mid-typeScanJob must NOT cancel and restart typeScanJob
+        -- 10. globalTypeCache skips redundant typeScanJob on Show(true), and viewOwner typeScanJob does not restart on itemDataRevision
         OldKraken.WorkshopRecipes:ShowProfession(164)
         flushTimers()
         local itemFrame
@@ -2441,14 +2441,19 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         end
         assert(itemFrame, 'itemFrame must exist')
         OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:Show(true)
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.chg.typeScan'] == nil,
+            'Show(true) must reuse globalTypeCache without spawning redundant typeScanJob')
+
         local afterCalls = 0
         local origAfter = C_Timer.After
         C_Timer.After = function(delay, fn)
             afterCalls = afterCalls + 1
             return origAfter(delay, fn)
         end
-        OldKraken.WorkshopRecipes:Show(true)
-        -- Simulate GET_ITEM_INFO_RECEIVED firing mid-typeScanJob (88003 is a known item)
+        OldKraken.WorkshopRecipes:RestoreView({ tab = 'recipes', owner = 'Smith One', results = {}, query = '', offset = 0 })
+        -- Simulate GET_ITEM_INFO_RECEIVED firing mid-typeScanJob
         itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 88003, true)
         local callsAfterEvent = afterCalls
         choices = {}
@@ -2457,7 +2462,97 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         C_Timer.After = origAfter
         flushTimers()
         assert(OldKraken.perfStats['wk.recipes.chg.typeScan'] and OldKraken.perfStats['wk.recipes.chg.typeScan'].calls == 1,
-            'typeScanJob must complete in a single pass without restarting on itemDataRevision')
+            'viewOwner typeScanJob must complete in a single pass without restarting on itemDataRevision')
+
+        -- 11. FindMasters shallow copy & cache invalidation
+        local m1 = OldKraken.WorkshopRecipes:FindMasters(88003, 20001, 164)
+        assert(#m1 >= 1)
+        local origFirst = m1[1].name
+        table.sort(m1, function(a, b) return a.name > b.name end)
+        m1[1].name = 'CORRUPTED'
+        local m2 = OldKraken.WorkshopRecipes:FindMasters(88003, 20001, 164)
+        assert(m2[1].name == origFirst, 'findMastersCache must return isolated shallow copies')
+
+        -- 12. Shared per-pass cache avoids repeated GetItemInfo for uncached item across BoP + classify + multiple crafters
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Mystery One', {
+            { recipe = 50001, item = 99988, profession = 164, seen = 1700000001, name = 'Mystery Blade', product = 'Mystery Blade' },
+        }, false, true))
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Mystery Two', {
+            { recipe = 50001, item = 99988, profession = 164, seen = 1700000002, name = 'Mystery Blade', product = 'Mystery Blade' },
+        }, false, true))
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Mystery Three', {
+            { recipe = 50001, item = 99988, profession = 164, seen = 1700000003, name = 'Mystery Blade', product = 'Mystery Blade' },
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show(true)
+        flushTimers()
+        local get99988 = 0
+        local origGetInfo = C_Item.GetItemInfo
+        C_Item.GetItemInfo = function(id)
+            if id == 99988 then get99988 = get99988 + 1 end
+            return origGetInfo(id)
+        end
+        GetItemInfo = C_Item.GetItemInfo
+        choices = {}
+        dd.dropdown(dd, 1)
+        local armorOpt
+        for _, o in ipairs(choices) do if o.value == 'armor' then armorOpt = o; break end end
+        assert(armorOpt)
+        get99988 = 0
+        armorOpt.func()
+        flushTimers()
+        assert(get99988 == 1, 'render.filter must query GetItemInfo at most once per pass for uncached item 99988, got ' .. tostring(get99988))
+
+        -- 13. Unknown item 99988 must NOT be permanently cached as other; itemDataRevision refresh must not flash Завантаження...
+        C_Item.GetItemInfo = function(id)
+            if id == 99988 then
+                return 'Mystery Blade', 'link', 2, 1, 0, 'Weapon', 'One-Handed Swords', 1, 'INVTYPE_WEAPON', 1, 0, 2, 7, 0
+            end
+            return origGetInfo(id)
+        end
+        GetItemInfo = C_Item.GetItemInfo
+        choices = {}; dd.dropdown(dd, 1); choices[1].func(); flushTimers()
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 99988, true)
+        choices = {}; dd.dropdown(dd, 1)
+        local sawLoading = false
+        for _, o in ipairs(choices) do if o.text == 'Завантаження…' then sawLoading = true end end
+        assert(not sawLoading, 'itemDataRevision refresh on same contextKey must keep cached types instead of flashing Завантаження…')
+        flushTimers()
+        rv.query:SetText('Mystery Blade')
+        rv.query.scripts.OnTextChanged(rv.query, true)
+        flushTimers()
+        choices = {}; dd.dropdown(dd, 1)
+        local weaponOpt2
+        for _, o in ipairs(choices) do if o.value == 'weapon' then weaponOpt2 = o; break end end
+        assert(weaponOpt2)
+        weaponOpt2.func()
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'resolved weapon 99988 must match weapon filter')
+
+        -- 14. Unfiltered all-recipes fast-path includes distinct recipes first so high-crafter-count recipes cannot crowd out rare types
+        -- Add 5,500 duplicate-crafter entries for a single potion recipe in Alchemy (171), plus 1 distinct weapon recipe in 171/164
+        for ownerIdx = 1, 55 do
+            local batch = {}
+            for rIdx = 1, 100 do
+                local rid = 60000 + rIdx
+                batch[rIdx] = { recipe = rid, item = 88001, profession = 171, seen = 1700000200, name = 'Common Alch ' .. rIdx, product = 'Iron Plate' }
+            end
+            assert(OldKraken.WorkshopRecipes:ImportSnapshot('AlchDup' .. ownerIdx, batch, false, true))
+        end
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('RareFlask', {
+            { recipe = 69999, item = 99988, profession = 171, seen = 1700000200, name = 'Rare Sword', product = 'Mystery Blade' },
+        }, false, true))
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show(true)
+        flushTimers()
+        choices = {}; dd.dropdown(dd, 1)
+        local weaponOpt3
+        for _, o in ipairs(choices) do if o.value == 'weapon' then weaponOpt3 = o; break end end
+        assert(weaponOpt3)
+        weaponOpt3.func()
+        flushTimers()
+        assert(rv.count:GetText():find('Rare', 1, true) or rv.count:GetText():find('Знайдено: 4 ', 1, true),
+            'all-recipes fast-path must include distinct rare recipe 69999 despite 5500 duplicate crafter entries')
     ''')
 
 
