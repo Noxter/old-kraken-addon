@@ -675,6 +675,65 @@ GetItemInfo = nil
 OldKraken.ItemLinkLocale = nil
 OldKraken.DB.settings.localizeItemLinks = true
 
+-- Quest async refresh, negative QUEST_DATA_LOAD_RESULT, and item/quest numeric ID isolation in GuildChat
+local quest19040Cached = false
+local item19040Cached = false
+GetItemInfo = function(id)
+    if id == 19040 and item19040Cached then return 'Localized Item 19040' end
+    return nil
+end
+C_QuestLog = {
+    GetTitleForQuestID = function(id)
+        if id == 19040 and quest19040Cached then return 'Localized Quest 19040' end
+        return nil
+    end,
+}
+OldKraken.ItemLinkLocale = {
+    LocalizeMessage = function(_, msg, noReq)
+        assert(noReq == true, 'GuildChat must pass noRequest=true')
+        local out = msg
+        if item19040Cached then out = string.gsub(out, '%[Orig Item 19040%]', '[Localized Item 19040]') end
+        if quest19040Cached then out = string.gsub(out, '%[Orig Quest 19040%]', '[Localized Quest 19040]') end
+        out = string.gsub(out, '%[Orig Spell%]', '[Localized Spell]')
+        out = string.gsub(out, '%[Orig Enchant%]', '[Localized Enchant]')
+        if out ~= msg then return out, nil end
+        return nil, nil
+    end
+}
+assert(chatEventFrame._events.QUEST_DATA_LOAD_RESULT == true, 'GuildChat eventFrame must register QUEST_DATA_LOAD_RESULT')
+chat:RecordMessage('Mixed: |Hitem:19040:0:0:0|h[Orig Item 19040]|h |Hquest:19040:0|h[Orig Quest 19040]|h |Hspell:133:0|h[Orig Spell]|h |Henchant:1229432|h[Orig Enchant]|h', 'Smetna')
+assert(string.find(feed._messages[#feed._messages], 'Localized Spell', 1, true) ~= nil, 'Spell link localized immediately in GuildChat')
+assert(string.find(feed._messages[#feed._messages], 'Localized Enchant', 1, true) ~= nil, 'Enchant link localized immediately in GuildChat')
+
+-- Item event with same numeric ID 19040 must not clear pending quest:19040
+local clearBeforeItem = feed._clearCount
+item19040Cached = true
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'GET_ITEM_INFO_RECEIVED', 19040, true)
+assert(feed._clearCount == clearBeforeItem + 1, 'Item 19040 event re-renders item')
+assert(string.find(feed._messages[#feed._messages], 'Localized Item 19040', 1, true) ~= nil)
+assert(string.find(feed._messages[#feed._messages], 'Orig Quest 19040', 1, true) ~= nil)
+
+-- Quest positive event refreshes quest:19040
+quest19040Cached = true
+local clearBeforeQuest = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'QUEST_DATA_LOAD_RESULT', 19040, true)
+assert(feed._clearCount == clearBeforeQuest + 1, 'Quest 19040 event re-renders quest')
+assert(string.find(feed._messages[#feed._messages], 'Localized Quest 19040', 1, true) ~= nil)
+
+-- Negative QUEST_DATA_LOAD_RESULT clears pending without re-render
+quest19040Cached = false
+chat:RecordMessage('FailedQuest: |Hquest:19041:0|h[Orig Quest 19041]|h', 'Smetna')
+local clearBeforeNeg = feed._clearCount
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'QUEST_DATA_LOAD_RESULT', 19041, false)
+assert(feed._clearCount == clearBeforeNeg, 'Negative QUEST_DATA_LOAD_RESULT must not trigger re-render')
+chatEventFrame._scripts.OnEvent(chatEventFrame, 'QUEST_DATA_LOAD_RESULT', 19041, true)
+assert(feed._clearCount == clearBeforeNeg, 'Cleared pending quest must not trigger late re-render')
+
+GetItemInfo = nil
+C_QuestLog = nil
+OldKraken.ItemLinkLocale = nil
+OldKraken.DB.settings.localizeItemLinks = true
+
 -- ChatLayoutSwitcher hooks both searchBox and compose on page creation
 local hookedBoxes = {}
 OldKraken.ChatLayoutSwitcher = { HookEditBox = function(_, box) table.insert(hookedBoxes, box) end }

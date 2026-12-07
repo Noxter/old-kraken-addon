@@ -88,6 +88,22 @@ local function isItemCached(id)
     return isUsableString(name)
 end
 
+local function isQuestCached(id)
+    if type(C_QuestLog) ~= 'table' or type(C_QuestLog.GetTitleForQuestID) ~= 'function' then
+        return false
+    end
+    local ok, title = pcall(C_QuestLog.GetTitleForQuestID, id)
+    if not ok then return false end
+    return isUsableString(title)
+end
+
+local function hasSupportedLink(text)
+    return string.find(text, '|Hitem:', 1, true) ~= nil
+        or string.find(text, '|Hspell:', 1, true) ~= nil
+        or string.find(text, '|Henchant:', 1, true) ~= nil
+        or string.find(text, '|Hquest:', 1, true) ~= nil
+end
+
 local function isItemLinkLocalizationEnabled()
     local db = OldKraken and OldKraken.DB
     local settings = type(db) == 'table' and db.settings
@@ -98,20 +114,28 @@ local function localizeLinks(text, trackPending)
     if not isUsableString(text) then return '' end
     if not isItemLinkLocalizationEnabled() then return text end
     local loc = OldKraken.ItemLinkLocale
-    if loc and type(loc.LocalizeMessage) == 'function' and string.find(text, '|Hitem:', 1, true) then
+    if loc and type(loc.LocalizeMessage) == 'function' and hasSupportedLink(text) then
         local out, unresolved = loc:LocalizeMessage(text, true)
         if trackPending then
             if type(unresolved) == 'table' then
                 pendingItemIds = pendingItemIds or {}
-                for itemId in pairs(unresolved) do
-                    pendingItemIds[itemId] = true
+                for _, pendingKey in pairs(unresolved) do
+                    pendingItemIds[pendingKey] = true
                 end
             else
-                for itemIdStr in string.gmatch(out or text, '|Hitem:(%d+)') do
+                local target = out or text
+                for itemIdStr in string.gmatch(target, '|Hitem:(%d+)') do
                     local id = tonumber(itemIdStr)
                     if id and not isItemCached(id) then
                         pendingItemIds = pendingItemIds or {}
-                        pendingItemIds[id] = true
+                        pendingItemIds['item:' .. id] = true
+                    end
+                end
+                for questIdStr in string.gmatch(target, '|Hquest:(%d+)') do
+                    local id = tonumber(questIdStr)
+                    if id and not isQuestCached(id) then
+                        pendingItemIds = pendingItemIds or {}
+                        pendingItemIds['quest:' .. id] = true
                     end
                 end
             end
@@ -931,6 +955,7 @@ local eventFrame = CreateFrame('Frame')
 pcall(eventFrame.RegisterEvent, eventFrame, 'CHAT_MSG_GUILD')
 pcall(eventFrame.RegisterEvent, eventFrame, 'GUILD_ROSTER_UPDATE')
 pcall(eventFrame.RegisterEvent, eventFrame, 'GET_ITEM_INFO_RECEIVED')
+pcall(eventFrame.RegisterEvent, eventFrame, 'QUEST_DATA_LOAD_RESULT')
 eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _, _, _, _, guid)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event == 'CHAT_MSG_GUILD' then
@@ -941,26 +966,29 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
         if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
             updateOnlineCount()
         end
-    elseif event == 'GET_ITEM_INFO_RECEIVED' then
-        local itemId = tonumber(arg1)
-        if itemId and pendingItemIds and pendingItemIds[itemId] then
-            pendingItemIds[itemId] = nil
-            if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
-                if not itemRefreshPending and type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
-                    itemRefreshPending = true
-                    C_Timer.After(0.05, function()
-                        itemRefreshPending = false
-                        if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
-                            renderMessages()
-                        else
-                            pageState.dirty = true
-                        end
-                    end)
-                elseif not itemRefreshPending then
-                    renderMessages()
+    elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'QUEST_DATA_LOAD_RESULT' then
+        local id = tonumber(arg1)
+        local key = id and ((event == 'QUEST_DATA_LOAD_RESULT' and 'quest:' or 'item:') .. id)
+        if key and pendingItemIds and pendingItemIds[key] then
+            pendingItemIds[key] = nil
+            if arg2 ~= false then
+                if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
+                    if not itemRefreshPending and type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+                        itemRefreshPending = true
+                        C_Timer.After(0.05, function()
+                            itemRefreshPending = false
+                            if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
+                                renderMessages()
+                            else
+                                pageState.dirty = true
+                            end
+                        end)
+                    elseif not itemRefreshPending then
+                        renderMessages()
+                    end
+                else
+                    pageState.dirty = true
                 end
-            else
-                pageState.dirty = true
             end
         end
     end
