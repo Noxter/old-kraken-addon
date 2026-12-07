@@ -2410,6 +2410,27 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         OldKraken.WorkshopRecipes:RestoreView(capturedExact)
         flushTimers()
         assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'RestoreView must restore exactMasterQuery result set instead of general recipes')
+
+        -- 9. Unfiltered all-recipes fast-path round-robins across professions so 5000+ recipes in one prof cannot starve others
+        for chunk = 1, 3 do
+            local bulkTailor = {}
+            for i = 1, 2000 do
+                local rid = 40000 + (chunk - 1) * 2000 + i
+                bulkTailor[i] = { recipe = rid, item = 99000 + rid, profession = 197, seen = 1700000100, name = 'Tailor Bulk ' .. rid, product = 'Tailor Cloth' }
+            end
+            assert(OldKraken.WorkshopRecipes:ImportSnapshot('Tailor ' .. chunk, bulkTailor, false, true))
+        end
+        flushTimers()
+        OldKraken.WorkshopRecipes:Show(true)
+        flushTimers()
+        choices = {}
+        dd.dropdown(dd, 1)
+        local weaponOpt = nil
+        for _, o in ipairs(choices) do if o.value == 'weapon' then weaponOpt = o; break end end
+        assert(weaponOpt, 'weapon type filter option must be available')
+        weaponOpt.func()
+        flushTimers()
+        assert(rv.count:GetText():find('Знайдено: 3 ', 1, true), 'all-recipes fast-path must round-robin professions instead of starving Blacksmithing weapons')
     ''')
 
 

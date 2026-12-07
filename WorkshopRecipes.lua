@@ -594,20 +594,23 @@ local function addCached(query,filter,professionFilter)
         searchJob=nil
         resultSetRevision=indexedRevision
         resultSetDirty=(indexedRevision~=indexRevision)
+        local function addEntry(entry)
+            if found>=limit then return true end
+            local name,r=entry.owner,entry.record
+            resolveProduct(r)
+            if validRecord(r) and (not professionFilter or professionFilter==0 or r.profession==professionFilter)
+                and (not hasFilter or (filterRecipeId and r.recipe==filterRecipeId or (filterTerm and matchesFilterTerm(r,filterTerm))))
+                and (not selectRecipe or (orders and orders:SupportsProfession(r.profession))) then
+                local key=name..'\001'..r.recipe
+                if not resultSet[key] then found=found+1 end
+                resultSet[key]=entry
+            end
+            return found>=limit
+        end
         local function addEntries(entries)
             if not entries then return false end
             for i=1,#entries do
-                if found>=limit then return true end
-                local entry=entries[i]
-                local name,r=entry.owner,entry.record
-                resolveProduct(r)
-                if validRecord(r) and (not professionFilter or professionFilter==0 or r.profession==professionFilter)
-                    and (not hasFilter or (filterRecipeId and r.recipe==filterRecipeId or (filterTerm and matchesFilterTerm(r,filterTerm))))
-                    and (not selectRecipe or (orders and orders:SupportsProfession(r.profession))) then
-                    local key=name..'\001'..r.recipe
-                    if not resultSet[key] then found=found+1 end
-                    resultSet[key]=entry
-                end
+                if addEntry(entries[i]) then return true end
             end
             return false
         end
@@ -618,10 +621,24 @@ local function addCached(query,filter,professionFilter)
         elseif professionFilter and professionFilter~=0 then
             addEntries(professionIndex[professionFilter])
         else
+            local lists={}
             for prof,entries in pairs(professionIndex) do
-                if not selectRecipe or (orders and orders:SupportsProfession(prof)) then
-                    if addEntries(entries) then break end
+                if (not selectRecipe or (orders and orders:SupportsProfession(prof))) and #entries>0 then
+                    lists[#lists+1]=entries
                 end
+            end
+            local idx=1
+            while found<limit do
+                local any=false
+                for p=1,#lists do
+                    local entry=lists[p][idx]
+                    if entry then
+                        any=true
+                        if addEntry(entry) then break end
+                    end
+                end
+                if not any or found>=limit then break end
+                idx=idx+1
             end
         end
         return
