@@ -2643,7 +2643,7 @@ function Recipes:FindMasters(itemID,recipeID,profession)
     end
     local found={}
     if recipeID>0 then
-        if indexedRevision>0 then
+        if indexedRevision==indexRevision then
             local byProf=recipeProfessionIndex[recipeID]
             if profession then
                 for name,seen in pairs((byProf and byProf[profession]) or {}) do

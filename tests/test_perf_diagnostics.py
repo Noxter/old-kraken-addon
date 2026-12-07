@@ -2472,6 +2472,22 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         m1[1].name = 'CORRUPTED'
         local m2 = OldKraken.WorkshopRecipes:FindMasters(88003, 20001, 164)
         assert(m2[1].name == origFirst, 'findMastersCache must return isolated shallow copies')
+        -- Stale index (before flushTimers): newly added and deleted masters for recipeID must reflect current people
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Four', {
+            { recipe = 20001, item = 88003, profession = 164, seen = 1700000080, name = 'Smith Sword', product = 'BS Sword' },
+        }, false, true))
+        local mAdded = OldKraken.WorkshopRecipes:FindMasters(0, 20001, 164)
+        local sawFour = false
+        for _, m in ipairs(mAdded) do if m.name == 'Smith Four' then sawFour = true end end
+        assert(sawFour, 'FindMasters with stale index must fall back to people and include newly added master')
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Four', {
+            { recipe = 20001, item = 88003, profession = 164, seen = 1700000090, name = 'Smith Sword', product = 'BS Sword', deleted = true },
+        }, false, true))
+        local mDeleted = OldKraken.WorkshopRecipes:FindMasters(0, 20001, 164)
+        local stillFour = false
+        for _, m in ipairs(mDeleted) do if m.name == 'Smith Four' then stillFour = true end end
+        assert(not stillFour, 'FindMasters with stale index must fall back to people and exclude deleted master')
+        flushTimers()
 
         -- 12. Shared per-pass cache avoids repeated GetItemInfo for uncached item across BoP + classify + multiple crafters
         assert(OldKraken.WorkshopRecipes:ImportSnapshot('Mystery One', {
