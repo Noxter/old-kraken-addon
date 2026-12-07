@@ -2034,14 +2034,13 @@ def test_workshop_recipes_masters_counts_diagnostics():
     c_on = make_client('Alice', embedded=True)
     setup_fixture(c_on)
     c_on.execute('''
+        local timers = {}
+        C_Timer.After = function(_, fn) timers[#timers + 1] = fn end
         OldKraken.perfEnabled = true
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:Show()
-        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:SelectTab('masters')
-        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
-
         assert(OldKraken.perfStats['wk.recipes.masters.counts'] and OldKraken.perfStats['wk.recipes.masters.counts'].calls == 1)
         local miss = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
         local scanned = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
@@ -2049,6 +2048,7 @@ def test_workshop_recipes_masters_counts_diagnostics():
         assert(miss and miss.calls == 1 and miss.items == 2, 'expected 2 bucket cache misses (Carol missing bucket excluded), got ' .. tostring(miss and miss.items))
         assert(scanned and scanned.calls == 1 and scanned.items == 7, 'expected 7 raw scanned records (4 Alice + 3 Bob), got ' .. tostring(scanned and scanned.items))
         assert(unknown and unknown.calls == 1 and unknown.items == 3, 'expected 3 unknownItemData calls (Bob 9211/9212/9213), got ' .. tostring(unknown and unknown.items))
+        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
 
         -- Warm-cache re-render (toggle onlineOnly to miss mastersCache while masterRecipeCountCache stays warm)
         local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
@@ -2150,13 +2150,16 @@ def test_workshop_recipes_targeted_count_invalidation():
         end
 
         -- 1. Cold pass populates all 3 buckets and registers unknownBucketsByItem for 93003, 93004, 93005
+        local deferredTimers = {}
+        local origAfter = C_Timer.After
+        C_Timer.After = function(_, fn) deferredTimers[#deferredTimers + 1] = fn end
         OldKraken.WorkshopRecipes:Show()
-        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
         local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:SelectTab('masters')
-        while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
         assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 3)
+        C_Timer.After = origAfter
+        while #deferredTimers > 0 do local batch = deferredTimers; deferredTimers = {}; for _, fn in ipairs(batch) do fn() end end
         assert(clickMaster('Alice Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
         assert(clickMaster('Bob Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 3', 1, true))
         assert(clickMaster('Carol Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true))
@@ -2393,14 +2396,22 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         assert(rv.count:GetText():find('Знайдено: 1 ', 1, true), 'recipe:20002 query must match 1 record')
 
         -- 7. ensureRecipeIndex seeds masterRecipeCountCache so Masters view avoids bucketCacheMiss/rescan
-        OldKraken.WorkshopRecipes:RefreshPanel()
-        flushTimers()
-        OldKraken.perfStats = {}
+        scope.records['Dual Mon'] = { timestamp = 1700000000, list = { { id = 164, rank = 300, maximum = 300 } } }
+        scope.records['Smith Mon'] = { timestamp = 1700000000, list = { { id = 164, rank = 300, maximum = 300 } } }
+        OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
+            { recipe = 20010, item = 88002, profession = 164, seen = 1700000070, name = 'Smith Plate 7', product = 'BS Plate' }
+        }, false, true))
         OldKraken.WorkshopRecipes:ShowProfession(164)
+        flushTimers()
+        assert(_G.masterRecipeCountCache == nil, 'ensureRecipeIndex must not create global _G.masterRecipeCountCache')
+        OldKraken.perfStats = {}
         rv.masterTab.scripts.OnClick(rv.masterTab)
         flushTimers()
+        local countsStat = OldKraken.perfStats['wk.recipes.masters.counts']
         local missStat = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
         local scanStat = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
+        assert(countsStat and countsStat.calls == 1 and countsStat.items >= 2, 'expected at least 2 masters counted on Masters view')
         assert(missStat and missStat.items == 0, 'expected 0 bucketCacheMiss after ensureRecipeIndex, got ' .. tostring(missStat and missStat.items))
         assert(scanStat and scanStat.items == 0, 'expected 0 scanned items in masters.counts after ensureRecipeIndex, got ' .. tostring(scanStat and scanStat.items))
 
@@ -2948,6 +2959,192 @@ def test_perf_boot_once_and_startup_spans():
     )
 
 
+def test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local timers = {}
+        C_Timer.After = function(_, fn) timers[#timers + 1] = fn end
+        local function flushTimers()
+            local guard = 0
+            while #timers > 0 do
+                guard = guard + 1; assert(guard < 5000)
+                local batch = timers; timers = {}
+                for _, fn in ipairs(batch) do fn() end
+            end
+        end
+
+        local item94001Known = false
+        C_Item = C_Item or {}
+        local prevGetItemInfo = C_Item.GetItemInfo
+        GetItemInfo = nil
+        C_Item.GetItemInfo = function(id)
+            if id == 94000 then
+                return 'Known Craft', nil, 1, 1, 1, 'Trade Goods', 'Parts', 20, '', 134400, 0, 7, 0, 0
+            elseif id == 94001 then
+                if not item94001Known then return nil end
+                return 'Dirty BoP Craft', nil, 4, 1, 1, 'Armor', 'Plate', 1, 'INVTYPE_CHEST', 134400, 0, 4, 4, 1
+            elseif id == 94002 then
+                return 'Second Known Craft', nil, 1, 1, 1, 'Trade Goods', 'Parts', 20, '', 134400, 0, 7, 0, 0
+            end
+            return prevGetItemInfo and prevGetItemInfo(id) or nil
+        end
+
+        debugprofilestop = function() return 10 end
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, total = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.total = s.total + (elapsedMs or 0)
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+
+        GetNumGuildMembers = function() return 3 end
+        GetGuildRosterInfo = function(i)
+            if i == 1 then return 'Dual Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+            elseif i == 2 then return 'Empty Mon', 'Member', 2, 60, 'Warrior', '', '', '', true, 0, 'WARRIOR'
+            elseif i == 3 then return 'Dirty Mon', 'Member', 2, 60, 'Priest', '', '', '', true, 0, 'PRIEST'
+            end
+        end
+
+        local scope = OldKraken.DB.workshop.guilds['Realm\\001Guild']
+        scope.recipes['Dual Mon'] = {
+            [94101] = { recipe = 94101, item = 94000, profession = 164, seen = 1700000100, name = 'Known Recipe', product = 'Known Craft' },
+        }
+        scope.recipes['Empty Mon'] = {}
+        scope.recipes['Dirty Mon'] = {
+            [94102] = { recipe = 94102, item = 94001, profession = 164, seen = 1700000100, name = 'Unknown Recipe', product = '' },
+        }
+        scope.records['Dual Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+        scope.records['Empty Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+        scope.records['Dirty Mon'] = { timestamp = 1700000100, list = { { id = 164, rank = 300, maximum = 300 } } }
+        OldKraken:Fire('WORKSHOP_PROFESSIONS_CHANGED')
+
+        -- 1. Complete ensureRecipeIndex with unknown item 94001 at matching itemDataRevision
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+        assert(_G.masterRecipeCountCache == nil, 'completion callback must not create global _G.masterRecipeCountCache')
+
+        local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
+        local function clickMaster(name)
+            for _, row in ipairs(frames) do
+                if type(row.entry) == 'table' and row.entry.name == name and row:IsShown() and row.scripts and row.scripts.OnClick then
+                    row.scripts.OnClick(row)
+                    return true
+                end
+            end
+            return false
+        end
+
+        -- 2. First Masters render uses seeded file-local cache & complete=true fast path (0 misses, 0 scans)
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        flushTimers()
+        local counts1 = OldKraken.perfStats['wk.recipes.masters.counts']
+        local miss1 = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
+        local scan1 = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
+        assert(counts1 and counts1.calls == 1 and counts1.items == 3, 'all 3 masters must be counted')
+        assert(miss1 and miss1.items == 0, 'seeded cache + complete=true fast path must have 0 bucketCacheMiss, got ' .. tostring(miss1 and miss1.items))
+        assert(scan1 and scan1.items == 0, 'seeded cache + complete=true fast path must have 0 scanned items, got ' .. tostring(scan1 and scan1.items))
+        assert(clickMaster('Dual Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 1', 1, true))
+        assert(clickMaster('Empty Mon') and rv.detailInfo:GetText():find('Рецепти ще не синхронізовані', 1, true))
+        assert(clickMaster('Dirty Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 1', 1, true))
+
+        -- 3. Repeated lookup reuses cache without rescanning
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0)
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0)
+
+        -- 4. Positive dirty-bucket invalidation & rescan:
+        --    Resolve item 94001 as BoP and fire GET_ITEM_INFO_RECEIVED -> invalidates Dirty Mon bucket and sets dirty[key]=true
+        local itemFrame
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GET_ITEM_INFO_RECEIVED and f.scripts and f.scripts.OnEvent then
+                itemFrame = f
+                break
+            end
+        end
+        assert(itemFrame ~= nil, 'itemEvents frame must exist')
+        item94001Known = true
+        itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 94001, true)
+
+        -- First subsequent count lookup must run fallback rescan for Dirty Mon only and clear dirty
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        local missDirty = OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss']
+        local scanDirty = OldKraken.perfStats['wk.recipes.masters.counts.scanned']
+        assert(missDirty and missDirty.items == 1, 'dirty bucket must trigger 1 fallback rescan, got ' .. tostring(missDirty and missDirty.items))
+        assert(scanDirty and scanDirty.items == 1, 'dirty bucket rescan must scan Dirty Mon 1 record, got ' .. tostring(scanDirty and scanDirty.items))
+        assert(clickMaster('Dirty Mon') and rv.detailInfo:GetText():find('Рецепти ще не синхронізовані', 1, true),
+            'Dirty Mon count must update from 1 to 0 after BoP resolution')
+
+        -- Second subsequent lookup must reuse updated cache without rescanning
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0, 'cleared dirty bucket must hit warm cache on next lookup')
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.scanned'].items == 0)
+
+        -- 5. Cancelled/superseded indexJob must not publish stale counts
+        local indexChangedCount = 0
+        OldKraken:On('WORKSHOP_INDEX_CHANGED', function()
+            indexChangedCount = indexChangedCount + 1
+        end)
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Dual Mon', {
+            { recipe = 94103, item = 94002, profession = 164, seen = 1700000200, name = 'Second Recipe', product = 'Second Known Craft' }
+        }, false, true))
+        OldKraken.WorkshopRecipes:SelectTab('recipes')
+        assert(#timers > 0, 'new indexJob must be scheduled')
+        local staleTimers = timers
+        timers = {}
+        -- Cancel in-flight indexJob via guild switch (PLAYER_GUILD_UPDATE -> connect()) before completion
+        local origGetGuildInfo = GetGuildInfo
+        local guildFrames = {}
+        for _, f in ipairs(frames) do
+            if f.events and f.events.PLAYER_GUILD_UPDATE and f.scripts and f.scripts.OnEvent then
+                guildFrames[#guildFrames + 1] = f
+            end
+        end
+        assert(#guildFrames > 0, 'guild event frames must exist')
+        local function fireGuildUpdate()
+            for _, f in ipairs(guildFrames) do
+                f.scripts.OnEvent(f, 'PLAYER_GUILD_UPDATE')
+            end
+        end
+        GetGuildInfo = function() return 'Guild2' end
+        fireGuildUpdate()
+        GetGuildInfo = origGetGuildInfo
+        fireGuildUpdate()
+        OldKraken.WorkshopRecipes:Show()
+        assert(#timers > 0, 'replacement indexJob must be scheduled after guild switch')
+        -- Drain only cancelled job callbacks before the replacement job runs
+        local newTimers = timers
+        timers = staleTimers
+        indexChangedCount = 0
+        flushTimers()
+        assert(indexChangedCount == 0,
+            'cancelled indexJob must not fire WORKSHOP_INDEX_CHANGED, got ' .. tostring(indexChangedCount))
+        assert(_G.masterRecipeCountCache == nil, 'cancelled job must not create global _G.masterRecipeCountCache')
+        -- Now run only the replacement job callbacks and verify publication
+        timers = newTimers
+        flushTimers()
+        assert(indexChangedCount == 1,
+            'replacement indexJob must fire WORKSHOP_INDEX_CHANGED once, got ' .. tostring(indexChangedCount))
+        assert(_G.masterRecipeCountCache == nil, 'restarted job must not create global _G.masterRecipeCountCache')
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:SelectTab('masters')
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.masters.counts.bucketCacheMiss'].items == 0)
+        assert(clickMaster('Dual Mon') and rv.detailInfo:GetText():find('Збережено рецептів: 2', 1, true),
+            'superseded job must not overwrite updated count (expected 2 for Dual Mon)')
+
+        C_Item.GetItemInfo = prevGetItemInfo
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -2969,4 +3166,5 @@ if __name__ == '__main__':
     test_workshop_recipes_masters_counts_diagnostics()
     test_workshop_recipes_profession_index_fast_path_and_guards()
     test_perf_boot_once_and_startup_spans()
+    test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation()
     print('Perf diagnostics and codec/cache checks passed')
