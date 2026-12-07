@@ -778,6 +778,49 @@ local msg6 = levelFeed._messages[#levelFeed._messages]
 assert(msg6:find('|Hplayer:Noxter|h[Noxter]|h:', 1, true), 'level 61 must not be displayed')
 local entries6 = OldKraken.GuildChat:GetEntries()
 assert(entries6[#entries6].l == nil, 'level 61 must not be stored in history')
+
+-- Long guild messages (>255 UTF-8 bytes) split safely without breaking UTF-8 or WoW hyperlinks
+local sentCalls = {}
+local scheduledTimers = {}
+local origSendChat = SendChatMessage
+local origCTimer = C_Timer
+SendChatMessage = function(msg, chatType)
+    sentCalls[#sentCalls + 1] = {msg = msg, chatType = chatType}
+end
+C_Timer = {
+    After = function(delay, fn)
+        scheduledTimers[#scheduledTimers + 1] = {delay = delay, fn = fn}
+    end
+}
+local link = '|cff0070dd|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r'
+local cyr = string.rep('Привіт гільдія ', 20) -- > 400 UTF-8 bytes
+local longMsg = cyr .. link .. ' ' .. string.rep('тест ', 20)
+assert(OldKraken.GuildChat:SendMessage(longMsg), 'long message with hyperlink must succeed')
+assert(#sentCalls == 1, 'first chunk must be sent synchronously')
+assert(#scheduledTimers == 1 and scheduledTimers[1].delay == 0.15, 'remaining chunks must queue with 0.15s delay')
+local idx = 1
+while idx <= #scheduledTimers do
+    scheduledTimers[idx].fn()
+    idx = idx + 1
+end
+assert(#sentCalls >= 2, 'multiple chunks must be sent')
+local joined = ''
+for _, call in ipairs(sentCalls) do
+    assert(call.chatType == 'GUILD')
+    assert(#call.msg <= 255, 'each chunk must be <= 255 bytes, got ' .. #call.msg)
+    joined = joined .. ' ' .. call.msg
+end
+assert(joined:find(link, 1, true), 'hyperlink must remain intact across chunks')
+
+-- Oversized single hyperlink (>255 bytes) must fail closed before sending
+sentCalls = {}
+scheduledTimers = {}
+local hugeLink = '|cff0070dd|Hitem:19019::::::::60:::::|h[' .. string.rep('A', 240) .. ']|h|r'
+assert(not OldKraken.GuildChat:SendMessage(hugeLink), 'oversized atomic hyperlink must return false')
+assert(#sentCalls == 0, 'failed oversized hyperlink must not send anything')
+
+SendChatMessage = origSendChat
+C_Timer = origCTimer
 ''')
 
 print('GuildChat checks passed')

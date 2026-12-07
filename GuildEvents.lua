@@ -2354,7 +2354,7 @@ local function createWindow(parent)
 
     local scroll=CreateFrame('ScrollFrame','OldKrakenEventsDetailsScroll',f,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',f,'TOPLEFT',450+shift,embedded and -117 or -103); scroll:SetSize(detailsWidth-16,embedded and 432 or 320)
     f.detailsScroll = scroll
-    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {autoHide = false}) end
     f.detailsContent=CreateFrame('Frame',nil,scroll); f.detailsContent:SetSize(detailsWidth,250); scroll:SetScrollChild(f.detailsContent); f.signupRows={}
     f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth - 122); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
     f.duplicate=action(f.detailsContent,T('Дублювати'),detailsWidth-114,0,96,function() if selected and f.OpenDuplicate then f:OpenDuplicate(selected) end end,'primary',{rounded=true,height=24})

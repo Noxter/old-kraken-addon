@@ -419,4 +419,35 @@ list1:Hide()
 list1.scripts.OnHide(list1)
 assert(bd1:GetAlpha() == 0 and mbd1:GetAlpha() == 0.5, 'DropDownList1 alpha == 0 must be restored as 0')
 bd1:SetAlpha(0.75)
+
+-- ScrollBar autoHide hides when vertical scroll range <= 0.5 and shows when > 0.5
+local autoSb = CreateFrame('Slider', 'AutoScrollBar')
+autoSb:Show()
+local autoSf = CreateFrame('ScrollFrame', 'AutoScrollFrame')
+autoSf.ScrollBar = autoSb
+autoSf._range = 0
+autoSf.GetVerticalScrollRange = function(self) return self._range end
+autoSf.HookScript = function(self, name, fn)
+    self._hooks = self._hooks or {}
+    self._hooks[name] = fn
+end
+OldKraken.UIStyle.ScrollBar(autoSf)
+assert(not autoSb:IsShown(), 'ScrollBar must auto-hide when initial vertical range is 0')
+autoSf._range = 42
+autoSf._hooks.OnScrollRangeChanged(autoSf, 0, 42)
+assert(autoSb:IsShown(), 'ScrollBar must show when vertical range > 0.5')
+autoSf._hooks.OnScrollRangeChanged(autoSf, 0, 0)
+assert(not autoSb:IsShown(), 'ScrollBar must hide again when vertical range returns to 0')
+
+local manualSb = CreateFrame('Slider', 'ManualScrollBar')
+manualSb:Show()
+local manualSf = CreateFrame('ScrollFrame', 'ManualScrollFrame')
+manualSf.ScrollBar = manualSb
+manualSf.GetVerticalScrollRange = function() return 0 end
+manualSf.HookScript = function(self, name, fn)
+    self._hooks = self._hooks or {}
+    self._hooks[name] = fn
+end
+OldKraken.UIStyle.ScrollBar(manualSf, {autoHide = false})
+assert(manualSb:IsShown(), 'ScrollBar with autoHide=false must remain shown')
 ''')

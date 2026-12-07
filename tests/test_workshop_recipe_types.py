@@ -544,6 +544,31 @@ def test_stale_cache_during_context_switch():
         assert(hasPotion and not hasArmor, 'Alchemy must show potion and not armor after scan completes')
         assert(dd.text == '|cffe0b052Тип: Зілля|r')
         assert(recipesView.count.text:find('Знайдено: 206 ', 1, true))
+
+        -- Test E: emptyLabel on #list == 0 and silent ShowProfession cooldown suppression
+        OldKraken.WorkshopRecipes:Show(true)
+        drainTimers()
+        recipesView.query:SetText('zzz_nonexistent_recipe_xyz')
+        recipesView.query.scripts.OnEnterPressed(recipesView.query)
+        drainTimers()
+        assert(recipesView.emptyLabel and recipesView.emptyLabel:IsShown(), 'emptyLabel must be shown when #list == 0')
+        assert(recipesView.emptyLabel:GetText() == 'Рецептів не знайдено', 'emptyLabel must show no-recipes text when idle')
+        recipesView.query:SetText('')
+        recipesView.query.scripts.OnEnterPressed(recipesView.query)
+        drainTimers()
+        assert(not recipesView.emptyLabel:IsShown(), 'emptyLabel must hide when recipes are listed')
+
+        local printed = {}
+        local origPrint = print
+        print = function(msg) printed[#printed + 1] = tostring(msg) end
+        OldKraken.WorkshopRecipes:ShowProfession(171)
+        OldKraken.WorkshopRecipes:ShowProfession(164)
+        print = origPrint
+        local sawCooldownSpam = false
+        for _, line in ipairs(printed) do
+            if line:find('показано збережені результати', 1, true) then sawCooldownSpam = true end
+        end
+        assert(not sawCooldownSpam, 'automatic ShowProfession switches must not spam cooldown notice')
         C_Timer.After = origAfter
     ''')
 

@@ -1575,7 +1575,7 @@ local function createWindow(parent)
 
     -- Scrollable group list (left column: 554 x 400) + footer caption
     f.listScroll = CreateFrame('ScrollFrame', 'OldKrakenGroupListScroll', f, 'UIPanelScrollFrameTemplate')
-    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.listScroll) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.listScroll, {autoHide = false}) end
     f.listScroll:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -179)
     f.listScroll:SetSize(534, 400)
     f.listScroll:EnableMouseWheel(true)
@@ -1646,7 +1646,7 @@ local function createWindow(parent)
     f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 570, -179)
 
     f.detailsScroll = CreateFrame('ScrollFrame', 'OldKrakenGroupDetailsScroll', f, 'UIPanelScrollFrameTemplate')
-    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.detailsScroll) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.detailsScroll, {autoHide = false}) end
     if type(f.detailsScroll.SetFrameLevel) == 'function' then
         f.detailsScroll:SetFrameLevel(((type(f.detailPanel.GetFrameLevel) == 'function' and f.detailPanel:GetFrameLevel()) or 1) + 5)
     end

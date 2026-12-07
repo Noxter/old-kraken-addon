@@ -343,6 +343,116 @@ function GuildChat:ClearHistory()
     return true
 end
 
+local sendQueue = {}
+local sendTimerPending = false
+
+local function utf8SafeEnd(text, startPos, maxBytes)
+    local limit = startPos + maxBytes - 1
+    if limit >= #text then return #text end
+    local spacePos = nil
+    for i = limit, startPos, -1 do
+        local b = string.byte(text, i)
+        if b == 32 then
+            spacePos = i
+            break
+        end
+    end
+    if spacePos and spacePos > startPos then
+        return spacePos
+    end
+    local pos = limit
+    while pos > startPos do
+        local nextB = string.byte(text, pos + 1)
+        if not nextB or nextB < 128 or nextB >= 192 then
+            return pos
+        end
+        pos = pos - 1
+    end
+    return limit
+end
+
+local function findNextHyperlink(text, pos)
+    local s1, e1 = string.find(text, '|c%x%x%x%x%x%x%x%x|H.-|h.-|h|r', pos)
+    local s2, e2 = string.find(text, '|H.-|h.-|h|r', pos)
+    local s3, e3 = string.find(text, '|H.-|h.-|h', pos)
+    local bestS, bestE = nil, nil
+    for _, pair in ipairs({{s1, e1}, {s2, e2}, {s3, e3}}) do
+        if pair[1] and (not bestS or pair[1] < bestS or (pair[1] == bestS and pair[2] > bestE)) then
+            bestS, bestE = pair[1], pair[2]
+        end
+    end
+    return bestS, bestE
+end
+
+local function splitGuildMessage(text, maxBytes)
+    maxBytes = maxBytes or 255
+    if type(text) ~= 'string' or text == '' then return nil end
+    if #text <= maxBytes then return {text} end
+    local chunks = {}
+    local current = ''
+    local function pushCurrent()
+        local cleaned = string.gsub(current, '^%s*(.-)%s*$', '%1')
+        if cleaned ~= '' then chunks[#chunks + 1] = cleaned end
+        current = ''
+    end
+    local function appendPlain(segment)
+        local p = 1
+        while p <= #segment do
+            local avail = maxBytes - #current
+            if avail <= 0 then
+                pushCurrent()
+                avail = maxBytes
+            end
+            if #segment - p + 1 <= avail then
+                current = current .. string.sub(segment, p)
+                break
+            end
+            local cut = utf8SafeEnd(segment, p, avail)
+            local piece = string.sub(segment, p, cut)
+            if current ~= '' and cut == p + avail - 1 and not string.find(piece, '%s') then
+                pushCurrent()
+            else
+                current = current .. piece
+                pushCurrent()
+                p = cut + 1
+                while p <= #segment and string.byte(segment, p) == 32 do p = p + 1 end
+            end
+        end
+    end
+    local pos = 1
+    while pos <= #text do
+        local ls, le = findNextHyperlink(text, pos)
+        if not ls then
+            appendPlain(string.sub(text, pos))
+            break
+        end
+        if ls > pos then
+            appendPlain(string.sub(text, pos, ls - 1))
+        end
+        local link = string.sub(text, ls, le)
+        if #link > maxBytes then return nil end
+        if #current + #link > maxBytes then
+            pushCurrent()
+        end
+        current = current .. link
+        pos = le + 1
+    end
+    pushCurrent()
+    if #chunks == 0 then return nil end
+    return chunks
+end
+
+local function flushSendQueue(sendFn)
+    sendTimerPending = false
+    local nextChunk = table.remove(sendQueue, 1)
+    if not nextChunk then return end
+    pcall(sendFn, nextChunk, 'GUILD')
+    if #sendQueue > 0 and C_Timer and type(C_Timer.After) == 'function' then
+        sendTimerPending = true
+        C_Timer.After(0.15, function() flushSendQueue(sendFn) end)
+    end
+end
+
 function GuildChat:SendMessage(text)
     if type(text) ~= 'string' then return false end
     local trimmed = string.gsub(text, '^%s*(.-)%s*$', '%1')
@@ -350,8 +460,26 @@ function GuildChat:SendMessage(text)
     local sendFn = (type(SendChatMessage) == 'function' and SendChatMessage)
         or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
     if type(sendFn) ~= 'function' then return false end
-    local ok = pcall(sendFn, trimmed, 'GUILD')
-    return ok and true or false
+    local chunks = splitGuildMessage(trimmed, 255)
+    if not chunks or #chunks == 0 then return false end
+    local ok = pcall(sendFn, chunks[1], 'GUILD')
+    if not ok then return false end
+    if #chunks > 1 then
+        if C_Timer and type(C_Timer.After) == 'function' then
+            for i = 2, #chunks do
+                sendQueue[#sendQueue + 1] = chunks[i]
+            end
+            if not sendTimerPending then
+                sendTimerPending = true
+                C_Timer.After(0.15, function() flushSendQueue(sendFn) end)
+            end
+        else
+            for i = 2, #chunks do
+                pcall(sendFn, chunks[i], 'GUILD')
+            end
+        end
+    end
+    return true
 end
 
 local function updateOnlineCount()

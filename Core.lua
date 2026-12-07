@@ -1293,6 +1293,23 @@ function OldKraken.UIStyle.ScrollBar(scrollFrame, options)
         track:SetColorTexture(unpack(colors.scrollTrack))
         sb.oldKrakenTrack = track
     end
+    if options.autoHide ~= false and type(sb.SetShown) == 'function' then
+        local function syncAutoHide(sf, yRange)
+            local r = tonumber(yRange)
+            if r == nil and type(sf.GetVerticalScrollRange) == 'function' then
+                local ok, val = pcall(sf.GetVerticalScrollRange, sf)
+                if ok then r = tonumber(val) end
+            end
+            if r ~= nil then sb:SetShown(r > 0.5) end
+        end
+        if not scrollFrame.oldKrakenScrollAutoHideHooked and type(scrollFrame.HookScript) == 'function' then
+            scrollFrame.oldKrakenScrollAutoHideHooked = true
+            scrollFrame:HookScript('OnScrollRangeChanged', function(self, _, yRange)
+                syncAutoHide(self, yRange)
+            end)
+        end
+        syncAutoHide(scrollFrame, nil)
+    end
 end
 
 function OldKraken:InvitePlayer(name)

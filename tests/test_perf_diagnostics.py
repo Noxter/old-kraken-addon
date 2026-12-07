@@ -2338,13 +2338,15 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
         }, false, true))
         -- Start index scan via RefreshPanel() without flushing
         OldKraken.WorkshopRecipes:RefreshPanel()
-        -- While index scan is in-flight, typeFilter must return loading without spawning parallel global typeScan
+        -- While index scan is in-flight after background ImportSnapshot (indexedRevision > 0),
+        -- typeFilter preserves existing types for same contextKey without spawning parallel global typeScan
         OldKraken.perfStats = {}
         choices = {}
         dd.dropdown(dd, 1)
         local sawLoading = false
         for _, o in ipairs(choices) do if o.text == 'Завантаження…' then sawLoading = true end end
-        assert(sawLoading, 'typeFilter must wait while index is rebuilding')
+        assert(not sawLoading, 'typeFilter must preserve cached types during background index rebuild when indexedRevision > 0')
+        assert(OldKraken.perfStats['wk.recipes.chg.typeScan'] == nil, 'typeFilter must not spawn parallel global typeScan while index is rebuilding')
         -- Bump indexRevision again mid-scan
         assert(OldKraken.WorkshopRecipes:ImportSnapshot('Smith Mon', {
             { recipe = 20008, item = 88002, profession = 164, seen = 1700000050, name = 'Smith Plate 6', product = 'BS Plate' }

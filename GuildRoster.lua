@@ -705,7 +705,7 @@ local function CreateRosterWindow(parent)
     scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 42)
     scroll:EnableMouseWheel(true)
     if scroll.SetClipsChildren then pcall(scroll.SetClipsChildren, scroll, true) end
-    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {inside = true}) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {inside = true, autoHide = false}) end
 
     local emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     emptyText:SetPoint("CENTER", scroll, "CENTER", 0, 14)

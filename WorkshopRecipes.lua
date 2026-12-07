@@ -708,7 +708,7 @@ local function addCached(query,filter,professionFilter)
         changed('addCached')
     end,function() return searchJob==job end)
 end
-local function search(value)
+local function search(value, silent)
     if not active or not safeText(value,1,200) then chatError(T('Old Kraken: введіть назву або посилання на предмет.')); return false end
     local item=value:match('item:(%d+)')
     local q=item and ('item:'..item) or lower(value:match('^%s*(.-)%s*$'))
@@ -717,7 +717,7 @@ local function search(value)
     offset=0; addCached(q,nil,selectRecipe and pickerProfession or nil)
     if now-lastQuery<10 then
         if activeQuery and activeQuery.query~=q then activeQuery=nil end
-        changed('search'); chatInfo(T('Old Kraken: показано збережені результати; повторіть запит гільдії через кілька секунд.')); return false
+        changed('search'); if not silent then chatInfo(T('Old Kraken: показано збережені результати; повторіть запит гільдії через кілька секунд.')) end; return false
     end
     sequence=sequence+1
     local token=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
@@ -1192,6 +1192,9 @@ local function ensureAvailableTypes()
     if indexedRevision~=indexRevision then
         ensureRecipeIndex()
         typeScanJob=nil
+        if indexedRevision>0 and availableTypeCache.key==contextKey and availableTypeCache.list then
+            return availableTypeCache.list, availableTypeCache.set, true
+        end
         return {'all'}, {all=true}, false
     end
     local targetOwner,targetProf,targetSelect,targetPicker=viewOwner,professionContext,selectRecipe,pickerProfession
@@ -1467,6 +1470,9 @@ local function resizeInfo()
         end
         local reagents=frame.embedded and (frame.detailReagents:GetStringHeight()+rowsHeight+24) or 0
         frame.infoContent:SetHeight(math.max(frame.embedded and 250 or 110,frame.detailInfo:GetStringHeight()+mastersHeight+reagents+8))
+        if frame.infoScroll and type(frame.infoScroll.UpdateScrollChildRect)=='function' then
+            frame.infoScroll:UpdateScrollChildRect()
+        end
     end
 end
 local function renderBody()
@@ -1758,6 +1764,14 @@ local function renderBody()
             elseif selectedEntry and selectedEntry.owner==entry.owner and selectedEntry.record.recipe==r.recipe then row:LockHighlight() else row:UnlockHighlight() end
             row:Show()
         else row.entry=nil; row:UnlockHighlight(); row:Hide() end
+    end
+    if frame.emptyLabel then
+        if not mastersView and #list==0 then
+            frame.emptyLabel:SetText((indexJob~=nil or searchJob~=nil) and T('Завантаження рецептів…') or T('Рецептів не знайдено'))
+            frame.emptyLabel:Show()
+        else
+            frame.emptyLabel:Hide()
+        end
     end
     if tRows then OldKraken:PerfRecord('wk.recipes.render.rows', debugprofilestop() - tRows, #rows) end
     local tDetail=perf and debugprofilestop() or nil
@@ -2181,6 +2195,11 @@ local function createWindow(parent)
     f.listScrollArea:SetPoint('TOPLEFT', f, 'TOPLEFT', parent and 0 or 20, -125)
     if type(f.listScrollArea.EnableMouseWheel) == 'function' then f.listScrollArea:EnableMouseWheel(true) end
     f.listScrollArea:SetScript('OnMouseWheel', scrollList)
+    f.emptyLabel=f:CreateFontString(nil,'OVERLAY','GameFontHighlight')
+    f.emptyLabel:SetPoint('CENTER',f.listScrollArea,'CENTER',0,0)
+    f.emptyLabel:SetWidth(parent and 420 or 370); f.emptyLabel:SetJustifyH('CENTER')
+    f.emptyLabel:SetTextColor(0.61,0.66,0.74,1)
+    f.emptyLabel:Hide()
     for i=1,PAGE_SIZE do
         rows[i]=button(f,'',20,-125-(i-1)*26,410,function(self,mouseButton)
             if tab~='masters' and self.entry and self.entry.record and isLinkClick(mouseButton) then
@@ -2334,7 +2353,7 @@ local function createWindow(parent)
             tabStates[0].masters={query=f.query:GetText() or '',offset=offset,master=selectedMaster,online=mastersOnline}
         end
         viewOwner=selectedMaster.name; tab='recipes'; selectedEntry=nil; selectedMaster=nil; offset=0; f.query:SetText(''); render()
-        if not professionContext then temporaryProfessionContext=true; professionContext=masterProfession; search('prof:'..professionContext); render() end
+        if not professionContext then temporaryProfessionContext=true; professionContext=masterProfession; search('prof:'..professionContext, true); render() end
     end,'primary',{rounded=true,height=34})
     f.previousPage=button(f,'‹',20,-394,44,function() offset=offset-1; render() end,nil,{rounded=true,height=28})
     f.page=f:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); f.page:SetPoint('TOPLEFT',f,'TOPLEFT',75,-399)
@@ -2589,7 +2608,7 @@ function Recipes:ShowProfession(profession,forceNavigation)
     if OldKraken.Workshop then OldKraken.Workshop:RefreshNativeProfessions() end
     frame.query:SetText('')
     frame.status:SetText(professionNames[profession]..T(': збережені рецепти та відповіді онлайн-майстрів; список може бути неповним.'))
-    search('prof:'..profession); frame:Raise(); render()
+    search('prof:'..profession, true); frame:Raise(); render()
 end
 function Recipes:ShowMemberProfession(name,profession,onBack)
     if not safeText(name,1,128) or not professionNames[profession] then return end
