@@ -667,6 +667,7 @@ pcall(frame.RegisterEvent, frame, 'ADDON_LOADED')
 pcall(frame.RegisterEvent, frame, 'GET_ITEM_INFO_RECEIVED')
 pcall(frame.RegisterEvent, frame, 'ITEM_DATA_LOAD_RESULT')
 frame:SetScript('OnEvent', function(_, event, id, success)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event == 'PLAYER_LOGIN' or event == 'ADDON_LOADED' then
         registerFilter()
         registerChattyModifier()
@@ -683,4 +684,5 @@ frame:SetScript('OnEvent', function(_, event, id, success)
             scheduleFix()
         end
     end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('itemlocale.event', debugprofilestop() - t0) end
 end)

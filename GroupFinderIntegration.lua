@@ -801,7 +801,7 @@ function finder:Connect()
     return ok
 end
 
-frame:SetScript('OnEvent', function(_, event)
+local function handleIntegrationEvent(event)
     if event == 'GROUP_ROSTER_UPDATE' or event == 'PLAYER_ROLES_ASSIGNED' or event == 'ROLE_CHANGED_INFORM' then
         partyDirty = true
         -- Capture a confirmed join or role update; defer removals until the
@@ -813,6 +813,12 @@ frame:SetScript('OnEvent', function(_, event)
     if event == 'PLAYER_ENTERING_WORLD' or event == 'ZONE_CHANGED_NEW_AREA' then
         closeOwnedOnDungeonEntry()
     end
+end
+
+frame:SetScript('OnEvent', function(_, event)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+    handleIntegrationEvent(event)
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('gf.event', debugprofilestop() - t0) end
 end)
 
 if type(OldKraken.On) == 'function' then

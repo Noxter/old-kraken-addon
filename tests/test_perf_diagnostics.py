@@ -152,6 +152,20 @@ def test_export_snapshot_meta_matches_export_snapshot():
         function IsInGuild() return true end
         function GetGuildInfo() return 'Kraken' end
         function GetRealmName() return 'Forever' end
+        function strsplit(sep, s)
+            local out = {}
+            local start = 1
+            while true do
+                local idx = s:find(sep, start, true)
+                if not idx then
+                    out[#out + 1] = s:sub(start)
+                    break
+                end
+                out[#out + 1] = s:sub(start, idx - 1)
+                start = idx + #sep
+            end
+            return unpack(out)
+        end
         function UnitName() return 'Alice' end
         eventFrames = {}
         function CreateFrame()
@@ -336,6 +350,20 @@ def test_seen_senders_guild_reset_and_version_updates():
         function IsInGuild() return currentGuild ~= '' end
         function GetGuildInfo() return currentGuild ~= '' and currentGuild or nil end
         function GetRealmName() return 'Forever' end
+        function strsplit(sep, s)
+            local out = {}
+            local start = 1
+            while true do
+                local idx = s:find(sep, start, true)
+                if not idx then
+                    out[#out + 1] = s:sub(start)
+                    break
+                end
+                out[#out + 1] = s:sub(start, idx - 1)
+                start = idx + #sep
+            end
+            return unpack(out)
+        end
         function UnitName() return 'Alice' end
         function CreateFrame()
             local f = { scripts = {} }
@@ -2677,6 +2705,249 @@ def test_workshop_recipes_profession_index_fast_path_and_guards():
     ''')
 
 
+def test_perf_boot_once_and_startup_spans():
+    # 1. Missing or invalid _perfBootOnce values leave perfEnabled false without errors
+    for invalid_expr in (
+        'nil',
+        '"not_a_table"',
+        '{}',
+        '{ settings = "not_a_table" }',
+        '{ settings = {} }',
+        '{ settings = { _perfBootOnce = false } }',
+        '{ settings = { _perfBootOnce = "true" } }',
+        '{ settings = { _perfBootOnce = 1 } }',
+    ):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.globals()._CORE = CORE
+        lua.execute(
+            f'''
+            OldKrakenDB = {invalid_expr}
+            local frames = {{}}
+            function CreateFrame()
+                local f = {{ scripts = {{}}, registered = {{}} }}
+                function f:RegisterEvent(e) self.registered[e] = true end
+                function f:UnregisterEvent(e) self.registered[e] = nil end
+                function f:SetScript(name, fn) self.scripts[name] = fn end
+                frames[#frames + 1] = f
+                return f
+            end
+            function print() end
+            local tick = 100
+            function debugprofilestop() tick = tick + 2.5; return tick end
+            OldKraken = {{}}
+            _frames = frames
+            '''
+        )
+        lua.execute(LOCALE)
+        lua.execute("assert(loadstring(_CORE))('OldKraken')")
+        lua.execute(
+            '''
+            local sawPerfDuringInit = nil
+            OldKraken.Database = {
+                Initialize = function()
+                    sawPerfDuringInit = OldKraken.perfEnabled
+                    if type(OldKrakenDB) ~= 'table' then OldKrakenDB = {} end
+                    OldKraken.DB = OldKrakenDB
+                end
+            }
+            local coreFrame = _frames[#_frames]
+            coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'OldKraken')
+            assert(sawPerfDuringInit == false, 'perfEnabled must stay false for invalid _perfBootOnce')
+            assert(OldKraken.perfEnabled == false)
+            assert(OldKraken.perfStats['init.db'] == nil)
+            assert(OldKraken.perfStats['init.initialized'] == nil)
+            '''
+        )
+
+    # 2 & 3. _perfBootOnce == true enables profiler BEFORE Database.Initialize(), clears flag,
+    # records init.db / init.initialized, and does not re-enable on subsequent reload
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.globals()._CORE = CORE
+    lua.execute(
+        '''
+        printed = {}
+        function print(...)
+            local parts = {}
+            for i = 1, select('#', ...) do parts[#parts + 1] = tostring(select(i, ...)) end
+            printed[#printed + 1] = table.concat(parts, ' ')
+        end
+        local frames = {}
+        function CreateFrame()
+            local f = { scripts = {}, registered = {} }
+            function f:RegisterEvent(e) self.registered[e] = true end
+            function f:UnregisterEvent(e) self.registered[e] = nil end
+            function f:SetScript(name, fn) self.scripts[name] = fn end
+            frames[#frames + 1] = f
+            return f
+        end
+        local tick = 100
+        function debugprofilestop() tick = tick + 3.5; return tick end
+        OldKrakenDB = { settings = { language = 'ukUA', _perfBootOnce = true } }
+        OldKraken = {}
+        _frames = frames
+        '''
+    )
+    lua.execute(LOCALE)
+    lua.execute("assert(loadstring(_CORE))('OldKraken')")
+    lua.execute(
+        '''
+        local sawPerfBeforeInit = nil
+        local sawFlagClearedBeforeInit = nil
+        local initFired = false
+        OldKraken:On('INITIALIZED', function() initFired = true end)
+        OldKraken.Database = {
+            Initialize = function()
+                sawPerfBeforeInit = OldKraken.perfEnabled
+                sawFlagClearedBeforeInit = (OldKrakenDB.settings._perfBootOnce == nil)
+                OldKraken.DB = OldKrakenDB
+            end
+        }
+        local coreFrame = _frames[#_frames]
+        -- Pre-populate stale entry to ensure perfStats is reset cleanly
+        OldKraken.perfStats = { stale = { calls = 9, total = 99, max = 99, over5 = 9, over10 = 9, over50 = 9 } }
+        coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'OldKraken')
+        assert(sawPerfBeforeInit == true, 'perfEnabled must be true before Database.Initialize()')
+        assert(sawFlagClearedBeforeInit == true, '_perfBootOnce must be cleared before Database.Initialize()')
+        assert(initFired == true)
+        assert(OldKraken.perfStats.stale == nil, 'perfStats must be reset on _perfBootOnce')
+        assert(OldKraken.perfStats['init.db'] and OldKraken.perfStats['init.db'].calls == 1)
+        assert(OldKraken.perfStats['init.initialized'] and OldKraken.perfStats['init.initialized'].calls == 1)
+        assert(OldKrakenDB.settings._perfBootOnce == nil)
+        OldKraken:PerfReport()
+        local out = table.concat(printed, '\\n')
+        assert(out:find('init.db: calls=1', 1, true), 'PerfReport must include init.db')
+        assert(out:find('init.initialized: calls=1', 1, true), 'PerfReport must include init.initialized')
+
+        -- Simulate next reload: fresh Core.lua load with the same OldKrakenDB
+        OldKraken = {}
+        for i = #_frames, 1, -1 do _frames[i] = nil end
+        '''
+    )
+    lua.execute(LOCALE)
+    lua.execute("assert(loadstring(_CORE))('OldKraken')")
+    lua.execute(
+        '''
+        local sawPerfSecondLoad = nil
+        OldKraken.Database = {
+            Initialize = function()
+                sawPerfSecondLoad = OldKraken.perfEnabled
+                OldKraken.DB = OldKrakenDB
+            end
+        }
+        local coreFrame = _frames[#_frames]
+        coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'OldKraken')
+        assert(sawPerfSecondLoad == false, 'second reload must not auto-enable profiler without explicit _perfBootOnce')
+        assert(OldKraken.perfEnabled == false)
+        '''
+    )
+
+    # 4 & 5. Handler spans (including early returns) and wk.import without duplicating comm.recv
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.globals()._CORE = CORE
+    lua.execute(
+        '''
+        now = 1000
+        serverNow = 1700000000
+        function GetTime() return now end
+        function GetServerTime() return serverNow end
+        function IsInGuild() return true end
+        function GetGuildInfo() return 'Kraken' end
+        function UnitName() return 'Alice' end
+        function GetRealmName() return 'Forever' end
+        function strsplit(sep, s)
+            local out = {}
+            local start = 1
+            while true do
+                local idx = s:find(sep, start, true)
+                if not idx then
+                    out[#out + 1] = s:sub(start)
+                    break
+                end
+                out[#out + 1] = s:sub(start, idx - 1)
+                start = idx + #sep
+            end
+            return unpack(out)
+        end
+        local tick = 100
+        function debugprofilestop() tick = tick + 1.25; return tick end
+        local frames = {}
+        function CreateFrame()
+            local f = { scripts = {}, registered = {} }
+            function f:RegisterEvent(e) self.registered[e] = true end
+            function f:UnregisterEvent(e) self.registered[e] = nil end
+            function f:SetScript(name, fn) self.scripts[name] = fn end
+            function f:IsShown() return false end
+            function f:IsVisible() return false end
+            frames[#frames + 1] = f
+            return f
+        end
+        function print() end
+        C_ChatInfo = {
+            RegisterAddonMessagePrefix = function() return true end,
+            SendAddonMessage = function() return 0 end,
+        }
+        OldKraken = { version = '0.5.12' }
+        _frames = frames
+        '''
+    )
+    lua.execute(DB)
+    lua.execute(LOCALE)
+    lua.execute("assert(loadstring(_CORE))('OldKraken')")
+    lua.execute(COMM)
+    lua.execute(WORKSHOP)
+    lua.execute(RECIPES)
+    lua.execute(SYNC)
+    lua.execute(
+        '''
+        OldKrakenDB = { settings = { _perfBootOnce = true } }
+        local coreFrame = _frames[1]
+        coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'OldKraken')
+        assert(OldKraken.perfEnabled == true)
+
+        -- Communication OnEvent: PLAYER_LOGIN -> comm.event; CHAT_MSG_ADDON -> comm.recv only (not comm.event)
+        local commFrame = _frames[2]
+        local beforeCommEvent = (OldKraken.perfStats['comm.event'] and OldKraken.perfStats['comm.event'].calls) or 0
+        commFrame.scripts.OnEvent(commFrame, 'PLAYER_LOGIN')
+        assert(OldKraken.perfStats['comm.event'].calls == beforeCommEvent + 1)
+        commFrame.scripts.OnEvent(commFrame, 'CHAT_MSG_ADDON', 'OLDKRKN', 'bad', 'GUILD', 'Bob')
+        assert(OldKraken.perfStats['comm.event'].calls == beforeCommEvent + 1, 'CHAT_MSG_ADDON must not record comm.event')
+        assert(OldKraken.perfStats['comm.recv'] and OldKraken.perfStats['comm.recv'].calls == 1)
+
+        -- Communication OnEvent early return when C_ChatInfo is unavailable
+        local savedChatInfo = C_ChatInfo
+        C_ChatInfo = nil
+        commFrame.scripts.OnEvent(commFrame, 'PLAYER_LOGIN')
+        C_ChatInfo = savedChatInfo
+        assert(OldKraken.perfStats['comm.event'].calls == beforeCommEvent + 2, 'early return must still finish comm.event')
+
+        -- WorkshopRecipes events & itemEvents (connects WorkshopRecipes so ImportSnapshot is active)
+        for _, f in ipairs(_frames) do
+            if f.registered['GET_ITEM_INFO_RECEIVED'] and f.registered['ITEM_DATA_LOAD_RESULT'] then
+                f.scripts.OnEvent(f, 'GET_ITEM_INFO_RECEIVED', 2001, true)
+            elseif f.registered['TRADE_SKILL_SHOW'] and f.registered['SPELLS_CHANGED'] then
+                f.scripts.OnEvent(f, 'GUILD_ROSTER_UPDATE')
+            elseif f.registered['PLAYER_LOGIN'] and f.registered['GUILD_ROSTER_UPDATE'] and f.registered['SKILL_LINES_CHANGED'] then
+                f.scripts.OnEvent(f, 'GUILD_ROSTER_UPDATE')
+            elseif f.registered['PLAYER_LOGIN'] and f.registered['PLAYER_GUILD_UPDATE'] and f.registered['GUILD_ROSTER_UPDATE'] then
+                f.scripts.OnEvent(f, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        assert(OldKraken.perfStats['wk.recipes.itemEvent'] and OldKraken.perfStats['wk.recipes.itemEvent'].calls >= 1)
+        assert(OldKraken.perfStats['wk.recipes.event'] and OldKraken.perfStats['wk.recipes.event'].calls >= 1)
+        assert(OldKraken.perfStats['wk.event'] and OldKraken.perfStats['wk.event'].calls >= 1)
+        assert(OldKraken.perfStats['wk.sync.event'] and OldKraken.perfStats['wk.sync.event'].calls >= 1)
+
+        -- WorkshopRecipes ImportSnapshot early return (false) and valid import (true)
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Alice', {}, false, true) == false)
+        assert(OldKraken.perfStats['wk.import'] and OldKraken.perfStats['wk.import'].calls == 1)
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob', {
+            { recipe = 1001, item = 2001, profession = 164, seen = serverNow, name = 'Test Blade', product = 'Test Blade' },
+        }, false, true) == true)
+        assert(OldKraken.perfStats['wk.import'].calls == 2)
+        '''
+    )
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -2697,4 +2968,5 @@ if __name__ == '__main__':
     test_workshop_recipes_render_filter_short_circuit()
     test_workshop_recipes_masters_counts_diagnostics()
     test_workshop_recipes_profession_index_fast_path_and_guards()
+    test_perf_boot_once_and_startup_spans()
     print('Perf diagnostics and codec/cache checks passed')

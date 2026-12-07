@@ -844,6 +844,7 @@ local lastSpellsCatalogScan=-60
 local events=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE','TRADE_SKILL_SHOW','TRADE_SKILL_LIST_UPDATE','TRADE_SKILL_DATA_SOURCE_CHANGED','TRADE_SKILL_CLOSE','NEW_RECIPE_LEARNED','SPELLS_CHANGED','SKILL_LINES_CHANGED','LEARNED_SPELL_IN_SKILL_LINE'}) do pcall(events.RegisterEvent,events,event) end
 events:SetScript('OnEvent',function(_,event,recipeID)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event=='PLAYER_LOGIN' or event=='PLAYER_GUILD_UPDATE' or event=='GUILD_ROSTER_UPDATE' then
         if event=='GUILD_ROSTER_UPDATE' then
             renderDataRevision=renderDataRevision+1
@@ -882,6 +883,7 @@ events:SetScript('OnEvent',function(_,event,recipeID)
     elseif event=='TRADE_SKILL_CLOSE' then tradeOpen=false; scanPending=false; forgetChecks={}; lastScanProfession=nil
     elseif event=='TRADE_SKILL_SHOW' then tradeOpen=true; scanPending=true; learnAttempts={}
     elseif tradeOpen then scanPending=true end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.recipes.event', debugprofilestop() - t0) end
 end)
 local function pendingRecipeName(id)
     if type(C_TradeSkillUI)=='table' and type(C_TradeSkillUI.GetRecipeInfo)=='function' then
@@ -1308,6 +1310,7 @@ local masterRecipeCountCache={rev=-1,counts={}}
 local itemEvents=CreateFrame('Frame')
 for _,event in ipairs({'GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(itemEvents.RegisterEvent,itemEvents,event) end
 itemEvents:SetScript('OnEvent',function(_,_,id,success)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if pendingItems[id] and success~=false then
         pendingItems[id]=nil
         local unknownBuckets=unknownBucketsByItem[id]
@@ -1322,6 +1325,7 @@ itemEvents:SetScript('OnEvent',function(_,_,id,success)
         changed('itemData')
         OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
     end
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.recipes.itemEvent', debugprofilestop() - t0) end
 end)
 local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local bucket=ownerName and people[ownerName]
@@ -2598,7 +2602,7 @@ function Recipes:ExportSnapshot()
     table.sort(out,function(a,b) return a.recipe<b.recipe end)
     return scope.recipeVersions[identity],out
 end
-function Recipes:ImportSnapshot(owner,records,relayed,allowOverride)
+local function importSnapshotBody(owner,records,relayed,allowOverride)
     if not active or not safeText(owner,1,128) or owner==identity or type(records)~='table' or #records>5000 then return false end
     for _,r in ipairs(records) do if not validRecord(r) or (r.deleted~=nil and r.deleted~=true) then return false end end
     if type(people[owner])~='table' then if count(people)>=1000 then return false end; people[owner]={} end
@@ -2621,6 +2625,12 @@ function Recipes:ImportSnapshot(owner,records,relayed,allowOverride)
         end
     end
     indexRevision=indexRevision+1; recipeChanged=true; changed('import'); return true
+end
+function Recipes:ImportSnapshot(owner,records,relayed,allowOverride)
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+    local ok = importSnapshotBody(owner,records,relayed,allowOverride)
+    if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.import', debugprofilestop() - t0) end
+    return ok
 end
 function Recipes:ValidateSnapshotRecord(r) return validRecord(r) and (r.deleted==nil or r.deleted==true) and true or false end
 function Recipes:GetProfessionSummaries()
