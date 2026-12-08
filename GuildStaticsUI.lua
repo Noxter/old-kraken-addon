@@ -39,6 +39,7 @@ for h = 0, 23 do
 end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
 local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено' }
+local ATTENDANCE_LABELS = { full = 'Стабільно всі дні', partial = 'Частково', reserve = 'Резерв / заміна' }
 
 local CONTENT_W = 884
 local CARD_W = 428
@@ -127,6 +128,21 @@ local function makeSelectButton(parent, w, h)
     local btn = makeButton(parent, nil)
     btn:SetSize(w, h)
     attachGoldChevron(btn)
+    return btn
+end
+
+local function makeBackButton(parent, onClick)
+    local c = UIStyle.Colors
+    local btn = makeButton(parent, nil)
+    btn:SetSize(116, 22)
+    btn:SetPoint('TOPRIGHT', parent, 'TOPRIGHT', -12, -7)
+    btn:SetText(T('← До вітрини'))
+    tintBorder(btn, c.brandGold, 0.55)
+    local fs = type(btn.GetFontString) == 'function' and btn:GetFontString()
+    if type(fs) == 'table' and type(fs.SetTextColor) == 'function' then
+        fs:SetTextColor(c.brandGold[1], c.brandGold[2], c.brandGold[3])
+    end
+    btn:SetScript('OnClick', onClick)
     return btn
 end
 
@@ -648,11 +664,7 @@ local function renderAuthor()
     formPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -8)
     UIStyle.Panel(formPanel, 0, 0, leftW, formH)
 
-    local backBtn = makeButton(formPanel, nil)
-    backBtn:SetSize(116, 22)
-    backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
-    backBtn:SetText(T('← До вітрини'))
-    backBtn:SetScript('OnClick', function()
+    local backBtn = makeBackButton(formPanel, function()
         currentView = 'browse'
         refreshUI()
     end)
@@ -1233,7 +1245,7 @@ local function renderAuthor()
 
                 local info = makeLabel(aCard, 11, false, c.mutedText)
                 info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
-                info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(app.attendance or 'full')))
+                info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')))
 
                 local note = makeLabel(aCard, 11, false, c.text)
                 note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -44)
@@ -1381,11 +1393,7 @@ local function renderDetails()
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
     UIStyle.Panel(formPanel, 0, 0, CARD_W, 368)
 
-    local backBtn = makeButton(formPanel, nil)
-    backBtn:SetSize(116, 22)
-    backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
-    backBtn:SetText(T('← До вітрини'))
-    backBtn:SetScript('OnClick', function()
+    local backBtn = makeBackButton(formPanel, function()
         currentView = 'browse'
         refreshUI()
     end)
