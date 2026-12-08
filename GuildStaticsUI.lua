@@ -11,6 +11,11 @@ local ONLINE_TEX = MEDIA_PATH .. 'StatusOnline.tga'
 local OFFLINE_TEX = MEDIA_PATH .. 'StatusOffline.tga'
 
 local STYLE_LABELS = { progress = 'Прогрес', casual = 'Казуал', hardcore = 'Хардкор' }
+local STYLE_COLORS = {
+    progress = { 0.88, 0.69, 0.32 },
+    casual = { 0.41, 0.86, 0.55 },
+    hardcore = { 0.96, 0.46, 0.38 },
+}
 local ROLE_LABELS = { T = 'Танк', H = 'Хіл', D = 'ДД' }
 local ROLE_COLORS = {
     T = { 0.42, 0.72, 0.96 },
@@ -18,15 +23,20 @@ local ROLE_COLORS = {
     D = { 0.94, 0.56, 0.42 },
 }
 local SIZE_OPTIONS = {
-    { value = 40, short = '40 (MC/BWL/AQ40)', label = '40 — MC / BWL / AQ40 / Naxx' },
-    { value = 20, short = '20 (ZG / AQ20)', label = '20 — ZG / AQ20' },
-    { value = 10, short = '10 (UBRS / Малі)', label = '10 — UBRS / Малі рейди' },
+    { value = 40, short = '40 (Ony)', label = '40 — Лігво Оніксії (Ony)' },
+    { value = 20, short = '20 (HS)', label = '20 — Вершина Гіджала (HS)' },
+    { value = 10, short = '10 (BD / UBRS)', label = '10 — Курганні глибини / UBRS' },
 }
 local STYLE_OPTIONS = {
     { value = 'progress', label = 'Прогрес' },
     { value = 'casual', label = 'Казуал' },
     { value = 'hardcore', label = 'Хардкор' },
 }
+local TIME_OPTIONS = {}
+for h = 0, 23 do
+    TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:00', h)
+    TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:30', h)
+end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
 local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено' }
 
@@ -188,7 +198,8 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
     sizeBadgeFrame:SetSize(124, 22)
     sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
-    local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, c.brandGold)
+    local styleCol = STYLE_COLORS[s.style] or c.brandGold
+    local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
     sizeBadge:SetPoint('CENTER')
     sizeBadge:SetText(string.format('%d ppl · %s', tonumber(s.size) or 20, T(STYLE_LABELS[s.style] or 'Прогрес')))
 
@@ -228,7 +239,8 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
 
     local desc = makeLabel(card, 12, false, c.mutedText)
     desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -110)
-    desc:SetSize(CARD_W - 24, 52)
+    desc:SetPoint('RIGHT', card, 'RIGHT', -12, 0)
+    desc:SetHeight(52)
     desc:SetJustifyH('LEFT')
     desc:SetJustifyV('TOP')
     if desc.SetWordWrap then desc:SetWordWrap(true) end
@@ -549,9 +561,16 @@ local function renderAuthor()
         refreshPreview()
     end
 
+    local rosterHdrRef
+    local function updateRosterHeader()
+        if rosterHdrRef and editing then
+            rosterHdrRef:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, tonumber(draft.size) or 20))
+        end
+    end
+
     local function makeEditBox(parent, w, h, insetsX)
         local box = CreateFrame('EditBox', nil, parent, 'InputBoxTemplate')
-        UIStyle.Input(box, { rounded = true })
+        UIStyle.Input(box)
         box:SetSize(w, h)
         if insetsX and box.SetTextInsets then
             box:SetTextInsets(insetsX, insetsX, 0, 0)
@@ -570,22 +589,37 @@ local function renderAuthor()
         end
     end
 
-    local function attachArrowTex(btn)
-        local arr = btn:CreateTexture(nil, 'OVERLAY')
-        arr:SetSize(16, 16)
-        arr:SetPoint('CENTER')
-        arr:SetTexture('Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up')
-        return arr
+    local function attachGoldChevron(btn)
+        local widths = { 7, 5, 3, 1 }
+        local offsets = { 2, 1, 0, -1 }
+        for idx = 1, 4 do
+            local bar = btn:CreateTexture(nil, 'OVERLAY')
+            bar:SetSize(widths[idx], 1)
+            bar:SetPoint('CENTER', btn, 'RIGHT', -11, offsets[idx])
+            if bar.SetColorTexture then
+                bar:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 1)
+            end
+        end
     end
 
-    local function buildFlatMenu(anchor, width, items, getSelected, onSelect)
-        local rowH = 24
+    local function makeSelectButton(parent, w, h)
+        local btn = makeButton(parent, nil)
+        btn:SetSize(w, h)
+        attachGoldChevron(btn)
+        return btn
+    end
+
+    local function buildFlatMenu(anchor, width, items, getSelected, onSelect, cols)
+        cols = cols or 1
+        local rowH = 22
+        local rowsPerCol = math.ceil(#items / cols)
+        local cellW = math.floor((width - 8) / cols)
         local menu = CreateFrame('Frame', nil, formPanel)
-        menu:SetSize(width, #items * rowH + 8)
+        menu:SetSize(width, rowsPerCol * rowH + 8)
         menu:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', 0, -2)
         if menu.SetFrameStrata then menu:SetFrameStrata('DIALOG') end
         if menu.SetToplevel then menu:SetToplevel(true) end
-        UIStyle.Panel(menu, 0, 0, width, #items * rowH + 8)
+        UIStyle.Panel(menu, 0, 0, width, rowsPerCol * rowH + 8)
         menu:Hide()
         openMenus[#openMenus + 1] = menu
 
@@ -607,9 +641,11 @@ local function renderAuthor()
         for idx, it in ipairs(items) do
             local val = type(it) == 'table' and it.value or it
             local text = type(it) == 'table' and T(it.label) or tostring(it)
+            local colIdx = math.floor((idx - 1) / rowsPerCol)
+            local rowIdx = (idx - 1) % rowsPerCol
             local row = CreateFrame('Button', nil, menu)
-            row:SetSize(width - 8, rowH)
-            row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4, -4 - (idx - 1) * rowH)
+            row:SetSize(cellW, rowH)
+            row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4 + colIdx * cellW, -4 - rowIdx * rowH)
 
             local activeBg = row:CreateTexture(nil, 'BACKGROUND')
             activeBg:SetAllPoints(row)
@@ -626,9 +662,9 @@ local function renderAuthor()
             row:SetHighlightTexture(hl)
 
             local lbl = makeLabel(row, 12, false, c.text)
-            lbl:SetPoint('LEFT', row, 'LEFT', 8, 0)
-            lbl:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-            lbl:SetJustifyH('LEFT')
+            lbl:SetPoint('LEFT', row, 'LEFT', cols > 1 and 6 or 8, 0)
+            lbl:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
+            lbl:SetJustifyH(cols > 1 and 'CENTER' or 'LEFT')
             lbl:SetText(text)
 
             row.val = val
@@ -650,7 +686,7 @@ local function renderAuthor()
     local nameLbl = makeLabel(formPanel, 12, false, c.mutedText)
     nameLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -40)
     nameLbl:SetText(T('Назва'))
-    local nameBox = makeEditBox(formPanel, 272, 26)
+    local nameBox = makeEditBox(formPanel, 272, 26, 8)
     nameBox:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -58)
     nameBox:SetMaxBytes(60)
     nameBox:SetText(draft.name)
@@ -673,7 +709,7 @@ local function renderAuthor()
     rlVal:SetJustifyH('LEFT')
     rlVal:SetText(draft.rl or '')
 
-    -- Row 2: Format dropdown + Style dropdown + Loot combo dropdown
+    -- Row 2: Format dropdown + Style dropdown + Loot pure dropdown (all rectangular, gold chevron)
     local sizeLbl = makeLabel(formPanel, 12, false, c.mutedText)
     sizeLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -92)
     sizeLbl:SetText(T('Формат'))
@@ -685,24 +721,19 @@ local function renderAuthor()
         return tostring(sz)
     end
 
-    local sizeDropBtn = makeButton(formPanel, false)
-    sizeDropBtn:SetSize(146, 26)
+    local sizeDropBtn = makeSelectButton(formPanel, 146, 26)
     sizeDropBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -110)
-    stylePillButton(sizeDropBtn, false)
     local sizeDropLbl = makeLabel(sizeDropBtn, 12, false, c.text)
     sizeDropLbl:SetPoint('LEFT', sizeDropBtn, 'LEFT', 8, 0)
     sizeDropLbl:SetPoint('RIGHT', sizeDropBtn, 'RIGHT', -22, 0)
     sizeDropLbl:SetJustifyH('LEFT')
     sizeDropLbl:SetText(sizeShortLabel(draft.size))
-    local sizeArr = sizeDropBtn:CreateTexture(nil, 'OVERLAY')
-    sizeArr:SetSize(14, 14)
-    sizeArr:SetPoint('RIGHT', sizeDropBtn, 'RIGHT', -6, 0)
-    sizeArr:SetTexture('Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up')
 
-    local sizeMenu = buildFlatMenu(sizeDropBtn, 210, SIZE_OPTIONS, function() return draft.size end, function(val)
+    local sizeMenu = buildFlatMenu(sizeDropBtn, 224, SIZE_OPTIONS, function() return draft.size end, function(val)
         if draft.size ~= val then
             draft.size = val
             sizeDropLbl:SetText(sizeShortLabel(val))
+            updateRosterHeader()
             markDirty()
         end
     end)
@@ -716,24 +747,20 @@ local function renderAuthor()
     styleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 166, -92)
     styleLbl:SetText(T('Стиль'))
 
-    local styleDropBtn = makeButton(formPanel, false)
-    styleDropBtn:SetSize(108, 26)
+    local styleDropBtn = makeSelectButton(formPanel, 112, 26)
     styleDropBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 166, -110)
-    stylePillButton(styleDropBtn, false)
-    local styleDropLbl = makeLabel(styleDropBtn, 12, false, c.text)
+    local styleDropLbl = makeLabel(styleDropBtn, 12, false, STYLE_COLORS[draft.style] or c.text)
     styleDropLbl:SetPoint('LEFT', styleDropBtn, 'LEFT', 8, 0)
     styleDropLbl:SetPoint('RIGHT', styleDropBtn, 'RIGHT', -22, 0)
     styleDropLbl:SetJustifyH('LEFT')
     styleDropLbl:SetText(T(STYLE_LABELS[draft.style] or 'Прогрес'))
-    local styleArr = styleDropBtn:CreateTexture(nil, 'OVERLAY')
-    styleArr:SetSize(14, 14)
-    styleArr:SetPoint('RIGHT', styleDropBtn, 'RIGHT', -6, 0)
-    styleArr:SetTexture('Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up')
 
     local styleMenu = buildFlatMenu(styleDropBtn, 130, STYLE_OPTIONS, function() return draft.style end, function(val)
         if draft.style ~= val then
             draft.style = val
             styleDropLbl:SetText(T(STYLE_LABELS[val] or 'Прогрес'))
+            local sc = STYLE_COLORS[val] or c.text
+            styleDropLbl:SetTextColor(sc[1], sc[2], sc[3])
             markDirty()
         end
     end)
@@ -744,38 +771,31 @@ local function renderAuthor()
     end)
 
     local lootLbl = makeLabel(formPanel, 12, false, c.mutedText)
-    lootLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 282, -92)
+    lootLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 286, -92)
     lootLbl:SetText(T('Лут'))
-    local lootBox = makeEditBox(formPanel, 114, 26, 8)
-    lootBox:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 282, -110)
-    lootBox:SetMaxBytes(32)
-    lootBox:SetText(draft.loot)
-    lootBox:SetScript('OnTextChanged', function(self)
-        local txt = self:GetText() or ''
-        if txt == draft.loot then return end
-        draft.loot = txt
-        markDirty()
-    end)
 
-    local lootMenu = buildFlatMenu(lootBox, 142, LOOT_PRESETS, function() return draft.loot end, function(preset)
-        lootBox:SetText(preset)
+    local lootDropBtn = makeSelectButton(formPanel, 138, 26)
+    lootDropBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 286, -110)
+    local lootDropLbl = makeLabel(lootDropBtn, 12, false, c.text)
+    lootDropLbl:SetPoint('LEFT', lootDropBtn, 'LEFT', 8, 0)
+    lootDropLbl:SetPoint('RIGHT', lootDropBtn, 'RIGHT', -22, 0)
+    lootDropLbl:SetJustifyH('LEFT')
+    lootDropLbl:SetText(draft.loot)
+
+    local lootMenu = buildFlatMenu(lootDropBtn, 146, LOOT_PRESETS, function() return draft.loot end, function(preset)
         if draft.loot ~= preset then
             draft.loot = preset
+            lootDropLbl:SetText(preset)
             markDirty()
         end
     end)
-    local lootDropBtn = makeButton(formPanel, nil, { rounded = true })
-    lootDropBtn:SetSize(24, 26)
-    lootDropBtn:SetPoint('LEFT', lootBox, 'RIGHT', 4, 0)
-    lootDropBtn:SetText('')
-    attachArrowTex(lootDropBtn)
     lootDropBtn:SetScript('OnClick', function()
         local show = not lootMenu:IsShown()
         closeAllMenus(lootMenu)
         if show then lootMenu:Show() else lootMenu:Hide() end
     end)
 
-    -- Row 3: Days + Time (separated with dash)
+    -- Row 3: Days + Time dropdowns (30-min intervals)
     local daysLbl = makeLabel(formPanel, 12, false, c.mutedText)
     daysLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -142)
     daysLbl:SetText(T('Дні рейдів'))
@@ -799,37 +819,56 @@ local function renderAuthor()
     end
 
     local timeLbl = makeLabel(formPanel, 12, false, c.mutedText)
-    timeLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 278, -142)
+    timeLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 274, -142)
     timeLbl:SetText(T('Час (від–до)'))
-    local tStartBox = makeEditBox(formPanel, 64, 24, 6)
-    tStartBox:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 278, -160)
-    tStartBox:SetMaxLetters(5)
-    tStartBox:SetText(draft.timeStart)
-    if tStartBox.SetCursorPosition then tStartBox:SetCursorPosition(0) end
-    tStartBox:SetScript('OnTextChanged', function(self)
-        local txt = self:GetText() or ''
-        if txt == draft.timeStart then return end
-        draft.timeStart = txt
-        markDirty()
+
+    local tStartBtn = makeSelectButton(formPanel, 68, 24)
+    tStartBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 274, -160)
+    local tStartLbl = makeLabel(tStartBtn, 12, false, c.text)
+    tStartLbl:SetPoint('LEFT', tStartBtn, 'LEFT', 6, 0)
+    tStartLbl:SetPoint('RIGHT', tStartBtn, 'RIGHT', -18, 0)
+    tStartLbl:SetJustifyH('CENTER')
+    tStartLbl:SetText(draft.timeStart)
+
+    local tStartMenu = buildFlatMenu(tStartBtn, 188, TIME_OPTIONS, function() return draft.timeStart end, function(val)
+        if draft.timeStart ~= val then
+            draft.timeStart = val
+            tStartLbl:SetText(val)
+            markDirty()
+        end
+    end, 3)
+    tStartBtn:SetScript('OnClick', function()
+        local show = not tStartMenu:IsShown()
+        closeAllMenus(tStartMenu)
+        if show then tStartMenu:Show() else tStartMenu:Hide() end
     end)
 
     local timeDash = makeLabel(formPanel, 12, false, c.mutedText)
-    timeDash:SetPoint('LEFT', tStartBox, 'RIGHT', 5, 0)
+    timeDash:SetPoint('LEFT', tStartBtn, 'RIGHT', 4, 0)
     timeDash:SetText('–')
 
-    local tEndBox = makeEditBox(formPanel, 64, 24, 6)
-    tEndBox:SetPoint('LEFT', timeDash, 'RIGHT', 5, 0)
-    tEndBox:SetMaxLetters(5)
-    tEndBox:SetText(draft.timeEnd)
-    if tEndBox.SetCursorPosition then tEndBox:SetCursorPosition(0) end
-    tEndBox:SetScript('OnTextChanged', function(self)
-        local txt = self:GetText() or ''
-        if txt == draft.timeEnd then return end
-        draft.timeEnd = txt
-        markDirty()
+    local tEndBtn = makeSelectButton(formPanel, 68, 24)
+    tEndBtn:SetPoint('LEFT', timeDash, 'RIGHT', 4, 0)
+    local tEndLbl = makeLabel(tEndBtn, 12, false, c.text)
+    tEndLbl:SetPoint('LEFT', tEndBtn, 'LEFT', 6, 0)
+    tEndLbl:SetPoint('RIGHT', tEndBtn, 'RIGHT', -18, 0)
+    tEndLbl:SetJustifyH('CENTER')
+    tEndLbl:SetText(draft.timeEnd)
+
+    local tEndMenu = buildFlatMenu(tEndBtn, 188, TIME_OPTIONS, function() return draft.timeEnd end, function(val)
+        if draft.timeEnd ~= val then
+            draft.timeEnd = val
+            tEndLbl:SetText(val)
+            markDirty()
+        end
+    end, 3)
+    tEndBtn:SetScript('OnClick', function()
+        local show = not tEndMenu:IsShown()
+        closeAllMenus(tEndMenu)
+        if show then tEndMenu:Show() else tEndMenu:Hide() end
     end)
 
-    -- Row 4: Needs (soft role-colored blocks with - / + steppers, panelEdge border)
+    -- Row 4: Needs (centered static count + - / + steppers, rectangular)
     local needsLbl = makeLabel(formPanel, 12, false, c.mutedText)
     needsLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -192)
     needsLbl:SetText(T('Потреба в ролях (Т / Х / Д)'))
@@ -844,53 +883,39 @@ local function renderAuthor()
         rl:SetPoint('LEFT', rBox, 'LEFT', 8, 0)
         rl:SetText(T(ROLE_LABELS[rKey]))
 
-        local minusBtn = makeButton(rBox, nil, { rounded = true })
+        local minusBtn = makeButton(rBox, nil)
         minusBtn:SetSize(20, 20)
-        minusBtn:SetPoint('RIGHT', rBox, 'RIGHT', -60, 0)
+        minusBtn:SetPoint('RIGHT', rBox, 'RIGHT', -56, 0)
         minusBtn:SetText('-')
 
-        local nb = makeEditBox(rBox, 32, 22, 4)
-        nb:SetPoint('LEFT', minusBtn, 'RIGHT', 3, 0)
-        nb:SetNumeric(true)
-        nb:SetMaxLetters(2)
-        nb:SetText(tostring(initCnt))
-        if nb.SetCursorPosition then nb:SetCursorPosition(0) end
+        local cntLbl = makeLabel(rBox, 12, true, c.text)
+        cntLbl:SetSize(28, 20)
+        cntLbl:SetPoint('LEFT', minusBtn, 'RIGHT', 2, 0)
+        cntLbl:SetJustifyH('CENTER')
+        cntLbl:SetText(tostring(initCnt))
 
-        local plusBtn = makeButton(rBox, nil, { rounded = true })
+        local plusBtn = makeButton(rBox, nil)
         plusBtn:SetSize(20, 20)
-        plusBtn:SetPoint('LEFT', nb, 'RIGHT', 3, 0)
+        plusBtn:SetPoint('LEFT', cntLbl, 'RIGHT', 2, 0)
         plusBtn:SetText('+')
-
-        local function syncRoleColor(val)
-            local col = val > 0 and ROLE_COLORS[rKey] or c.mutedText
-            rl:SetTextColor(col[1], col[2], col[3])
-        end
 
         local function applyRoleVal(val)
             local clamped = math.max(0, math.min(40, val))
             if clamped ~= (draft.needs[rKey] or 0) then
                 draft.needs[rKey] = clamped
-                syncRoleColor(clamped)
+                local col = clamped > 0 and ROLE_COLORS[rKey] or c.mutedText
+                rl:SetTextColor(col[1], col[2], col[3])
+                cntLbl:SetText(tostring(clamped))
                 markDirty()
-            end
-            if tostring(clamped) ~= (nb:GetText() or '') then
-                nb:SetText(tostring(clamped))
             end
         end
 
         minusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) - 1) end)
         plusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) + 1) end)
-        nb:SetScript('OnTextChanged', function(self)
-            local val = tonumber(self:GetText()) or 0
-            if val == (draft.needs[rKey] or 0) then return end
-            draft.needs[rKey] = val
-            syncRoleColor(val)
-            markDirty()
-        end)
         nx = nx + 140
     end
 
-    -- Description (180 B, multiline, Enter clears focus, \n stripped)
+    -- Description (180 B, multiline, explicit width for right-edge wrap)
     local descLbl = makeLabel(formPanel, 12, false, c.mutedText)
     descLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -248)
     descLbl:SetText(T('Опис (до 180 B)'))
@@ -905,6 +930,7 @@ local function renderAuthor()
     local descBox = CreateFrame('EditBox', nil, descPanel)
     descBox:SetPoint('TOPLEFT', descPanel, 'TOPLEFT', 8, -6)
     descBox:SetPoint('BOTTOMRIGHT', descPanel, 'BOTTOMRIGHT', -8, 6)
+    descBox:SetWidth(leftW - 40)
     descBox:SetMultiLine(true)
     descBox:SetAutoFocus(false)
     if UIStyle.Font then UIStyle.Font(descBox, 12) end
@@ -928,10 +954,10 @@ local function renderAuthor()
         markDirty()
     end)
 
-    -- Open recruitment checkbox (native check texture, no unsupported unicode glyph)
+    -- Open recruitment checkbox above subtle divider + single-row action footer
     local openBtn = CreateFrame('Button', nil, formPanel)
-    openBtn:SetSize(160, 24)
-    openBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -350)
+    openBtn:SetSize(160, 22)
+    openBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -348)
     local openBox = UIStyle.PanelFrame(openBtn, 'panelEdge')
     openBox:SetSize(18, 18)
     openBox:SetPoint('LEFT', openBtn, 'LEFT', 0, 0)
@@ -954,16 +980,42 @@ local function renderAuthor()
         markDirty()
     end)
 
-    -- Announce / Delete / Save buttons
+    local footerSep = makeDivider(formPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.28 })
+    footerSep:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 48)
+
+    -- Single-row footer buttons: Delete + Announce + Save
     if editing then
-        announceBtn = makeButton(formPanel, nil, { rounded = true })
-        announceBtn:SetSize(156, 26)
-        announceBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 180, -349)
+        local delBtn = makeButton(formPanel, 'danger')
+        delBtn:SetSize(86, 26)
+        delBtn:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 12)
+        delBtn:SetText(T('Видалити'))
+        delBtn:SetScript('OnClick', function()
+            if StaticPopup_Show then
+                local dlg = StaticPopup_Show('OLDKRAKEN_STATIC_DELETE', editing.name)
+                if dlg then
+                    dlg.data = function()
+                        Statics:DeleteStatic(editing.id)
+                        selectedStaticId = nil
+                        currentView = 'browse'
+                        refreshUI()
+                    end
+                end
+            else
+                Statics:DeleteStatic(editing.id)
+                selectedStaticId = nil
+                currentView = 'browse'
+                refreshUI()
+            end
+        end)
+
+        announceBtn = makeButton(formPanel, nil)
+        announceBtn:SetSize(134, 26)
+        announceBtn:SetPoint('LEFT', delBtn, 'RIGHT', 8, 0)
 
         local function updateAnnounceBtn()
             local rem = Statics:GetAnnounceCooldownRemaining(editing.id)
             if not editing.open then
-                announceBtn:SetText(T('Анонсувати в /g'))
+                announceBtn:SetText(T('Анонс в /g'))
                 setBtnEnabled(announceBtn, false)
             elseif rem > 0 then
                 local mm = math.floor(rem / 60)
@@ -971,7 +1023,7 @@ local function renderAuthor()
                 announceBtn:SetText(string.format(T('Анонс (%d:%02d)'), mm, ss))
                 setBtnEnabled(announceBtn, false)
             else
-                announceBtn:SetText(T('Анонсувати в /g'))
+                announceBtn:SetText(T('Анонс в /g'))
                 setBtnEnabled(announceBtn, true)
             end
         end
@@ -993,33 +1045,10 @@ local function renderAuthor()
                 end
             end)
         end
-
-        local delBtn = makeButton(formPanel, 'danger', { rounded = true })
-        delBtn:SetSize(100, 28)
-        delBtn:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 12)
-        delBtn:SetText(T('Видалити'))
-        delBtn:SetScript('OnClick', function()
-            if StaticPopup_Show then
-                local dlg = StaticPopup_Show('OLDKRAKEN_STATIC_DELETE', editing.name)
-                if dlg then
-                    dlg.data = function()
-                        Statics:DeleteStatic(editing.id)
-                        selectedStaticId = nil
-                        currentView = 'browse'
-                        refreshUI()
-                    end
-                end
-            else
-                Statics:DeleteStatic(editing.id)
-                selectedStaticId = nil
-                currentView = 'browse'
-                refreshUI()
-            end
-        end)
     end
 
-    saveBtn = makeButton(formPanel, 'primary', { rounded = true })
-    saveBtn:SetSize(196, 28)
+    saveBtn = makeButton(formPanel, 'primary')
+    saveBtn:SetSize(editing and 176 or 196, 26)
     saveBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
     saveBtn:SetText(editing and T('Зберегти зміни') or T('Створити й опублікувати'))
     saveBtn:SetScript('OnClick', function()
@@ -1116,7 +1145,8 @@ local function renderAuthor()
         -- Roster section below form (left column, 2-column member cards)
         local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
         rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-        rosterHdr:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, draft.size))
+        rosterHdrRef = rosterHdr
+        updateRosterHeader()
         leftY = leftY - 24
 
         if #draft.roster == 0 then
