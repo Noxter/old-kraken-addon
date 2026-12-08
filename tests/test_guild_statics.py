@@ -623,6 +623,77 @@ def test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed():
     ''')
 
 
+def test_delete_static_clears_my_apps_and_dismiss_non_pending():
+    rl_lua = make_env('Лидер')
+    pl_lua = make_env('Гравець')
+
+    def deliver(src_lua, dst_lua, sender):
+        queue = list(src_lua.eval('OldKraken.Communication.queue'))
+        pairs = []
+        for idx in range(1, len(queue) + 1):
+            job = src_lua.eval(f'OldKraken.Communication.queue[{idx}]')
+            pairs.append((job['message'], job['channel'] or 'GUILD'))
+        src_lua.execute('OldKraken.Communication.queue = {}')
+        for msg, chan in pairs:
+            dst_lua.globals()._MSG = msg
+            dst_lua.globals()._CHAN = chan
+            dst_lua.globals()._SENDER = sender
+            dst_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _MSG, _CHAN, _SENDER)")
+
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local s, err = S:SaveStatic({
+            name = 'Delete Cleanup Test',
+            size = 20,
+            style = 'progress',
+            loot = 'MS > OS',
+            days = { 'Ср' },
+            timeStart = '20:00',
+            timeEnd = '23:00',
+            open = true,
+            needs = { T = 1, H = 1, D = 5 },
+        })
+        assert(s ~= nil, err)
+        _G._DEL_SID = s.id
+        local ok, appId = S:SubmitApplication(s.id, {
+            applicant = 'Лидер',
+            classFile = 'WARRIOR',
+            level = 60,
+            role = 'T',
+            attendance = 'full',
+        })
+        assert(ok, appId)
+        assert(S:DecideApplication(appId, 'accepted'))
+    ''')
+    static_id = rl_lua.eval('_G._DEL_SID')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok, appId = S:SubmitApplication({static_id!r}, {{
+            applicant = 'Гравець',
+            classFile = 'MAGE',
+            level = 60,
+            role = 'D',
+            attendance = 'full',
+        }})
+        assert(ok, appId)
+    ''')
+    deliver(pl_lua, rl_lua, 'Гравець')
+
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        assert(S:DeleteStatic({static_id!r}))
+        assert(S:GetMyAppFor({static_id!r}, 'Лидер') == nil, 'DeleteStatic must clear owner myApps')
+    ''')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        assert(S:GetMyAppFor({static_id!r}, 'Гравець') == nil, 'STDEL must clear player myApps')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -632,4 +703,5 @@ if __name__ == '__main__':
     test_tombstone_sync_ttl_and_prune()
     test_remove_roster_member_clears_inbox_and_marks_removed()
     test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed()
+    test_delete_static_clears_my_apps_and_dismiss_non_pending()
     print('Guild Statics checks passed')

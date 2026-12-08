@@ -451,6 +451,21 @@ local function applyIncomingStatic(sender, payload)
     fireChanged()
 end
 
+local function clearStaticApps(staticId, notifyPlayer)
+    if not storage then return end
+    for appId, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId then storage.inboxApps[appId] = nil end
+    end
+    for key, app in pairs(storage.myApps) do
+        if app.staticId == staticId then
+            if notifyPlayer and (app.status == 'pending' or app.status == 'accepted') then
+                chatInfo(string.format(T('Статик «%s» видалено (%s).'), app.staticName or staticId, app.applicant or ''))
+            end
+            storage.myApps[key] = nil
+        end
+    end
+end
+
 local function applyIncomingDelete(sender, payload)
     if not ensureStorage() then return end
     local fields = codec._unpackFields(payload, 4)
@@ -467,6 +482,7 @@ local function applyIncomingDelete(sender, payload)
         storage.items[id] = nil
     end
     storage.tombstones[id] = { rev = rev, deletedAt = deletedAt, rl = rl }
+    clearStaticApps(id, true)
     fireChanged()
 end
 
@@ -751,9 +767,7 @@ function Statics:DeleteStatic(staticId)
     local now = nowTime()
     storage.items[staticId] = nil
     storage.tombstones[staticId] = { rev = rev, deletedAt = now, rl = identity }
-    for appId, app in pairs(storage.inboxApps) do
-        if app.staticId == staticId then storage.inboxApps[appId] = nil end
-    end
+    clearStaticApps(staticId, false)
     if comm and comm.ready then
         comm:SendProtocol('STDEL', codec._pack({ staticId, identity, tostring(rev), tostring(now) }))
     end
@@ -888,6 +902,16 @@ function Statics:WithdrawMyApplication(staticId, applicant)
     if myApp.id and storage.inboxApps[myApp.id] then
         storage.inboxApps[myApp.id] = nil
     end
+    fireChanged()
+    return true
+end
+
+function Statics:DismissMyApplication(staticId, applicant)
+    if not ensureStorage() then return false end
+    local appKey = staticId .. '\001' .. applicant
+    local myApp = storage.myApps[appKey]
+    if not myApp or myApp.status == 'pending' then return false end
+    storage.myApps[appKey] = nil
     fireChanged()
     return true
 end
