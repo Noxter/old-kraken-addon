@@ -110,5 +110,5 @@ GF2^KIND^ID^PART^COUNT^HEX
 ## 8. Передача політики сумісності (`OKP^GATE^`)
 
 - Формат кадру поза `GF2`: `OKP^GATE^<senderVersion>^<minSupported>` у каналі `GUILD` (`WHISPER` відхиляється).
-- У `0.5.12` механізм працює в **режимі очікування**: `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `GATE_RECEIVER_ENABLED = true` — аддон **не розсилає** `OKP^GATE^` і **не блокує** жодну версію.
+- У поточній alpha-версії `0.5.13-alpha.1` механізм працює в **режимі очікування**: `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `GATE_RECEIVER_ENABLED = true` — аддон **не розсилає** `OKP^GATE^` і **не блокує** жодну версію.
 - Детальні правила авторизації (`rankIndex <= 1`, presence, GM-пріоритет) та життєвого циклу наведено в [PROTOCOL_COMPATIBILITY.md](PROTOCOL_COMPATIBILITY.md).
