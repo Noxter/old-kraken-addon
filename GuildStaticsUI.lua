@@ -42,7 +42,7 @@ local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято',
 
 local CONTENT_W = 884
 local CARD_W = 428
-local CARD_H = 264
+local CARD_H = 276
 local CARD_GAP = 14
 
 local pageFrame, scrollChild, refreshUI
@@ -349,13 +349,17 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
         vLbl:SetText(mr[2])
     end
 
+    local slotsHdr = makeLabel(card, 11, false, c.mutedText)
+    slotsHdr:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -122)
+    slotsHdr:SetText(T('Вільні слоти'))
+
     local needs = s.needs or { T = 0, H = 0, D = 0 }
     local rx = 12
     for _, roleKey in ipairs({ 'T', 'H', 'D' }) do
         local cnt = tonumber(needs[roleKey]) or 0
         local pill = UIStyle.PanelFrame(card, 'panelEdge')
         pill:SetSize(78, 22)
-        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -124)
+        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -138)
         local rc = cnt > 0 and (ROLE_COLORS[roleKey] or c.text) or c.mutedText
         tintBorder(pill, rc, cnt > 0 and 0.65 or 0.30)
         local pText = makeLabel(pill, 11, cnt > 0, rc)
@@ -365,7 +369,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     end
 
     local desc = makeLabel(card, 12, false, c.mutedText)
-    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -152)
+    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -166)
     desc:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 44)
     desc:SetJustifyH('LEFT')
     desc:SetJustifyV('MIDDLE')
@@ -1373,9 +1377,9 @@ local function renderDetails()
 
     -- Right column: Application Form
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
-    formPanel:SetSize(CARD_W, 396)
+    formPanel:SetSize(CARD_W, 368)
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
-    UIStyle.Panel(formPanel, 0, 0, CARD_W, 396)
+    UIStyle.Panel(formPanel, 0, 0, CARD_W, 368)
 
     local backBtn = makeButton(formPanel, nil)
     backBtn:SetSize(116, 22)
@@ -1508,12 +1512,12 @@ local function renderDetails()
         rCard.fill = bg.fill
         rCard.borderEdges = bg.borderEdges
 
-        local rTitle = makeLabel(rCard, 12, true, ROLE_COLORS[rKey] or c.text)
-        rTitle:SetPoint('TOPLEFT', rCard, 'TOPLEFT', 10, -7)
+        local rTitle = makeLabel(bg, 12, true, ROLE_COLORS[rKey] or c.text)
+        rTitle:SetPoint('TOPLEFT', bg, 'TOPLEFT', 10, -7)
         rTitle:SetText(T(ROLE_LABELS[rKey]))
 
-        local rFree = makeLabel(rCard, 11, false, c.mutedText)
-        rFree:SetPoint('TOPLEFT', rCard, 'TOPLEFT', 10, -24)
+        local rFree = makeLabel(bg, 11, false, c.mutedText)
+        rFree:SetPoint('TOPLEFT', bg, 'TOPLEFT', 10, -24)
         rFree:SetText(string.format(T('Вільно: %d'), tonumber(needs[rKey]) or 0))
 
         roleCards[rKey] = rCard
@@ -1565,9 +1569,9 @@ local function renderDetails()
     noteCounter:SetText('0 / 150 B')
 
     local notePanel = CreateFrame('Frame', nil, formPanel)
-    notePanel:SetSize(CARD_W - 24, 88)
+    notePanel:SetSize(CARD_W - 24, 58)
     notePanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY - 18)
-    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 88)
+    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 58)
 
     local noteBox = CreateFrame('EditBox', nil, notePanel)
     noteBox:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 8, -6)
