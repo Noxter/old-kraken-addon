@@ -283,11 +283,21 @@ local function showArmoryDialog(charName)
 end
 
 local function makeArmoryButton(parent, charName)
-    local btn = makeButton(parent, nil, { rounded = true })
-    btn:SetSize(58, 20)
+    local btn = makeButton(parent, nil)
+    btn:SetSize(54, 20)
     btn:SetText('Armory')
     btn:SetScript('OnClick', function() showArmoryDialog(charName) end)
     return btn
+end
+
+local function classLabel(classFile)
+    if type(LOCALIZED_CLASS_NAMES_MALE) == 'table' and classFile and LOCALIZED_CLASS_NAMES_MALE[classFile] then
+        return LOCALIZED_CLASS_NAMES_MALE[classFile]
+    end
+    if type(classFile) == 'string' and classFile ~= '' then
+        return classFile:sub(1, 1):upper() .. classFile:sub(2):lower()
+    end
+    return ''
 end
 
 StaticPopupDialogs.OLDKRAKEN_STATIC_DELETE = {
@@ -1336,15 +1346,11 @@ local function renderAuthor()
             local col = (idx - 1) % 2
             local row = math.floor((idx - 1) / 2)
             local mCard = track(CreateFrame('Frame', nil, scrollChild))
-            mCard:SetSize(214, 34)
-            mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 40)
-            UIStyle.Panel(mCard, 0, 0, 214, 34)
+            mCard:SetSize(214, 44)
+            mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 50)
+            UIStyle.Panel(mCard, 0, 0, 214, 44)
 
-            local mName = makeLabel(mCard, 12, true, c.text)
-            mName:SetPoint('LEFT', mCard, 'LEFT', 8, 0)
-            mName:SetText(string.format('%s (%s)', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
-
-            local xBtn = makeButton(mCard, 'danger', { rounded = true })
+            local xBtn = makeButton(mCard, 'danger')
             xBtn:SetSize(20, 20)
             xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
             xBtn:SetText('×')
@@ -1355,6 +1361,20 @@ local function renderAuthor()
 
             local armBtn = makeArmoryButton(mCard, m.name)
             armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
+
+            local mName = makeLabel(mCard, 12, true, c.text)
+            mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -7)
+            mName:SetPoint('RIGHT', armBtn, 'LEFT', -6, 0)
+            mName:SetJustifyH('LEFT')
+            mName:SetText(coloredName(m.name, m.classFile))
+
+            local cls = classLabel(m.classFile)
+            local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
+            local mSub = makeLabel(mCard, 11, false, c.mutedText)
+            mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -24)
+            mSub:SetPoint('RIGHT', armBtn, 'LEFT', -6, 0)
+            mSub:SetJustifyH('LEFT')
+            mSub:SetText(cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored)
             end
         end
 
@@ -1373,7 +1393,7 @@ local function renderAuthor()
         rightY = rightY - 68
     end
 
-    local leftEnd = math.abs(leftY) + rosterRows * 40 + 20
+    local leftEnd = math.abs(leftY) + rosterRows * 50 + 20
     local rightEnd = math.abs(rightY) + 20
     scrollChild:SetHeight(math.max(leftEnd, rightEnd, 510))
 end
