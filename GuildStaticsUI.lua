@@ -765,10 +765,38 @@ local function renderAuthor()
     sizeDropLbl:SetJustifyH('LEFT')
     sizeDropLbl:SetText(sizeShortLabel(draft.size))
 
+    local roleSyncers = {}
+    local function maxNeedsBudget()
+        local sz = tonumber(draft.size) or 20
+        local filled = #(draft.roster or {})
+        return math.max(0, sz - filled)
+    end
+
+    local function clampNeedsToSize()
+        local budget = maxNeedsBudget()
+        local total = (draft.needs.T or 0) + (draft.needs.H or 0) + (draft.needs.D or 0)
+        if total > budget then
+            local excess = total - budget
+            for _, k in ipairs({ 'D', 'H', 'T' }) do
+                if excess <= 0 then break end
+                local cur = draft.needs[k] or 0
+                if cur > 0 then
+                    local take = math.min(cur, excess)
+                    draft.needs[k] = cur - take
+                    excess = excess - take
+                end
+            end
+        end
+        for _, k in ipairs({ 'T', 'H', 'D' }) do
+            if roleSyncers[k] then roleSyncers[k]() end
+        end
+    end
+
     local sizeMenu = buildFlatMenu(formPanel, sizeDropBtn, 224, SIZE_OPTIONS, function() return draft.size end, function(val)
         if draft.size ~= val then
             draft.size = val
             sizeDropLbl:SetText(sizeShortLabel(val))
+            clampNeedsToSize()
             updateRosterHeader()
             markDirty()
         end
@@ -935,13 +963,24 @@ local function renderAuthor()
         plusBtn:SetPoint('LEFT', cntLbl, 'RIGHT', 2, 0)
         plusBtn:SetText('+')
 
+        local function syncRoleUI()
+            local cur = tonumber(draft.needs[rKey]) or 0
+            local col = cur > 0 and ROLE_COLORS[rKey] or c.mutedText
+            rl:SetTextColor(col[1], col[2], col[3])
+            cntLbl:SetText(tostring(cur))
+        end
+        roleSyncers[rKey] = syncRoleUI
+
         local function applyRoleVal(val)
-            local clamped = math.max(0, math.min(40, val))
+            local otherSum = 0
+            for _, k in ipairs({ 'T', 'H', 'D' }) do
+                if k ~= rKey then otherSum = otherSum + (tonumber(draft.needs[k]) or 0) end
+            end
+            local maxForThis = math.max(0, maxNeedsBudget() - otherSum)
+            local clamped = math.max(0, math.min(maxForThis, val))
             if clamped ~= (draft.needs[rKey] or 0) then
                 draft.needs[rKey] = clamped
-                local col = clamped > 0 and ROLE_COLORS[rKey] or c.mutedText
-                rl:SetTextColor(col[1], col[2], col[3])
-                cntLbl:SetText(tostring(clamped))
+                syncRoleUI()
                 markDirty()
             end
         end
