@@ -802,19 +802,20 @@ local function solid(frame, layer, color, alpha)
     return texture
 end
 
--- Four 1 px edges whose colour can be changed later through SetBorderColor.
+-- Four edges (>= 1.5 UI units so 1080p fractional UIScale never drops to 0 px) whose colour can be changed later through SetBorderColor.
 local function createBorder(frame, color)
     local edges = {}
+    local edgeSize = 1.5
     for i, side in ipairs({'TOP', 'BOTTOM', 'LEFT', 'RIGHT'}) do
         local edge = solid(frame, 'BORDER', color)
         if side == 'TOP' or side == 'BOTTOM' then
             edge:SetPoint(side .. 'LEFT', frame, side .. 'LEFT', 0, 0)
             edge:SetPoint(side .. 'RIGHT', frame, side .. 'RIGHT', 0, 0)
-            edge:SetHeight(1)
+            edge:SetHeight(edgeSize)
         else
             edge:SetPoint('TOP' .. side, frame, 'TOP' .. side, 0, 0)
             edge:SetPoint('BOTTOM' .. side, frame, 'BOTTOM' .. side, 0, 0)
-            edge:SetWidth(1)
+            edge:SetWidth(edgeSize)
         end
         edges[i] = edge
     end
