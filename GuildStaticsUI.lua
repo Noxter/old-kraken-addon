@@ -116,6 +116,14 @@ local function openWhisperTo(targetName, text)
     end
 end
 
+local function attachOnlineDot(parent, name, xOffset)
+    local dot = parent:CreateTexture(nil, 'ARTWORK')
+    dot:SetSize(9, 9)
+    dot:SetPoint('LEFT', parent, 'LEFT', xOffset or 10, 0)
+    dot:SetTexture(Statics:IsPlayerOnline(name) and ONLINE_TEX or OFFLINE_TEX)
+    return dot
+end
+
 local function tintBorder(frame, col, alpha)
     if frame and type(frame.borderEdges) == 'table' then
         for _, edge in ipairs(frame.borderEdges) do
@@ -1508,11 +1516,12 @@ local function renderAuthor()
                     rightAnchor = wBtn
                 end
 
+                local dot = attachOnlineDot(mCard, m.name, 10)
                 local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
                 local lineText = string.format('%s · %s', coloredName(m.name, m.classFile), roleColored)
                 if m.name == me then
                     local roleBtn = CreateFrame('Button', nil, mCard)
-                    roleBtn:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -4)
+                    roleBtn:SetPoint('TOPLEFT', dot, 'RIGHT', 6, 10)
                     roleBtn:SetPoint('BOTTOMRIGHT', rightAnchor, 'BOTTOMLEFT', -6, 4)
                     roleBtn:SetText(T(ROLE_LABELS[m.role] or 'ДД'))
                     local mLbl = makeLabel(roleBtn, 12, true, c.text)
@@ -1545,7 +1554,7 @@ local function renderAuthor()
                     end)
                 else
                     local mLbl = makeLabel(mCard, 12, true, c.text)
-                    mLbl:SetPoint('LEFT', mCard, 'LEFT', 10, 0)
+                    mLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
                     mLbl:SetPoint('RIGHT', rightAnchor, 'LEFT', -6, 0)
                     mLbl:SetJustifyH('LEFT')
                     mLbl:SetText(lineText)
@@ -1595,8 +1604,9 @@ local function renderDetails()
             row:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
             UIStyle.Panel(row, 0, 0, CARD_W, 32)
 
+            local dot = attachOnlineDot(row, m.name, 10)
             local lbl = makeLabel(row, 12, true, c.text)
-            lbl:SetPoint('LEFT', row, 'LEFT', 10, 0)
+            lbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
             lbl:SetText(string.format('%s · %s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
 
             local armBtn = makeArmoryButton(row, m.name)
