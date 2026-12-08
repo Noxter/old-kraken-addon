@@ -231,6 +231,7 @@ def test_sentby_applicant_and_whisper_dropped():
         assert(#inbox == 1 and inbox[1].applicant == 'МійАльт' and inbox[1].sentBy == 'Гравець')
         local ok = S:DecideApplication(inbox[1].id, 'accepted')
         assert(ok == true)
+        assert(#S:GetInboxForStatic(_G.TEST_STATIC_ID) == 0, 'Decided app must be removed from inbox')
         local s = S:GetStatic(_G.TEST_STATIC_ID)
         assert(#s.roster == 1 and s.roster[1].name == 'МійАльт' and s.needs.T == 0)
         -- STRESP queued to sentBy ('Гравець')

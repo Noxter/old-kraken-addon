@@ -647,14 +647,11 @@ function Statics:GetInboxForStatic(staticId)
     if not ensureStorage() then return {} end
     local out = {}
     for _, app in pairs(storage.inboxApps) do
-        if app.staticId == staticId then
+        if app.staticId == staticId and app.status == 'pending' then
             out[#out + 1] = app
         end
     end
     table.sort(out, function(a, b)
-        if (a.status == 'pending') ~= (b.status == 'pending') then
-            return a.status == 'pending'
-        end
         return (a.createdAt or 0) > (b.createdAt or 0)
     end)
     return out
@@ -960,6 +957,7 @@ function Statics:DecideApplication(appId, decision)
         comm:SendProtocol('STRESP', rpayload, app.sentBy)
     end
 
+    storage.inboxApps[appId] = nil
     fireChanged()
     return true
 end
