@@ -3216,6 +3216,164 @@ def test_workshop_recipes_index_debounce_and_roster_cache():
     ''')
 
 
+def test_workshop_recipes_r2_fixes():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local timers = {}
+        C_Timer.After = function(delay, fn) timers[#timers + 1] = { delay = delay, fn = fn } end
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, total = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.total = s.total + (elapsedMs or 0)
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+        debugprofilestop = function() return 10 end
+
+        local bobOnline = true
+        local carolOnline = false
+        GetNumGuildMembers = function() return 3 end
+        GetGuildRosterInfo = function(i)
+            if i == 1 then return 'Alice Mon', 'Officer', 1, 60, 'Mage', '', '', '', true, 0, 'MAGE'
+            elseif i == 2 then return 'Bob Mon', 'Member', 2, 60, 'Warrior', '', '', '', bobOnline, 0, 'WARRIOR'
+            elseif i == 3 then return 'Carol Mon', 'Member', 2, 60, 'Priest', '', '', '', carolOnline, 0, 'PRIEST'
+            end
+        end
+
+        local function flushTimers()
+            while #timers > 0 do
+                local batch = timers
+                timers = {}
+                for _, item in ipairs(batch) do item.fn() end
+            end
+        end
+
+        -- 1. storeRecipe: older relayed record with different metadata must NOT overwrite newer record;
+        --    equal timestamp allows metadata correction; directOverride bypasses timestamp.
+        local now = GetServerTime()
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4001, item = 99401, profession = 171, seen = now - 100, name = 'Newer Flask', product = 'Newer Flask' },
+        }, true, false))
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4001, item = 99402, profession = 171, seen = now - 500, name = 'Older Flask', product = 'Older Flask' },
+        }, true, false))
+        local scopeKey = 'Realm\\001Guild'
+        local bobRec = OldKraken.DB.workshop.guilds[scopeKey].recipes['Bob Mon'][4001]
+        assert(bobRec.seen == now - 100 and bobRec.item == 99401 and bobRec.name == 'Newer Flask',
+            'older relayed record must not overwrite newer record with different metadata')
+
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4001, item = 99403, profession = 171, seen = now - 100, name = 'Corrected Flask', product = 'Corrected Flask' },
+        }, true, false))
+        bobRec = OldKraken.DB.workshop.guilds[scopeKey].recipes['Bob Mon'][4001]
+        assert(bobRec.seen == now - 100 and bobRec.item == 99403 and bobRec.name == 'Corrected Flask',
+            'equal timestamp must allow metadata correction')
+
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4001, item = 99404, profession = 171, seen = now - 600, name = 'Direct Override Flask', product = 'Direct Override Flask' },
+        }, false, true))
+        bobRec = OldKraken.DB.workshop.guilds[scopeKey].recipes['Bob Mon'][4001]
+        assert(bobRec.seen == now - 600 and bobRec.item == 99404 and bobRec.name == 'Direct Override Flask',
+            'directOverride must still bypass timestamp')
+
+        -- 2. ensureRecipeIndex: debounce pending must block WORKSHOP_INDEX_CHANGED listeners and render/RefreshPanel
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+
+        local listenerCalls = 0
+        OldKraken:On('WORKSHOP_INDEX_CHANGED', function()
+            listenerCalls = listenerCalls + 1
+            OldKraken.WorkshopRecipes:GetProfessionSummaries()
+        end)
+
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4002, item = 99405, profession = 171, seen = now - 50, name = 'Scan Two', product = 'Scan Two' },
+        }, false, true))
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        assert(#timers >= 1)
+        -- Mid-scan bump so indexedRevision ~= indexRevision on completion
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 4003, item = 99406, profession = 171, seen = now - 40, name = 'Scan Three', product = 'Scan Three' },
+        }, false, true))
+
+        OldKraken.perfStats = {}
+        listenerCalls = 0
+        local debounceTimers = {}
+        -- Step only non-0.5s scan timers; capture 0.5s debounce timer without firing it
+        for _ = 1, 20 do
+            if #timers == 0 then break end
+            local batch = timers; timers = {}
+            for _, item in ipairs(batch) do
+                if item.delay == 0.5 then
+                    debounceTimers[#debounceTimers + 1] = item
+                else
+                    item.fn()
+                end
+            end
+        end
+        assert(listenerCalls == 1, 'WORKSHOP_INDEX_CHANGED listener should fire once on first scan completion')
+        assert(#debounceTimers == 1, '0.5s debounce timer must be scheduled before WORKSHOP_INDEX_CHANGED fires')
+        local scansBeforeWindowCalls = OldKraken.perfStats['wk.recipes.scan'] and OldKraken.perfStats['wk.recipes.scan'].calls or 0
+
+        -- Calls during the 0.5s debounce window must not start an early indexJob
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        OldKraken.WorkshopRecipes:GetProfessionSummaries()
+        local scansDuringWindow = OldKraken.perfStats['wk.recipes.scan'] and OldKraken.perfStats['wk.recipes.scan'].calls or 0
+        assert(scansDuringWindow == scansBeforeWindowCalls,
+            'calls during 0.5s debounce window must not start early indexJob')
+        assert(#timers == 0, 'no extra scan timers should be queued during debounce window')
+
+        -- Fire the 0.5s debounce timer -> rebuilds index once
+        for _, item in ipairs(debounceTimers) do item.fn() end
+        flushTimers()
+        local scansAfterDebounce = OldKraken.perfStats['wk.recipes.scan'] and OldKraken.perfStats['wk.recipes.scan'].calls or 0
+        assert(scansAfterDebounce == scansBeforeWindowCalls + 1,
+            'index must rebuild once after 0.5s debounce timer fires')
+        assert(#OldKraken.WorkshopRecipes:FindMasters(99406, 4003, 171) == 1,
+            'rebuilt index after debounce must include latest recipe')
+
+        -- 3. renderBody: when mastersOnline == false, byRecipe representative must not depend on roster online status
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 4010, item = 99410, profession = 171, seen = now - 200, name = 'Shared Potion', product = 'Shared Potion' },
+        }, false, true))
+        assert(OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 4010, item = 99410, profession = 171, seen = now - 100, name = 'Shared Potion', product = 'Shared Potion' },
+        }, false, true))
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        flushTimers()
+
+        local function getRepresentative(recipeId)
+            for _, f in ipairs(frames) do
+                if type(f.entry) == 'table' and f.entry.record and f.entry.record.recipe == recipeId then
+                    return f.entry.owner
+                end
+            end
+            return nil
+        end
+
+        -- Bob Mon is online, Carol Mon is offline, but Carol Mon has newer seen (1700000200 > 1700000100)
+        assert(getRepresentative(4010) == 'Carol Mon',
+            'with mastersOnline=false, byRecipe must pick newer seen (Carol Mon) regardless of Bob Mon being online, got ' .. tostring(getRepresentative(4010)))
+
+        -- Flip roster online state and force RefreshPanel() -> representative must still be Carol Mon
+        bobOnline = false
+        carolOnline = true
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GUILD_ROSTER_UPDATE and f.scripts and f.scripts.OnEvent then
+                f.scripts.OnEvent(f, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        flushTimers()
+        assert(getRepresentative(4010) == 'Carol Mon',
+            'after roster flip with mastersOnline=false, byRecipe representative must remain Carol Mon')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -3239,4 +3397,5 @@ if __name__ == '__main__':
     test_perf_boot_once_and_startup_spans()
     test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation()
     test_workshop_recipes_index_debounce_and_roster_cache()
+    test_workshop_recipes_r2_fixes()
     print('Perf diagnostics and codec/cache checks passed')

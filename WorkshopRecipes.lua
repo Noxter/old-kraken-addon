@@ -201,7 +201,7 @@ local function storeRecipe(owner,r,relayed,authoritative)
     local newRelayed=relayed and true or false
     local directOverride=authoritative and not relayed and sources[r.recipe]==true
     if not validRecord(old) or directOverride or old.seen<r.seen
-        or old.item~=r.item or old.profession~=r.profession or old.name~=r.name or old.product~=r.product then
+        or (old.seen==r.seen and (old.item~=r.item or old.profession~=r.profession or old.name~=r.name or old.product~=r.product)) then
         local staleBoundary=validRecord(old) and (GetServerTime()-old.seen>604800)~=(GetServerTime()-r.seen>604800)
         local indexDirty=not validRecord(old) or hadTomb or old.item~=r.item or old.profession~=r.profession
             or old.name~=r.name or old.product~=r.product or staleBoundary
@@ -567,7 +567,7 @@ local function scanCachedRecords(visit,done,valid)
     if C_Timer and C_Timer.After then C_Timer.After(0,step) else step() end
 end
 ensureRecipeIndex=function()
-    if indexedRevision==indexRevision or indexJob then return end
+    if indexedRevision==indexRevision or indexJob or indexDebouncePending then return end
     local job={revision=indexRevision,itemRev=itemDataRevision}; indexJob=job
     local summaries,seen,items,itemProfs,profEntries,recipeProfs={},{},{},{},{},{}
     local globalPresent,orderPresent,masterCounts={},{},{}
@@ -619,19 +619,18 @@ ensureRecipeIndex=function()
             masterRecipeCountCache={rev=job.revision,counts={}}
         end
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
-        OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
-        if indexedRevision~=indexRevision then
-            if indexedRevision>0 and C_Timer and type(C_Timer.After)=='function' then
-                if not indexDebouncePending then
-                    indexDebouncePending=true
-                    C_Timer.After(0.5,function()
-                        indexDebouncePending=false
-                        if active and indexedRevision~=indexRevision and not indexJob then ensureRecipeIndex() end
-                    end)
-                end
-            else
-                ensureRecipeIndex()
+        if indexedRevision~=indexRevision and indexedRevision>0 and C_Timer and type(C_Timer.After)=='function' then
+            if not indexDebouncePending then
+                indexDebouncePending=true
+                C_Timer.After(0.5,function()
+                    indexDebouncePending=false
+                    if active and indexedRevision~=indexRevision and not indexJob then ensureRecipeIndex() end
+                end)
             end
+        end
+        OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
+        if indexedRevision~=indexRevision and not indexDebouncePending then
+            ensureRecipeIndex()
         end
     end,function() return indexJob==job end)
 end
@@ -1771,8 +1770,8 @@ local function renderBody()
                     groupCounts[id]=(groupCounts[id] or 0)+1
                     local other=owner~=identity
                     local oldOther=old and old.owner~=identity
-                    local ownerOnline=online[owner]==true
-                    local oldOnline=old and (online[old.owner]==true) or false
+                    local ownerOnline=checkOnline and online[owner]==true or false
+                    local oldOnline=checkOnline and old and (online[old.owner]==true) or false
                     if not old or (other and not oldOther) or (other==oldOther and ((ownerOnline and not oldOnline) or (ownerOnline==oldOnline and r.seen>old.record.seen))) then grouped[id]=entry end
                 else list[#list+1]=entry end
             end
