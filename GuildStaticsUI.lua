@@ -106,6 +106,16 @@ local function setBtnEnabled(btn, enabled)
     if btn.SetAlpha then btn:SetAlpha(enabled and 1 or 0.45) end
 end
 
+local function openWhisperTo(targetName, text)
+    if type(targetName) ~= 'string' or targetName == '' then return end
+    local msg = text and string.format('/w %s %s', targetName, text) or ('/w ' .. targetName .. ' ')
+    if type(ChatFrame_OpenChat) == 'function' then
+        ChatFrame_OpenChat(msg)
+    elseif type(ChatFrame_SendTell) == 'function' then
+        ChatFrame_SendTell(targetName)
+    end
+end
+
 local function tintBorder(frame, col, alpha)
     if frame and type(frame.borderEdges) == 'table' then
         for _, edge in ipairs(frame.borderEdges) do
@@ -1434,8 +1444,8 @@ local function renderAuthor()
         end
         rosterBodyItems = {}
 
-        local rosterRows = math.ceil(#draft.roster / 2)
-        rosterPanelH = 44 + (rosterRows == 0 and 40 or (rosterRows * 50))
+        local rowCount = #draft.roster
+        rosterPanelH = 44 + (rowCount == 0 and 40 or (rowCount * 42 + 8))
         rosterPanel:SetSize(leftW, rosterPanelH)
         updateRosterHeader()
 
@@ -1448,13 +1458,12 @@ local function renderAuthor()
                 or T('Поки немає учасників у складі.'))
             rosterBodyItems[#rosterBodyItems + 1] = noRoster
         else
+            local rowW = leftW - 24
             for idx, m in ipairs(draft.roster) do
-                local col = (idx - 1) % 2
-                local row = math.floor((idx - 1) / 2)
                 local mCard = CreateFrame('Frame', nil, rosterPanel)
-                mCard:SetSize(202, 44)
-                mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12 + col * 210, -40 - row * 50)
-                UIStyle.Panel(mCard, 0, 0, 202, 44)
+                mCard:SetSize(rowW, 36)
+                mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -40 - (idx - 1) * 42)
+                UIStyle.Panel(mCard, 0, 0, rowW, 36)
                 rosterBodyItems[#rosterBodyItems + 1] = mCard
 
                 local xBtn = makeButton(mCard, 'danger')
@@ -1486,24 +1495,30 @@ local function renderAuthor()
                 local armBtn = makeArmoryButton(mCard, m.name)
                 armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
 
-                local mName = makeLabel(mCard, 12, true, c.text)
-                mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -7)
-                mName:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
-                mName:SetJustifyH('LEFT')
-                mName:SetText(coloredName(m.name, m.classFile))
+                local rightAnchor = armBtn
+                if m.name ~= me then
+                    local wBtn = makeButton(mCard, nil)
+                    wBtn:SetSize(68, 20)
+                    wBtn:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                    wBtn:SetText(T('Шепнути'))
+                    setBtnEnabled(wBtn, Statics:IsPlayerOnline(m.name))
+                    wBtn:SetScript('OnClick', function()
+                        openWhisperTo(m.name)
+                    end)
+                    rightAnchor = wBtn
+                end
 
-                local cls = classLabel(m.classFile)
                 local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
-                local subText = cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored
+                local lineText = string.format('%s · %s', coloredName(m.name, m.classFile), roleColored)
                 if m.name == me then
                     local roleBtn = CreateFrame('Button', nil, mCard)
-                    roleBtn:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -22)
-                    roleBtn:SetPoint('BOTTOMRIGHT', armBtn, 'BOTTOMLEFT', -4, 4)
+                    roleBtn:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -4)
+                    roleBtn:SetPoint('BOTTOMRIGHT', rightAnchor, 'BOTTOMLEFT', -6, 4)
                     roleBtn:SetText(T(ROLE_LABELS[m.role] or 'ДД'))
-                    local mSub = makeLabel(roleBtn, 11, false, c.mutedText)
-                    mSub:SetAllPoints(roleBtn)
-                    mSub:SetJustifyH('LEFT')
-                    mSub:SetText(subText)
+                    local mLbl = makeLabel(roleBtn, 12, true, c.text)
+                    mLbl:SetAllPoints(roleBtn)
+                    mLbl:SetJustifyH('LEFT')
+                    mLbl:SetText(lineText)
                     roleBtn:SetScript('OnEnter', function(self)
                         if not GameTooltip then return end
                         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
@@ -1529,11 +1544,11 @@ local function renderAuthor()
                         rebuildRosterCards()
                     end)
                 else
-                    local mSub = makeLabel(mCard, 11, false, c.mutedText)
-                    mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -24)
-                    mSub:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
-                    mSub:SetJustifyH('LEFT')
-                    mSub:SetText(subText)
+                    local mLbl = makeLabel(mCard, 12, true, c.text)
+                    mLbl:SetPoint('LEFT', mCard, 'LEFT', 10, 0)
+                    mLbl:SetPoint('RIGHT', rightAnchor, 'LEFT', -6, 0)
+                    mLbl:SetJustifyH('LEFT')
+                    mLbl:SetText(lineText)
                 end
             end
         end
@@ -1912,12 +1927,7 @@ local function renderDetails()
         wBtn:SetText(rlOnline and T('Шепнути РЛу') or T('Шепнути РЛу (офлайн)'))
         setBtnEnabled(wBtn, rlOnline)
         wBtn:SetScript('OnClick', function()
-            local msg = string.format('/w %s %s «%s»...', s.rl, T('Привіт! Хочу приєднатись до статика'), s.name)
-            if type(ChatFrame_OpenChat) == 'function' then
-                ChatFrame_OpenChat(msg)
-            elseif type(ChatFrame_SendTell) == 'function' then
-                ChatFrame_SendTell(s.rl)
-            end
+            openWhisperTo(s.rl, string.format('%s «%s»...', T('Привіт! Хочу приєднатись до статика'), s.name))
         end)
     end
 
