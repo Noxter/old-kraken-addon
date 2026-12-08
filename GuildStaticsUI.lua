@@ -766,10 +766,19 @@ local function renderAuthor()
     sizeDropLbl:SetText(sizeShortLabel(draft.size))
 
     local roleSyncers = {}
-    local function maxNeedsBudget()
+    local needsLbl
+    local function updateNeedsLabel()
+        if not needsLbl then return end
         local sz = tonumber(draft.size) or 20
-        local filled = #(draft.roster or {})
-        return math.max(0, sz - filled)
+        if #(draft.roster or {}) >= sz then
+            needsLbl:SetText(T('Потреба в ролях (резерв)'))
+        else
+            needsLbl:SetText(T('Потреба в ролях (Т / Х / Д)'))
+        end
+    end
+
+    local function maxNeedsBudget()
+        return math.max(0, tonumber(draft.size) or 20)
     end
 
     local function clampNeedsToSize()
@@ -790,6 +799,7 @@ local function renderAuthor()
         for _, k in ipairs({ 'T', 'H', 'D' }) do
             if roleSyncers[k] then roleSyncers[k]() end
         end
+        updateNeedsLabel()
     end
 
     local sizeMenu = buildFlatMenu(formPanel, sizeDropBtn, 224, SIZE_OPTIONS, function() return draft.size end, function(val)
@@ -933,9 +943,9 @@ local function renderAuthor()
     end)
 
     -- Row 4: Needs (centered static count + - / + steppers, rectangular)
-    local needsLbl = makeLabel(formPanel, 12, false, c.mutedText)
+    needsLbl = makeLabel(formPanel, 12, false, c.mutedText)
     needsLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -192)
-    needsLbl:SetText(T('Потреба в ролях (Т / Х / Д)'))
+    updateNeedsLabel()
     local nx = 12
     for _, rKey in ipairs({ 'T', 'H', 'D' }) do
         local rBox = UIStyle.PanelFrame(formPanel, 'panelEdge')
