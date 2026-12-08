@@ -1373,9 +1373,9 @@ local function renderDetails()
 
     -- Right column: Application Form
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
-    formPanel:SetSize(CARD_W, 420)
+    formPanel:SetSize(CARD_W, 396)
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
-    UIStyle.Panel(formPanel, 0, 0, CARD_W, 420)
+    UIStyle.Panel(formPanel, 0, 0, CARD_W, 396)
 
     local backBtn = makeButton(formPanel, nil)
     backBtn:SetSize(116, 22)
@@ -1455,6 +1455,13 @@ local function renderDetails()
     charDropLbl:SetJustifyH('LEFT')
     charDropLbl:SetText(charDisplay(selectedChar))
 
+    local detailsMenus = {}
+    local function closeDetailsMenus(except)
+        for _, m in ipairs(detailsMenus) do
+            if m ~= except and m.IsShown and m:IsShown() then m:Hide() end
+        end
+    end
+
     local charItems = {}
     for _, ch in ipairs(chars) do
         charItems[#charItems + 1] = { value = ch.name, label = charDisplay(ch), char = ch }
@@ -1463,58 +1470,93 @@ local function renderDetails()
         selectedChar = item.char
         charDropLbl:SetText(charDisplay(selectedChar))
         updateSubmitState()
-    end)
+    end, 1, detailsMenus)
     charDropBtn:SetScript('OnClick', function()
-        if charMenu:IsShown() then charMenu:Hide() else charMenu:Show() end
+        local show = not charMenu:IsShown()
+        closeDetailsMenus(charMenu)
+        if show then charMenu:Show() else charMenu:Hide() end
     end)
 
-    -- Role selection
+    -- Role selection cards (Танк / Хіл / ДД with "Вільно: N")
     local roleLbl = makeLabel(formPanel, 12, false, c.mutedText)
-    roleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -96)
-    roleLbl:SetText(T('Роль'))
-    local roleBtns = {}
-    for idx, rKey in ipairs({ 'T', 'H', 'D' }) do
-        local b = makeButton(formPanel, false)
-        b:SetSize(84, 24)
-        b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 90, -114)
-        stylePillButton(b, selectedRole == rKey)
-        b:SetText(T(ROLE_LABELS[rKey]))
-        roleBtns[rKey] = b
-        b:SetScript('OnClick', function()
-            selectedRole = rKey
-            for k, rb in pairs(roleBtns) do stylePillButton(rb, k == rKey) end
-        end)
+    roleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -94)
+    roleLbl:SetText(T('Оберіть роль'))
+
+    local roleCards = {}
+    local function syncRoleCards()
+        for rKey, card in pairs(roleCards) do
+            local active = (selectedRole == rKey)
+            if type(card.fill) == 'table' and type(card.fill.SetColorTexture) == 'function' then
+                if active then
+                    card.fill:SetColorTexture(c.primaryButton[1], c.primaryButton[2], c.primaryButton[3], 0.28)
+                else
+                    card.fill:SetColorTexture(c.panel[1], c.panel[2], c.panel[3], c.panel[4] or 0.95)
+                end
+            end
+            tintBorder(card, active and c.primaryButton or c.panelEdge, active and 0.95 or 0.65)
+        end
     end
 
-    -- Attendance dynamic options
+    local needs = s.needs or { T = 0, H = 0, D = 0 }
+    for idx, rKey in ipairs({ 'T', 'H', 'D' }) do
+        local rCard = CreateFrame('Button', nil, formPanel)
+        rCard:SetSize(129, 44)
+        rCard:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 137, -112)
+        local bg = UIStyle.PanelFrame(rCard, 'panelEdge')
+        bg:SetAllPoints(rCard)
+        if bg.EnableMouse then bg:EnableMouse(false) end
+        rCard.fill = bg.fill
+        rCard.borderEdges = bg.borderEdges
+
+        local rTitle = makeLabel(rCard, 12, true, ROLE_COLORS[rKey] or c.text)
+        rTitle:SetPoint('TOPLEFT', rCard, 'TOPLEFT', 10, -7)
+        rTitle:SetText(T(ROLE_LABELS[rKey]))
+
+        local rFree = makeLabel(rCard, 11, false, c.mutedText)
+        rFree:SetPoint('TOPLEFT', rCard, 'TOPLEFT', 10, -24)
+        rFree:SetText(string.format(T('Вільно: %d'), tonumber(needs[rKey]) or 0))
+
+        roleCards[rKey] = rCard
+        rCard:SetScript('OnClick', function()
+            selectedRole = rKey
+            syncRoleCards()
+        end)
+    end
+    syncRoleCards()
+
+    -- Attendance dropdown
     local attLbl = makeLabel(formPanel, 12, false, c.mutedText)
-    attLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -148)
+    attLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -166)
     attLbl:SetText(T('Відвідуваність'))
     local dayCount = #(s.days or {})
-    local attOpts = { { key = 'full', label = T('Стабільно всі дні') } }
+    local attOpts = { { value = 'full', label = T('Стабільно всі дні') } }
     if dayCount == 2 then
-        attOpts[#attOpts + 1] = { key = 'partial', label = T('Частково (1 з 2 днів)') }
+        attOpts[#attOpts + 1] = { value = 'partial', label = T('Частково (1 з 2 днів)') }
     elseif dayCount >= 3 then
-        attOpts[#attOpts + 1] = { key = 'partial', label = string.format(T('Частково (не всі з %d днів)'), dayCount) }
+        attOpts[#attOpts + 1] = { value = 'partial', label = string.format(T('Частково (не всі з %d днів)'), dayCount) }
     end
-    attOpts[#attOpts + 1] = { key = 'reserve', label = T('Резерв / заміна') }
+    attOpts[#attOpts + 1] = { value = 'reserve', label = T('Резерв / заміна') }
 
-    local attBtns = {}
-    for idx, opt in ipairs(attOpts) do
-        local b = makeButton(formPanel, false)
-        b:SetSize(CARD_W - 24, 24)
-        b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -166 - (idx - 1) * 28)
-        stylePillButton(b, selectedAtt == opt.key)
-        b:SetText(opt.label)
-        attBtns[opt.key] = b
-        b:SetScript('OnClick', function()
-            selectedAtt = opt.key
-            for k, ab in pairs(attBtns) do stylePillButton(ab, k == opt.key) end
-        end)
-    end
+    local attDropBtn = makeSelectButton(formPanel, CARD_W - 24, 26)
+    attDropBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -184)
+    local attDropLbl = makeLabel(attDropBtn, 12, false, c.text)
+    attDropLbl:SetPoint('LEFT', attDropBtn, 'LEFT', 8, 0)
+    attDropLbl:SetPoint('RIGHT', attDropBtn, 'RIGHT', -22, 0)
+    attDropLbl:SetJustifyH('LEFT')
+    attDropLbl:SetText(attOpts[1].label)
 
-    -- Note (150 B)
-    local noteY = -166 - #attOpts * 28 - 8
+    local attMenu = buildFlatMenu(formPanel, attDropBtn, CARD_W - 24, attOpts, function() return selectedAtt end, function(val, item)
+        selectedAtt = val
+        attDropLbl:SetText(item.label)
+    end, 1, detailsMenus)
+    attDropBtn:SetScript('OnClick', function()
+        local show = not attMenu:IsShown()
+        closeDetailsMenus(attMenu)
+        if show then attMenu:Show() else attMenu:Hide() end
+    end)
+
+    -- Note (150 B) + footer divider
+    local noteY = -220
     local noteLbl = makeLabel(formPanel, 12, false, c.mutedText)
     noteLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY)
     noteLbl:SetText(T('Коментар РЛу (до 150 B)'))
@@ -1523,13 +1565,14 @@ local function renderDetails()
     noteCounter:SetText('0 / 150 B')
 
     local notePanel = CreateFrame('Frame', nil, formPanel)
-    notePanel:SetSize(CARD_W - 24, 60)
+    notePanel:SetSize(CARD_W - 24, 88)
     notePanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY - 18)
-    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 60)
+    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 88)
 
     local noteBox = CreateFrame('EditBox', nil, notePanel)
     noteBox:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 8, -6)
     noteBox:SetPoint('BOTTOMRIGHT', notePanel, 'BOTTOMRIGHT', -8, 6)
+    noteBox:SetWidth(CARD_W - 40)
     noteBox:SetMultiLine(true)
     noteBox:SetAutoFocus(false)
     if UIStyle.Font then UIStyle.Font(noteBox, 12) end
@@ -1546,9 +1589,12 @@ local function renderDetails()
         noteCounter:SetText(string.format('%d / 150 B', #clean))
     end)
 
+    local detailsFooterSep = makeDivider(formPanel, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.28 })
+    detailsFooterSep:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 48)
+
     if s.open and filled >= s.size then
         local hint = makeLabel(formPanel, 11, false, c.brandGold)
-        hint:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 46)
+        hint:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 54)
         hint:SetWidth(CARD_W - 24)
         hint:SetJustifyH('LEFT')
         hint:SetText(string.format(T('Основний склад заповнено (%d/%d) — заявка піде в резерв / на заміну'), filled, s.size))
