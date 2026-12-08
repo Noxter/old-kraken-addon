@@ -1235,8 +1235,17 @@ local function renderAuthor()
 
     if editing then
         local inbox = Statics:GetInboxForStatic(editing.id) or {}
-        local cardH = 106
-        inboxPanelH = 44 + (#inbox == 0 and 40 or (#inbox * (cardH + 8)))
+        local curCardY = -40
+        local inboxCardsH = 0
+        if #inbox > 0 then
+            for idx, app in ipairs(inbox) do
+                local hasNote = (app.note or '') ~= ''
+                local isPending = (app.status == 'pending')
+                local cardH = 48 + (hasNote and 28 or 0) + (isPending and 30 or 0)
+                inboxCardsH = inboxCardsH + cardH + 8
+            end
+        end
+        inboxPanelH = 44 + (#inbox == 0 and 40 or inboxCardsH)
         local inboxPanel = track(CreateFrame('Frame', nil, scrollChild))
         inboxPanel:SetSize(CARD_W, inboxPanelH)
         inboxPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
@@ -1258,12 +1267,17 @@ local function renderAuthor()
             noApps:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -44)
             noApps:SetText(T('Поки немає вхідних заявок.'))
         else
-            for idx, app in ipairs(inbox) do
+            for _, app in ipairs(inbox) do
+                local noteText = app.note or ''
+                local hasNote = noteText ~= ''
+                local isPending = (app.status == 'pending')
+                local cardH = 48 + (hasNote and 28 or 0) + (isPending and 30 or 0)
                 local aCard = CreateFrame('Frame', nil, inboxPanel)
                 local innerW = CARD_W - 24
                 aCard:SetSize(innerW, cardH)
-                aCard:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -40 - (idx - 1) * (cardH + 8))
+                aCard:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, curCardY)
                 UIStyle.Panel(aCard, 0, 0, innerW, cardH)
+                curCardY = curCardY - (cardH + 8)
 
                 local levelPart = app.level and (' (' .. tostring(app.level) .. ')') or ''
                 local roleColored = colorWrap(T(ROLE_LABELS[app.role] or 'ДД'), ROLE_COLORS[app.role] or c.text)
@@ -1288,8 +1302,7 @@ local function renderAuthor()
                 info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
                 info:SetText(T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні'))
 
-                local noteText = app.note or ''
-                if noteText ~= '' then
+                if hasNote then
                     local quoteBar = aCard:CreateTexture(nil, 'ARTWORK')
                     quoteBar:SetSize(2, 22)
                     quoteBar:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -46)
