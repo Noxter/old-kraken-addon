@@ -42,7 +42,7 @@ local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято',
 
 local CONTENT_W = 884
 local CARD_W = 428
-local CARD_H = 216
+local CARD_H = 264
 local CARD_GAP = 14
 
 local pageFrame, scrollChild, refreshUI
@@ -97,6 +97,101 @@ local function makeDivider(parent, width, color)
         line:SetColorTexture(col[1], col[2], col[3], col[4] or 0.45)
     end
     return line
+end
+
+local function attachGoldChevron(btn)
+    local c = UIStyle.Colors
+    local widths = { 7, 5, 3, 1 }
+    local offsets = { 2, 1, 0, -1 }
+    for idx = 1, 4 do
+        local bar = btn:CreateTexture(nil, 'OVERLAY')
+        bar:SetSize(widths[idx], 1)
+        bar:SetPoint('CENTER', btn, 'RIGHT', -11, offsets[idx])
+        if bar.SetColorTexture then
+            bar:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 1)
+        end
+    end
+end
+
+local function makeSelectButton(parent, w, h)
+    local btn = makeButton(parent, nil)
+    btn:SetSize(w, h)
+    attachGoldChevron(btn)
+    return btn
+end
+
+local function buildFlatMenu(hostParent, anchor, width, items, getSelected, onSelect, cols, openMenus)
+    local c = UIStyle.Colors
+    cols = cols or 1
+    local rowH = 22
+    local rowsPerCol = math.ceil(#items / cols)
+    local cellW = math.floor((width - 8) / cols)
+    local menu = CreateFrame('Frame', nil, hostParent)
+    menu:SetSize(width, rowsPerCol * rowH + 8)
+    menu:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', 0, -2)
+    if menu.SetFrameStrata then menu:SetFrameStrata('DIALOG') end
+    if menu.SetToplevel then menu:SetToplevel(true) end
+    UIStyle.Panel(menu, 0, 0, width, rowsPerCol * rowH + 8)
+    menu:Hide()
+    if openMenus then openMenus[#openMenus + 1] = menu end
+
+    local rows = {}
+    local function syncActive()
+        local cur = getSelected()
+        for _, r in ipairs(rows) do
+            local active = (r.val == cur)
+            if r.activeBg then
+                if active then r.activeBg:Show() else r.activeBg:Hide() end
+            end
+            if r.lbl then
+                local col = active and c.brandGold or c.text
+                r.lbl:SetTextColor(col[1], col[2], col[3])
+            end
+        end
+    end
+
+    for idx, it in ipairs(items) do
+        local val = type(it) == 'table' and it.value or it
+        local text = type(it) == 'table' and T(it.label) or tostring(it)
+        local colIdx = math.floor((idx - 1) / rowsPerCol)
+        local rowIdx = (idx - 1) % rowsPerCol
+        local row = CreateFrame('Button', nil, menu)
+        row:SetSize(cellW, rowH)
+        row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4 + colIdx * cellW, -4 - rowIdx * rowH)
+
+        local activeBg = row:CreateTexture(nil, 'BACKGROUND')
+        activeBg:SetAllPoints(row)
+        if activeBg.SetColorTexture then
+            activeBg:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.14)
+        end
+        activeBg:Hide()
+
+        local hl = row:CreateTexture(nil, 'HIGHLIGHT')
+        hl:SetAllPoints(row)
+        if hl.SetColorTexture then
+            hl:SetColorTexture(c.primaryButton[1], c.primaryButton[2], c.primaryButton[3], 0.25)
+        end
+        row:SetHighlightTexture(hl)
+
+        local lbl = makeLabel(row, 12, false, c.text)
+        lbl:SetPoint('LEFT', row, 'LEFT', cols > 1 and 6 or 8, 0)
+        lbl:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
+        lbl:SetJustifyH(cols > 1 and 'CENTER' or 'LEFT')
+        lbl:SetText(text)
+
+        row.val = val
+        row.activeBg = activeBg
+        row.lbl = lbl
+        rows[#rows + 1] = row
+
+        row:SetScript('OnClick', function()
+            menu:Hide()
+            onSelect(val, it)
+        end)
+    end
+
+    menu:SetScript('OnShow', syncActive)
+    return menu
 end
 
 local function stylePillButton(btn, active)
@@ -191,37 +286,57 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
 
     local title = makeLabel(card, 15, true, c.text)
     title:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -10)
-    title:SetWidth(270)
+    title:SetWidth(300)
     title:SetJustifyH('LEFT')
     title:SetText(s.name ~= '' and s.name or T('Назва статика'))
 
-    local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
-    sizeBadgeFrame:SetSize(124, 22)
-    sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
     local styleCol = STYLE_COLORS[s.style] or c.brandGold
+    local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
+    sizeBadgeFrame:SetSize(84, 22)
+    sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
     local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
     sizeBadge:SetPoint('CENTER')
-    sizeBadge:SetText(string.format('%d ppl · %s', tonumber(s.size) or 20, T(STYLE_LABELS[s.style] or 'Прогрес')))
+    sizeBadge:SetText(T(STYLE_LABELS[s.style] or 'Прогрес'))
+
+    local rlPrefix = makeLabel(card, 12, false, c.mutedText)
+    rlPrefix:SetPoint('TOPLEFT', title, 'BOTTOMLEFT', 0, -5)
+    rlPrefix:SetText(T('РЛ:'))
 
     local dot = card:CreateTexture(nil, 'ARTWORK')
-    dot:SetSize(10, 10)
-    dot:SetPoint('TOPLEFT', title, 'BOTTOMLEFT', 0, -5)
+    dot:SetSize(9, 9)
+    dot:SetPoint('LEFT', rlPrefix, 'RIGHT', 6, 0)
     local rlOnline = previewMode or Statics:IsPlayerOnline(s.rl)
     dot:SetTexture(rlOnline and ONLINE_TEX or OFFLINE_TEX)
 
-    local rlText = makeLabel(card, 12, false, c.mutedText)
-    rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
-    rlText:SetText(T('РЛ: ') .. (s.rl or ''))
-
     local filled = #(s.roster or {})
     local size = tonumber(s.size) or 20
-    local daysText = table.concat(s.days or {}, '/')
-    local meta = makeLabel(card, 12, false, c.text)
-    meta:SetPoint('TOPLEFT', dot, 'BOTTOMLEFT', 0, -8)
-    meta:SetWidth(CARD_W - 24)
-    meta:SetJustifyH('LEFT')
-    meta:SetText(string.format('%s %s–%s · %s · %s %d/%d',
-        daysText, s.timeStart or '20:00', s.timeEnd or '23:00', s.loot or 'MS > OS', T('Склад:'), filled, size))
+    local rlText = makeLabel(card, 12, false, c.mutedText)
+    rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
+    rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size))
+
+    -- Structured metadata panel (Schedule / Loot / Roster)
+    local metaPanel = UIStyle.PanelFrame(card, 'panelEdge')
+    metaPanel:SetSize(CARD_W - 24, 64)
+    metaPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -52)
+
+    local daysText = table.concat(s.days or {}, ', ')
+    local schedValText = string.format('%s · %s–%s', daysText ~= '' and daysText or '—', s.timeStart or '20:00', s.timeEnd or '23:00')
+    local metaRows = {
+        { T('Розклад:'), schedValText },
+        { T('Лут:'), s.loot or 'MS > OS' },
+        { T('Склад:'), string.format('%d / %d', filled, size) },
+    }
+    for idx, mr in ipairs(metaRows) do
+        local ry = -8 - (idx - 1) * 18
+        local kLbl = makeLabel(metaPanel, 11, false, c.mutedText)
+        kLbl:SetPoint('TOPLEFT', metaPanel, 'TOPLEFT', 10, ry)
+        kLbl:SetText(mr[1])
+
+        local vLbl = makeLabel(metaPanel, 11, false, c.text)
+        vLbl:SetPoint('TOPRIGHT', metaPanel, 'TOPRIGHT', -10, ry)
+        vLbl:SetJustifyH('RIGHT')
+        vLbl:SetText(mr[2])
+    end
 
     local needs = s.needs or { T = 0, H = 0, D = 0 }
     local rx = 12
@@ -229,7 +344,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
         local cnt = tonumber(needs[roleKey]) or 0
         local pill = UIStyle.PanelFrame(card, 'panelEdge')
         pill:SetSize(78, 22)
-        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -80)
+        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -124)
         local rc = cnt > 0 and (ROLE_COLORS[roleKey] or c.text) or c.mutedText
         local pText = makeLabel(pill, 11, cnt > 0, rc)
         pText:SetPoint('CENTER')
@@ -238,9 +353,9 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     end
 
     local desc = makeLabel(card, 12, false, c.mutedText)
-    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -110)
+    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -154)
     desc:SetPoint('RIGHT', card, 'RIGHT', -12, 0)
-    desc:SetHeight(52)
+    desc:SetHeight(56)
     desc:SetJustifyH('LEFT')
     desc:SetJustifyV('TOP')
     if desc.SetWordWrap then desc:SetWordWrap(true) end
@@ -510,15 +625,6 @@ local function renderAuthor()
 
     local dirty = not editing
 
-    local backBtn = track(makeButton(scrollChild, nil, { rounded = true }))
-    backBtn:SetSize(130, 26)
-    backBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
-    backBtn:SetText(T('← До вітрини'))
-    backBtn:SetScript('OnClick', function()
-        currentView = 'browse'
-        refreshUI()
-    end)
-
     -- Left column (form + roster)
     local leftW = 436
     local formH = 446
@@ -530,6 +636,15 @@ local function renderAuthor()
     local hdr = makeLabel(formPanel, 15, true, c.brandGold)
     hdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
     hdr:SetText(editing and (T('Редагування: ') .. editing.name) or T('Новий статик'))
+
+    local backBtn = makeButton(formPanel, nil)
+    backBtn:SetSize(116, 22)
+    backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
+    backBtn:SetText(T('← До вітрини'))
+    backBtn:SetScript('OnClick', function()
+        currentView = 'browse'
+        refreshUI()
+    end)
 
     local hdrLine = makeDivider(formPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.45 })
     hdrLine:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -32)
@@ -589,99 +704,6 @@ local function renderAuthor()
         end
     end
 
-    local function attachGoldChevron(btn)
-        local widths = { 7, 5, 3, 1 }
-        local offsets = { 2, 1, 0, -1 }
-        for idx = 1, 4 do
-            local bar = btn:CreateTexture(nil, 'OVERLAY')
-            bar:SetSize(widths[idx], 1)
-            bar:SetPoint('CENTER', btn, 'RIGHT', -11, offsets[idx])
-            if bar.SetColorTexture then
-                bar:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 1)
-            end
-        end
-    end
-
-    local function makeSelectButton(parent, w, h)
-        local btn = makeButton(parent, nil)
-        btn:SetSize(w, h)
-        attachGoldChevron(btn)
-        return btn
-    end
-
-    local function buildFlatMenu(anchor, width, items, getSelected, onSelect, cols)
-        cols = cols or 1
-        local rowH = 22
-        local rowsPerCol = math.ceil(#items / cols)
-        local cellW = math.floor((width - 8) / cols)
-        local menu = CreateFrame('Frame', nil, formPanel)
-        menu:SetSize(width, rowsPerCol * rowH + 8)
-        menu:SetPoint('TOPLEFT', anchor, 'BOTTOMLEFT', 0, -2)
-        if menu.SetFrameStrata then menu:SetFrameStrata('DIALOG') end
-        if menu.SetToplevel then menu:SetToplevel(true) end
-        UIStyle.Panel(menu, 0, 0, width, rowsPerCol * rowH + 8)
-        menu:Hide()
-        openMenus[#openMenus + 1] = menu
-
-        local rows = {}
-        local function syncActive()
-            local cur = getSelected()
-            for _, r in ipairs(rows) do
-                local active = (r.val == cur)
-                if r.activeBg then
-                    if active then r.activeBg:Show() else r.activeBg:Hide() end
-                end
-                if r.lbl then
-                    local col = active and c.brandGold or c.text
-                    r.lbl:SetTextColor(col[1], col[2], col[3])
-                end
-            end
-        end
-
-        for idx, it in ipairs(items) do
-            local val = type(it) == 'table' and it.value or it
-            local text = type(it) == 'table' and T(it.label) or tostring(it)
-            local colIdx = math.floor((idx - 1) / rowsPerCol)
-            local rowIdx = (idx - 1) % rowsPerCol
-            local row = CreateFrame('Button', nil, menu)
-            row:SetSize(cellW, rowH)
-            row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4 + colIdx * cellW, -4 - rowIdx * rowH)
-
-            local activeBg = row:CreateTexture(nil, 'BACKGROUND')
-            activeBg:SetAllPoints(row)
-            if activeBg.SetColorTexture then
-                activeBg:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.14)
-            end
-            activeBg:Hide()
-
-            local hl = row:CreateTexture(nil, 'HIGHLIGHT')
-            hl:SetAllPoints(row)
-            if hl.SetColorTexture then
-                hl:SetColorTexture(c.primaryButton[1], c.primaryButton[2], c.primaryButton[3], 0.25)
-            end
-            row:SetHighlightTexture(hl)
-
-            local lbl = makeLabel(row, 12, false, c.text)
-            lbl:SetPoint('LEFT', row, 'LEFT', cols > 1 and 6 or 8, 0)
-            lbl:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
-            lbl:SetJustifyH(cols > 1 and 'CENTER' or 'LEFT')
-            lbl:SetText(text)
-
-            row.val = val
-            row.activeBg = activeBg
-            row.lbl = lbl
-            rows[#rows + 1] = row
-
-            row:SetScript('OnClick', function()
-                menu:Hide()
-                onSelect(val, it)
-            end)
-        end
-
-        menu:SetScript('OnShow', syncActive)
-        return menu
-    end
-
     -- Row 1: Name + RL info
     local nameLbl = makeLabel(formPanel, 12, false, c.mutedText)
     nameLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -40)
@@ -729,14 +751,14 @@ local function renderAuthor()
     sizeDropLbl:SetJustifyH('LEFT')
     sizeDropLbl:SetText(sizeShortLabel(draft.size))
 
-    local sizeMenu = buildFlatMenu(sizeDropBtn, 224, SIZE_OPTIONS, function() return draft.size end, function(val)
+    local sizeMenu = buildFlatMenu(formPanel, sizeDropBtn, 224, SIZE_OPTIONS, function() return draft.size end, function(val)
         if draft.size ~= val then
             draft.size = val
             sizeDropLbl:SetText(sizeShortLabel(val))
             updateRosterHeader()
             markDirty()
         end
-    end)
+    end, 1, openMenus)
     sizeDropBtn:SetScript('OnClick', function()
         local show = not sizeMenu:IsShown()
         closeAllMenus(sizeMenu)
@@ -755,7 +777,7 @@ local function renderAuthor()
     styleDropLbl:SetJustifyH('LEFT')
     styleDropLbl:SetText(T(STYLE_LABELS[draft.style] or 'Прогрес'))
 
-    local styleMenu = buildFlatMenu(styleDropBtn, 130, STYLE_OPTIONS, function() return draft.style end, function(val)
+    local styleMenu = buildFlatMenu(formPanel, styleDropBtn, 130, STYLE_OPTIONS, function() return draft.style end, function(val)
         if draft.style ~= val then
             draft.style = val
             styleDropLbl:SetText(T(STYLE_LABELS[val] or 'Прогрес'))
@@ -763,7 +785,7 @@ local function renderAuthor()
             styleDropLbl:SetTextColor(sc[1], sc[2], sc[3])
             markDirty()
         end
-    end)
+    end, 1, openMenus)
     styleDropBtn:SetScript('OnClick', function()
         local show = not styleMenu:IsShown()
         closeAllMenus(styleMenu)
@@ -782,13 +804,13 @@ local function renderAuthor()
     lootDropLbl:SetJustifyH('LEFT')
     lootDropLbl:SetText(draft.loot)
 
-    local lootMenu = buildFlatMenu(lootDropBtn, 146, LOOT_PRESETS, function() return draft.loot end, function(preset)
+    local lootMenu = buildFlatMenu(formPanel, lootDropBtn, 146, LOOT_PRESETS, function() return draft.loot end, function(preset)
         if draft.loot ~= preset then
             draft.loot = preset
             lootDropLbl:SetText(preset)
             markDirty()
         end
-    end)
+    end, 1, openMenus)
     lootDropBtn:SetScript('OnClick', function()
         local show = not lootMenu:IsShown()
         closeAllMenus(lootMenu)
@@ -830,13 +852,13 @@ local function renderAuthor()
     tStartLbl:SetJustifyH('CENTER')
     tStartLbl:SetText(draft.timeStart)
 
-    local tStartMenu = buildFlatMenu(tStartBtn, 188, TIME_OPTIONS, function() return draft.timeStart end, function(val)
+    local tStartMenu = buildFlatMenu(formPanel, tStartBtn, 188, TIME_OPTIONS, function() return draft.timeStart end, function(val)
         if draft.timeStart ~= val then
             draft.timeStart = val
             tStartLbl:SetText(val)
             markDirty()
         end
-    end, 3)
+    end, 3, openMenus)
     tStartBtn:SetScript('OnClick', function()
         local show = not tStartMenu:IsShown()
         closeAllMenus(tStartMenu)
@@ -855,13 +877,13 @@ local function renderAuthor()
     tEndLbl:SetJustifyH('CENTER')
     tEndLbl:SetText(draft.timeEnd)
 
-    local tEndMenu = buildFlatMenu(tEndBtn, 188, TIME_OPTIONS, function() return draft.timeEnd end, function(val)
+    local tEndMenu = buildFlatMenu(formPanel, tEndBtn, 188, TIME_OPTIONS, function() return draft.timeEnd end, function(val)
         if draft.timeEnd ~= val then
             draft.timeEnd = val
             tEndLbl:SetText(val)
             markDirty()
         end
-    end, 3)
+    end, 3, openMenus)
     tEndBtn:SetScript('OnClick', function()
         local show = not tEndMenu:IsShown()
         closeAllMenus(tEndMenu)
@@ -957,7 +979,7 @@ local function renderAuthor()
     -- Open recruitment checkbox above subtle divider + single-row action footer
     local openBtn = CreateFrame('Button', nil, formPanel)
     openBtn:SetSize(160, 22)
-    openBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -348)
+    openBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -358)
     local openBox = UIStyle.PanelFrame(openBtn, 'panelEdge')
     openBox:SetSize(18, 18)
     openBox:SetPoint('LEFT', openBtn, 'LEFT', 0, 0)
@@ -1014,8 +1036,9 @@ local function renderAuthor()
 
         local function updateAnnounceBtn()
             local rem = Statics:GetAnnounceCooldownRemaining(editing.id)
-            if not editing.open then
-                announceBtn:SetText(T('Анонс в /g'))
+            local isOpen = draft.open and true or false
+            if not isOpen then
+                announceBtn:SetText(T('Анонс у гі-чат'))
                 setBtnEnabled(announceBtn, false)
             elseif rem > 0 then
                 local mm = math.floor(rem / 60)
@@ -1023,12 +1046,23 @@ local function renderAuthor()
                 announceBtn:SetText(string.format(T('Анонс (%d:%02d)'), mm, ss))
                 setBtnEnabled(announceBtn, false)
             else
-                announceBtn:SetText(T('Анонс в /g'))
+                announceBtn:SetText(T('Анонс у гі-чат'))
                 setBtnEnabled(announceBtn, true)
             end
         end
         updateAnnounceBtn()
         announceBtn:SetScript('OnClick', function()
+            if dirty then
+                local saved, err = Statics:SaveStatic(draft)
+                if not saved then
+                    if OldKraken.PrintError then
+                        OldKraken:PrintError(T('Перевірте поля статика: ') .. tostring(err))
+                    end
+                    return
+                end
+                dirty = false
+                updateSaveState()
+            end
             if Statics:AnnounceStatic(editing.id) then
                 updateAnnounceBtn()
             end
@@ -1066,10 +1100,10 @@ local function renderAuthor()
     -- Right column: Live Preview + Inbox
     previewCardHolder = track(CreateFrame('Frame', nil, scrollChild))
     previewCardHolder:SetSize(CARD_W, CARD_H)
-    previewCardHolder:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -40)
+    previewCardHolder:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
     refreshPreview()
 
-    local rightY = -40 - CARD_H - 14
+    local rightY = -8 - CARD_H - 14
     local leftY = -470
     local rosterRows = 0
 
@@ -1217,52 +1251,63 @@ local function renderDetails()
         return
     end
 
-    local hdr = track(makeLabel(scrollChild, 16, true, c.brandGold))
-    hdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -6)
-    hdr:SetText(T('Деталі статика'))
-
-    local backBtn = track(makeButton(scrollChild, nil, { rounded = true }))
-    backBtn:SetSize(130, 26)
-    backBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -4)
-    backBtn:SetText(T('← До вітрини'))
-    backBtn:SetScript('OnClick', function()
-        currentView = 'browse'
-        refreshUI()
-    end)
-
-    -- Left column: Info + Roster
-    local leftCard = track(createStaticCard(scrollChild, s, 0, -38, function() end, true))
-    local leftY = -38 - CARD_H - 14
+    -- Left column: Info + Roster (top-aligned with right form)
+    local leftCard = track(createStaticCard(scrollChild, s, 0, -8, function() end, true))
+    local leftY = -8 - CARD_H - 14
     local filled = #(s.roster or {})
     local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
     rosterHdr:SetText(string.format(T('Склад (%d/%d)'), filled, s.size))
     leftY = leftY - 24
 
-    for _, m in ipairs(s.roster or {}) do
-        local row = track(CreateFrame('Frame', nil, scrollChild))
-        row:SetSize(CARD_W, 32)
-        row:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-        UIStyle.Panel(row, 0, 0, CARD_W, 32)
+    if filled == 0 then
+        local emptyRoster = track(CreateFrame('Frame', nil, scrollChild))
+        emptyRoster:SetSize(CARD_W, 56)
+        emptyRoster:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
+        UIStyle.Panel(emptyRoster, 0, 0, CARD_W, 56)
 
-        local lbl = makeLabel(row, 12, true, c.text)
-        lbl:SetPoint('LEFT', row, 'LEFT', 10, 0)
-        lbl:SetText(string.format('%s · %s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
+        local noRoster = makeLabel(emptyRoster, 12, false, c.mutedText)
+        noRoster:SetPoint('LEFT', emptyRoster, 'LEFT', 12, 0)
+        noRoster:SetText(T('У складі поки немає учасників.'))
+        leftY = leftY - 66
+    else
+        for _, m in ipairs(s.roster or {}) do
+            local row = track(CreateFrame('Frame', nil, scrollChild))
+            row:SetSize(CARD_W, 32)
+            row:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
+            UIStyle.Panel(row, 0, 0, CARD_W, 32)
 
-        local armBtn = makeArmoryButton(row, m.name)
-        armBtn:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-        leftY = leftY - 38
+            local lbl = makeLabel(row, 12, true, c.text)
+            lbl:SetPoint('LEFT', row, 'LEFT', 10, 0)
+            lbl:SetText(string.format('%s · %s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
+
+            local armBtn = makeArmoryButton(row, m.name)
+            armBtn:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            leftY = leftY - 38
+        end
     end
 
     -- Right column: Application Form
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
     formPanel:SetSize(CARD_W, 420)
-    formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -38)
+    formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
     UIStyle.Panel(formPanel, 0, 0, CARD_W, 420)
 
-    local fHdr = makeLabel(formPanel, 14, true, c.brandGold)
-    fHdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -12)
+    local fHdr = makeLabel(formPanel, 15, true, c.brandGold)
+    fHdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
     fHdr:SetText(T('Подача заявки'))
+
+    local backBtn = makeButton(formPanel, nil)
+    backBtn:SetSize(116, 22)
+    backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
+    backBtn:SetText(T('← До вітрини'))
+    backBtn:SetScript('OnClick', function()
+        currentView = 'browse'
+        refreshUI()
+    end)
+
+    local fHdrLine = makeDivider(formPanel, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.45 })
+    fHdrLine:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -32)
 
     -- Own characters from GuildRosterAlts
     local chars = OldKraken.GuildRosterAlts and OldKraken.GuildRosterAlts.GetOwnCharacters
@@ -1279,7 +1324,7 @@ local function renderDetails()
     local noteText = ''
 
     local charLbl = makeLabel(formPanel, 12, false, c.mutedText)
-    charLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -38)
+    charLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -40)
     charLbl:SetText(T('Персонаж (Мейн / Твінк)'))
 
     local submitBtn
@@ -1293,47 +1338,49 @@ local function renderDetails()
 
         if not s.open then
             submitBtn:SetText(T('Набір закрито'))
-            submitBtn:SetEnabled(false)
+            setBtnEnabled(submitBtn, false)
         elseif inRoster then
             submitBtn:SetText(T('Ви вже в складі'))
-            submitBtn:SetEnabled(false)
+            setBtnEnabled(submitBtn, false)
         elseif existingApp and existingApp.status == 'pending' then
             submitBtn:SetText(T('Заявку вже надіслано'))
-            submitBtn:SetEnabled(false)
+            setBtnEnabled(submitBtn, false)
         elseif not rlOnline then
             submitBtn:SetText(T('РЛ офлайн — спробуйте пізніше'))
-            submitBtn:SetEnabled(false)
+            setBtnEnabled(submitBtn, false)
         elseif filled >= s.size then
             submitBtn:SetText(T('Подати заявку в резерв'))
-            submitBtn:SetEnabled(true)
+            setBtnEnabled(submitBtn, true)
         else
             submitBtn:SetText(T('Подати заявку'))
-            submitBtn:SetEnabled(true)
+            setBtnEnabled(submitBtn, true)
         end
     end
 
-    local charDropdown = CreateFrame('Frame', 'OldKrakenStaticsCharDropdown', formPanel, 'UIDropDownMenuTemplate')
-    UIStyle.Dropdown(charDropdown, { width = CARD_W - 24 })
-    charDropdown:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 0, -56)
     local function charDisplay(ch)
         return string.format('%s (%d %s · %s)', ch.name, tonumber(ch.level) or 60, ch.classFile or '', ch.isMain and T('Мейн') or T('Альт'))
     end
-    if UIDropDownMenu_Initialize then
-        UIDropDownMenu_Initialize(charDropdown, function()
-            for _, ch in ipairs(chars) do
-                local info = UIDropDownMenu_CreateInfo()
-                info.text = charDisplay(ch)
-                info.checked = (selectedChar.name == ch.name)
-                info.func = function()
-                    selectedChar = ch
-                    UIDropDownMenu_SetText(charDropdown, charDisplay(ch))
-                    updateSubmitState()
-                end
-                UIDropDownMenu_AddButton(info)
-            end
-        end)
-        UIDropDownMenu_SetText(charDropdown, charDisplay(selectedChar))
+
+    local charDropBtn = makeSelectButton(formPanel, CARD_W - 24, 26)
+    charDropBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -58)
+    local charDropLbl = makeLabel(charDropBtn, 12, false, c.text)
+    charDropLbl:SetPoint('LEFT', charDropBtn, 'LEFT', 8, 0)
+    charDropLbl:SetPoint('RIGHT', charDropBtn, 'RIGHT', -22, 0)
+    charDropLbl:SetJustifyH('LEFT')
+    charDropLbl:SetText(charDisplay(selectedChar))
+
+    local charItems = {}
+    for _, ch in ipairs(chars) do
+        charItems[#charItems + 1] = { value = ch.name, label = charDisplay(ch), char = ch }
     end
+    local charMenu = buildFlatMenu(formPanel, charDropBtn, CARD_W - 24, charItems, function() return selectedChar.name end, function(_, item)
+        selectedChar = item.char
+        charDropLbl:SetText(charDisplay(selectedChar))
+        updateSubmitState()
+    end)
+    charDropBtn:SetScript('OnClick', function()
+        if charMenu:IsShown() then charMenu:Hide() else charMenu:Show() end
+    end)
 
     -- Role selection
     local roleLbl = makeLabel(formPanel, 12, false, c.mutedText)
@@ -1421,8 +1468,8 @@ local function renderDetails()
         hint:SetText(string.format(T('Основний склад заповнено (%d/%d) — заявка піде в резерв / на заміну'), filled, s.size))
     end
 
-    submitBtn = makeButton(formPanel, 'primary', { rounded = true })
-    submitBtn:SetSize(210, 28)
+    submitBtn = makeButton(formPanel, 'primary')
+    submitBtn:SetSize(210, 26)
     submitBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
     updateSubmitState()
     submitBtn:SetScript('OnClick', function()
@@ -1444,12 +1491,12 @@ local function renderDetails()
     -- Whisper RL button (hidden if own static)
     local me = Statics:GetPlayerIdentity()
     if s.rl ~= me then
-        local wBtn = makeButton(formPanel, nil, { rounded = true })
-        wBtn:SetSize(184, 28)
+        local wBtn = makeButton(formPanel, nil)
+        wBtn:SetSize(184, 26)
         wBtn:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 12)
         local rlOnline = Statics:IsPlayerOnline(s.rl)
         wBtn:SetText(rlOnline and T('Шепнути РЛу') or T('Шепнути РЛу (офлайн)'))
-        wBtn:SetEnabled(rlOnline)
+        setBtnEnabled(wBtn, rlOnline)
         wBtn:SetScript('OnClick', function()
             local msg = string.format('/w %s %s «%s»...', s.rl, T('Привіт! Хочу приєднатись до статика'), s.name)
             if type(ChatFrame_OpenChat) == 'function' then
