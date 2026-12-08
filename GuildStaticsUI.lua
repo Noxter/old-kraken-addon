@@ -662,7 +662,7 @@ local function renderAuthor()
     local hdrLine = makeDivider(formPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.45 })
     hdrLine:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -32)
 
-    local saveBtn, announceBtn, previewCardHolder
+    local saveBtn, announceBtn, previewCardHolder, updateAnnounceBtn
 
     local function updateSaveState()
         if saveBtn then
@@ -686,6 +686,7 @@ local function renderAuthor()
     local function markDirty()
         dirty = true
         updateSaveState()
+        if updateAnnounceBtn then updateAnnounceBtn() end
         refreshPreview()
     end
 
@@ -1065,10 +1066,13 @@ local function renderAuthor()
         announceBtn:SetSize(134, 26)
         announceBtn:SetPoint('LEFT', delBtn, 'RIGHT', 8, 0)
 
-        local function updateAnnounceBtn()
+        updateAnnounceBtn = function()
             local rem = Statics:GetAnnounceCooldownRemaining(editing.id)
             local isOpen = draft.open and true or false
-            if not isOpen then
+            if dirty then
+                announceBtn:SetText(T('Анонс у гі-чат'))
+                setBtnEnabled(announceBtn, false)
+            elseif not isOpen then
                 announceBtn:SetText(T('Анонс у гі-чат'))
                 setBtnEnabled(announceBtn, false)
             elseif rem > 0 then
@@ -1082,18 +1086,18 @@ local function renderAuthor()
             end
         end
         updateAnnounceBtn()
+        announceBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip or not dirty then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Є незбережені зміни'))
+            GameTooltip:AddLine(T('Спочатку збережіть зміни, щоб надіслати актуальний анонс у гі-чат.'), 0.75, 0.82, 0.9, true)
+            GameTooltip:Show()
+        end)
+        announceBtn:SetScript('OnLeave', function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
         announceBtn:SetScript('OnClick', function()
-            if dirty then
-                local saved, err = Statics:SaveStatic(draft)
-                if not saved then
-                    if OldKraken.PrintError then
-                        OldKraken:PrintError(T('Перевірте поля статика: ') .. tostring(err))
-                    end
-                    return
-                end
-                dirty = false
-                updateSaveState()
-            end
+            if dirty then return end
             if Statics:AnnounceStatic(editing.id) then
                 updateAnnounceBtn()
             end
