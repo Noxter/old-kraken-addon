@@ -366,10 +366,9 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
 
     local desc = makeLabel(card, 12, false, c.mutedText)
     desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -152)
-    desc:SetPoint('RIGHT', card, 'RIGHT', -12, 0)
-    desc:SetHeight(56)
+    desc:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 44)
     desc:SetJustifyH('LEFT')
-    desc:SetJustifyV('TOP')
+    desc:SetJustifyV('MIDDLE')
     if desc.SetWordWrap then desc:SetWordWrap(true) end
     desc:SetText(s.desc or '')
 
