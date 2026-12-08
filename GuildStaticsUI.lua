@@ -38,7 +38,14 @@ for h = 0, 23 do
     TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:30', h)
 end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
-local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено' }
+local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено', removed = 'Виключено' }
+
+local function statusColor(status, c)
+    if status == 'accepted' then return { 0.41, 0.86, 0.55 } end
+    if status == 'rejected' then return { 1, 0.48, 0.43 } end
+    if status == 'removed' then return c.mutedText end
+    return c.brandGold
+end
 local ATTENDANCE_LABELS = { full = 'Стабільно всі дні', partial = 'Частково', reserve = 'Резерв / заміна' }
 
 local CONTENT_W = 884
@@ -577,8 +584,7 @@ local function renderBrowse()
                 charLbl:SetPoint('LEFT', linkBtn, 'RIGHT', 10, 0)
                 charLbl:SetText(string.format('%s (%s)', coloredName(app.applicant, app.classFile), T(ROLE_LABELS[app.role] or 'ДД')))
 
-                local stColor = app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold)
+                local stColor = statusColor(app.status, c)
                 local stLbl = makeLabel(appsPanel, 12, true, stColor)
                 stLbl:SetPoint('RIGHT', appsPanel, 'RIGHT', app.status == 'pending' and -110 or -12, rowY - 11 + panelH / 2)
                 stLbl:ClearAllPoints()
@@ -1285,8 +1291,7 @@ local function renderAuthor()
                 aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
                 aName:SetText(string.format('%s%s · %s', coloredName(app.applicant, app.classFile), levelPart, roleColored))
 
-                local stColor = app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold)
+                local stColor = statusColor(app.status, c)
                 local stBadge = UIStyle.PanelFrame(aCard, 'panelEdge')
                 stBadge:SetSize(74, 20)
                 stBadge:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -7)

@@ -406,6 +406,117 @@ def test_tombstone_sync_ttl_and_prune():
     ''')
 
 
+def test_remove_roster_member_clears_inbox_and_marks_removed():
+    rl_lua = make_env('Лидер')
+    pl_lua = make_env('Гравець')
+
+    def deliver(src_lua, dst_lua, sender):
+        src_lua.execute('''
+            local msgs = {}
+            for _, job in ipairs(OldKraken.Communication.queue) do
+                msgs[#msgs + 1] = { job.message, job.channel or 'GUILD' }
+            end
+            OldKraken.Communication.queue = {}
+            _G._DELIVER_MSGS = msgs
+        ''')
+        msgs = list(src_lua.eval('_G._DELIVER_MSGS').values())
+        for pair in msgs:
+            dst_lua.globals()._MSG = pair[1]
+            dst_lua.globals()._CHAN = pair[2]
+            dst_lua.globals()._SENDER = sender
+            dst_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _MSG, _CHAN, _SENDER)")
+
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local s, err = S:SaveStatic({
+            name = 'Roster Removal Test',
+            size = 20,
+            style = 'progress',
+            loot = 'MS > OS',
+            days = { 'Ср' },
+            timeStart = '20:00',
+            timeEnd = '23:00',
+            open = true,
+            needs = { T = 1, H = 1, D = 5 },
+        })
+        assert(s ~= nil, err)
+        _G._TEST_SID = s.id
+    ''')
+    static_id = rl_lua.eval('_G._TEST_SID')
+
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok, err = S:SubmitApplication({static_id!r}, {{
+            applicant = 'Гравець',
+            classFile = 'MAGE',
+            level = 60,
+            role = 'D',
+            attendance = 'full',
+            note = 'Ready',
+        }})
+        assert(ok, err)
+    ''')
+    deliver(pl_lua, rl_lua, 'Гравець')
+
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local inbox = S:GetInboxForStatic({static_id!r})
+        assert(#inbox == 1)
+        local ok = S:DecideApplication(inbox[1].id, 'accepted')
+        assert(ok)
+        assert(S:IsInRoster({static_id!r}, 'Гравець'))
+    ''')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        assert(S:GetMyAppFor({static_id!r}, 'Гравець').status == 'accepted')
+    ''')
+
+    # RL removes player from roster -> inbox cleared, STUPD marks player's myApp as 'removed'
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok = S:RemoveRosterMember({static_id!r}, 'Гравець')
+        assert(ok)
+        assert(not S:IsInRoster({static_id!r}, 'Гравець'))
+        assert(#S:GetInboxForStatic({static_id!r}) == 0, 'Accepted app must be removed from inbox on roster kick')
+    ''')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local myApp = S:GetMyAppFor({static_id!r}, 'Гравець')
+        assert(myApp and myApp.status == 'removed', 'Player myApp must become removed on STUPD')
+        local ok = S:SubmitApplication({static_id!r}, {{
+            applicant = 'Гравець',
+            classFile = 'MAGE',
+            level = 60,
+            role = 'D',
+            attendance = 'full',
+        }})
+        assert(ok, 'Removed player must be able to re-apply')
+    ''')
+
+    # Self-application + self-removal by RL locally
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok, appId = S:SubmitApplication({static_id!r}, {{
+            applicant = 'Лидер',
+            classFile = 'WARRIOR',
+            level = 60,
+            role = 'T',
+            attendance = 'full',
+        }})
+        assert(ok)
+        assert(S:DecideApplication(appId, 'accepted'))
+        assert(S:RemoveRosterMember({static_id!r}, 'Лидер'))
+        assert(#S:GetInboxForStatic({static_id!r}) == 0)
+        assert(S:GetMyAppFor({static_id!r}, 'Лидер').status == 'removed')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -413,4 +524,5 @@ if __name__ == '__main__':
     test_sentby_applicant_and_whisper_dropped()
     test_tombstone_and_owner_auth_and_announce()
     test_tombstone_sync_ttl_and_prune()
+    test_remove_roster_member_clears_inbox_and_marks_removed()
     print('Guild Statics checks passed')

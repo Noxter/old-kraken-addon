@@ -406,6 +406,16 @@ local function pruneTombstones(now)
     end
 end
 
+local function markRemovedFromRoster(staticId, staticName, memberName, updatedAt)
+    if not storage or not staticId or not memberName then return end
+    local myApp = storage.myApps[staticId .. '\001' .. memberName]
+    if myApp and myApp.status == 'accepted' then
+        myApp.status = 'removed'
+        myApp.updatedAt = updatedAt or nowTime()
+        chatInfo(string.format(T('Вас виключено зі складу статика «%s» (%s).'), staticName or staticId, memberName))
+    end
+end
+
 local function applyIncomingStatic(sender, payload)
     if not ensureStorage() then return end
     local s = decodeStatic(payload)
@@ -424,6 +434,11 @@ local function applyIncomingStatic(sender, payload)
         storage.tombstones[s.id] = nil
     end
     storage.items[s.id] = s
+    for _, myApp in pairs(storage.myApps) do
+        if myApp.staticId == s.id and myApp.status == 'accepted' and not Statics:IsInRoster(s.id, myApp.applicant) then
+            markRemovedFromRoster(s.id, s.name, myApp.applicant, s.updatedAt)
+        end
+    end
     fireChanged()
 end
 
@@ -751,8 +766,15 @@ function Statics:RemoveRosterMember(staticId, memberName)
         end
     end
     if not removed then return false, 'not_found' end
+    local now = nowTime()
+    for appId, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId and app.applicant == memberName and app.status == 'accepted' then
+            storage.inboxApps[appId] = nil
+        end
+    end
+    markRemovedFromRoster(staticId, s.name, memberName, now)
     s.rev = (s.rev or 1) + 1
-    s.updatedAt = nowTime()
+    s.updatedAt = now
     local payload = encodeStatic(s)
     if payload and comm and comm.ready then
         comm:SendProtocol('STUPD', payload)
