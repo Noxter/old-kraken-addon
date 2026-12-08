@@ -48,14 +48,13 @@
 ```
 Database.lua          Locale.lua          Core.lua            UIHub.lua
 Communication.lua     GuildRoster.lua     GuildRosterHistory.lua
-GuildChat.lua         ActivityCatalog.lua GroupFinder.lua
-GroupFinderIntegration.lua   GroupFinderChat.lua   ItemLinkLocale.lua
-GroupFinderUI.lua     GroupFinderAPI.lua  GuildEvents.lua
-Workshop.lua          WorkshopRecipes.lua WorkshopSync.lua
-WorkshopOrders.lua    WorkshopDeliveries.lua
-GuildStatics.lua       GuildStaticsUI.lua
-Minimap.lua           ChatLayoutSwitcher.lua
-WhatsNew.lua
+GuildRosterAlts.lua   GuildChat.lua         ActivityCatalog.lua
+GroupFinder.lua       GroupFinderIntegration.lua   GroupFinderChat.lua
+ItemLinkLocale.lua    GroupFinderUI.lua     GroupFinderAPI.lua
+GuildEvents.lua       Workshop.lua          WorkshopRecipes.lua
+WorkshopSync.lua      WorkshopOrders.lua    WorkshopDeliveries.lua
+GuildStatics.lua      GuildStaticsUI.lua    Minimap.lua
+ChatLayoutSwitcher.lua WhatsNew.lua
 ```
 
 Наслідки, які не можна порушувати:
