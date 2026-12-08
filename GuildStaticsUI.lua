@@ -282,7 +282,11 @@ local function renderBrowse()
         stylePillButton(rBtn, filters.role == rKey)
         rBtn:SetText(T(ROLE_LABELS[rKey]))
         rBtn:SetScript('OnClick', function()
-            filters.role = (filters.role == rKey) and nil or rKey
+            if filters.role == rKey then
+                filters.role = nil
+            else
+                filters.role = rKey
+            end
             refreshUI()
         end)
         rx = rx + 70
