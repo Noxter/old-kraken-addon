@@ -89,6 +89,16 @@ local function setBtnEnabled(btn, enabled)
     if btn.SetAlpha then btn:SetAlpha(enabled and 1 or 0.45) end
 end
 
+local function tintBorder(frame, col, alpha)
+    if frame and type(frame.borderEdges) == 'table' then
+        for _, edge in ipairs(frame.borderEdges) do
+            if edge and edge.SetColorTexture then
+                edge:SetColorTexture(col[1], col[2], col[3], alpha or col[4] or 0.65)
+            end
+        end
+    end
+end
+
 local function makeDivider(parent, width, color)
     local line = parent:CreateTexture(nil, 'ARTWORK')
     line:SetSize(width or CONTENT_W, 1)
@@ -294,6 +304,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
     sizeBadgeFrame:SetSize(84, 22)
     sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
+    tintBorder(sizeBadgeFrame, styleCol, 0.65)
     local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
     sizeBadge:SetPoint('CENTER')
     sizeBadge:SetText(T(STYLE_LABELS[s.style] or 'Прогрес'))
@@ -346,6 +357,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
         pill:SetSize(78, 22)
         pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -124)
         local rc = cnt > 0 and (ROLE_COLORS[roleKey] or c.text) or c.mutedText
+        tintBorder(pill, rc, cnt > 0 and 0.65 or 0.30)
         local pText = makeLabel(pill, 11, cnt > 0, rc)
         pText:SetPoint('CENTER')
         pText:SetText(T(ROLE_LABELS[roleKey]) .. ': ' .. cnt)
@@ -353,7 +365,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     end
 
     local desc = makeLabel(card, 12, false, c.mutedText)
-    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -154)
+    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -152)
     desc:SetPoint('RIGHT', card, 'RIGHT', -12, 0)
     desc:SetHeight(56)
     desc:SetJustifyH('LEFT')
@@ -362,7 +374,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     desc:SetText(s.desc or '')
 
     local footerLine = makeDivider(card, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.30 })
-    footerLine:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 42)
+    footerLine:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 38)
 
     local totalNeed = (needs.T or 0) + (needs.H or 0) + (needs.D or 0)
     local statusText, statusColor
@@ -378,7 +390,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     end
 
     local statusLbl = makeLabel(card, 12, true, statusColor)
-    statusLbl:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 14)
+    statusLbl:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 12)
     statusLbl:SetText(statusText)
 
     if not previewMode then
@@ -386,7 +398,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
         local isOwner = (s.rl == me)
         local btn = makeButton(card, isOwner and 'primary' or nil, { rounded = true })
         btn:SetSize(136, 26)
-        btn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 10)
+        btn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 7)
         if isOwner then
             local pendingCnt = Statics:GetPendingInboxCount(s.id)
             if pendingCnt > 0 then
@@ -633,10 +645,6 @@ local function renderAuthor()
     formPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -8)
     UIStyle.Panel(formPanel, 0, 0, leftW, formH)
 
-    local hdr = makeLabel(formPanel, 15, true, c.brandGold)
-    hdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
-    hdr:SetText(editing and (T('Редагування: ') .. editing.name) or T('Новий статик'))
-
     local backBtn = makeButton(formPanel, nil)
     backBtn:SetSize(116, 22)
     backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
@@ -645,6 +653,12 @@ local function renderAuthor()
         currentView = 'browse'
         refreshUI()
     end)
+
+    local hdr = makeLabel(formPanel, 15, true, c.brandGold)
+    hdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
+    hdr:SetPoint('RIGHT', backBtn, 'LEFT', -8, 0)
+    hdr:SetJustifyH('LEFT')
+    hdr:SetText(editing and (T('Редагування: ') .. editing.name) or T('Новий статик'))
 
     local hdrLine = makeDivider(formPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.45 })
     hdrLine:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -32)
@@ -1104,7 +1118,7 @@ local function renderAuthor()
     refreshPreview()
 
     local rightY = -8 - CARD_H - 14
-    local leftY = -470
+    local leftY = -476
     local rosterRows = 0
 
     if editing then
@@ -1293,10 +1307,6 @@ local function renderDetails()
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
     UIStyle.Panel(formPanel, 0, 0, CARD_W, 420)
 
-    local fHdr = makeLabel(formPanel, 15, true, c.brandGold)
-    fHdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
-    fHdr:SetText(T('Подача заявки'))
-
     local backBtn = makeButton(formPanel, nil)
     backBtn:SetSize(116, 22)
     backBtn:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -7)
@@ -1305,6 +1315,12 @@ local function renderDetails()
         currentView = 'browse'
         refreshUI()
     end)
+
+    local fHdr = makeLabel(formPanel, 15, true, c.brandGold)
+    fHdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -10)
+    fHdr:SetPoint('RIGHT', backBtn, 'LEFT', -8, 0)
+    fHdr:SetJustifyH('LEFT')
+    fHdr:SetText(T('Подача заявки'))
 
     local fHdrLine = makeDivider(formPanel, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.45 })
     fHdrLine:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -32)
