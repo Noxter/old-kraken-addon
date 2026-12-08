@@ -257,12 +257,16 @@ end
 
 local function renderBrowse()
     local c = UIStyle.Colors
-    local topY = -6
 
-    -- Filter bar
-    local openBtn = track(makeButton(scrollChild, false))
+    -- Filter bar panel (framed like GuildRoster)
+    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    filterBar:SetSize(CONTENT_W, 44)
+    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
+
+    local openBtn = makeButton(filterBar, false)
     openBtn:SetSize(126, 28)
-    openBtn:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, topY)
+    openBtn:SetPoint('LEFT', filterBar, 'LEFT', 10, 0)
     stylePillButton(openBtn, filters.openOnly)
     openBtn:SetText(T('Тільки відкриті'))
     openBtn:SetScript('OnClick', function()
@@ -270,11 +274,11 @@ local function renderBrowse()
         refreshUI()
     end)
 
-    local rx = 134
+    local rx = 144
     for _, rKey in ipairs({ 'T', 'H', 'D' }) do
-        local rBtn = track(makeButton(scrollChild, false))
+        local rBtn = makeButton(filterBar, false)
         rBtn:SetSize(64, 28)
-        rBtn:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', rx, topY)
+        rBtn:SetPoint('LEFT', filterBar, 'LEFT', rx, 0)
         stylePillButton(rBtn, filters.role == rKey)
         rBtn:SetText(T(ROLE_LABELS[rKey]))
         rBtn:SetScript('OnClick', function()
@@ -284,9 +288,9 @@ local function renderBrowse()
         rx = rx + 70
     end
 
-    local newBtn = track(makeButton(scrollChild, 'primary', { rounded = true }))
+    local newBtn = makeButton(filterBar, 'primary', { rounded = true })
     newBtn:SetSize(134, 28)
-    newBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, topY)
+    newBtn:SetPoint('RIGHT', filterBar, 'RIGHT', -10, 0)
     newBtn:SetText(T('+ Новий статик'))
     newBtn:SetScript('OnClick', function()
         selectedStaticId = nil
@@ -295,7 +299,7 @@ local function renderBrowse()
     end)
 
     local myApps = Statics:GetMyApplications()
-    local appsBtn = track(makeButton(scrollChild, false))
+    local appsBtn = makeButton(filterBar, false)
     appsBtn:SetSize(148, 28)
     appsBtn:SetPoint('RIGHT', newBtn, 'LEFT', -8, 0)
     stylePillButton(appsBtn, showMyApps)
@@ -305,7 +309,7 @@ local function renderBrowse()
         refreshUI()
     end)
 
-    local cursorY = -44
+    local cursorY = -56
 
     -- Expandable My Applications block
     if showMyApps then
@@ -374,12 +378,17 @@ local function renderBrowse()
     end
 
     if #list == 0 then
-        local empty = track(makeLabel(scrollChild, 13, false, c.mutedText))
-        empty:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY - 24)
-        empty:SetWidth(CONTENT_W)
+        local emptyPanel = track(CreateFrame('Frame', nil, scrollChild))
+        emptyPanel:SetSize(CONTENT_W, 88)
+        emptyPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY)
+        UIStyle.Panel(emptyPanel, 0, 0, CONTENT_W, 88)
+
+        local empty = makeLabel(emptyPanel, 13, false, c.mutedText)
+        empty:SetPoint('CENTER', emptyPanel, 'CENTER', 0, 0)
+        empty:SetWidth(CONTENT_W - 40)
         empty:SetJustifyH('CENTER')
         empty:SetText(T('Немає статиків за обраними фільтрами. Створіть перший або змініть фільтри.'))
-        scrollChild:SetHeight(math.abs(cursorY) + 100)
+        scrollChild:SetHeight(math.abs(cursorY) + 120)
         return
     end
 
@@ -586,7 +595,7 @@ local function renderAuthor()
     UIStyle.Input(tStartBox, { rounded = true })
     tStartBox:SetSize(56, 24)
     tStartBox:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 300, -132)
-    tStartBox:SetMaxBytes(5)
+        tStartBox:SetMaxLetters(5)
     tStartBox:SetText(draft.timeStart)
     tStartBox:SetScript('OnTextChanged', function(self)
         draft.timeStart = self:GetText()
@@ -597,7 +606,7 @@ local function renderAuthor()
     UIStyle.Input(tEndBox, { rounded = true })
     tEndBox:SetSize(56, 24)
     tEndBox:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 364, -132)
-    tEndBox:SetMaxBytes(5)
+    tEndBox:SetMaxLetters(5)
     tEndBox:SetText(draft.timeEnd)
     tEndBox:SetScript('OnTextChanged', function(self)
         draft.timeEnd = self:GetText()
@@ -760,107 +769,122 @@ local function renderAuthor()
     refreshPreview()
 
     local rightY = -38 - CARD_H - 14
-    local inbox = editing and Statics:GetInboxForStatic(editing.id) or {}
-    local inboxHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
-    inboxHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-    inboxHdr:SetText(string.format(T('Черга заявок (%d)'), #inbox))
-    rightY = rightY - 24
-
-    if #inbox == 0 then
-        local noApps = track(makeLabel(scrollChild, 12, false, c.mutedText))
-        noApps:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-        noApps:SetText(T('Поки немає вхідних заявок.'))
-        rightY = rightY - 28
-    else
-        for _, app in ipairs(inbox) do
-            local aCard = track(CreateFrame('Frame', nil, scrollChild))
-            aCard:SetSize(CARD_W, 96)
-            aCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-            UIStyle.Panel(aCard, 0, 0, CARD_W, 96)
-
-            local aName = makeLabel(aCard, 13, true, c.text)
-            aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
-            aName:SetText(coloredName(app.applicant, app.classFile))
-
-            local stLbl = makeLabel(aCard, 11, true, app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold))
-            stLbl:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -76, -10)
-            stLbl:SetText(T(STATUS_LABELS[app.status] or 'Очікує'))
-
-            local armBtn = makeArmoryButton(aCard, app.applicant)
-            armBtn:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -6)
-
-            local info = makeLabel(aCard, 11, false, c.mutedText)
-            info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
-            info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(app.attendance or 'full')))
-
-            local note = makeLabel(aCard, 11, false, c.text)
-            note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -44)
-            note:SetWidth(CARD_W - 20)
-            note:SetJustifyH('LEFT')
-            note:SetText(app.note or '')
-
-            if app.status == 'pending' then
-                local accBtn = makeButton(aCard, 'primary', { rounded = true })
-                accBtn:SetSize(92, 22)
-                accBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -106, 8)
-                accBtn:SetText(T('Прийняти'))
-                accBtn:SetScript('OnClick', function()
-                    Statics:DecideApplication(app.id, 'accepted')
-                    refreshUI()
-                end)
-
-                local rejBtn = makeButton(aCard, 'danger', { rounded = true })
-                rejBtn:SetSize(90, 22)
-                rejBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -10, 8)
-                rejBtn:SetText(T('Відхилити'))
-                rejBtn:SetScript('OnClick', function()
-                    Statics:DecideApplication(app.id, 'rejected')
-                    refreshUI()
-                end)
-            end
-            rightY = rightY - 104
-        end
-    end
-
-    -- Roster section below form (left column, 2-column member cards)
     local leftY = -490
-    local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
-    rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-    rosterHdr:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, draft.size))
-    leftY = leftY - 24
+    local rosterRows = 0
 
-    for idx, m in ipairs(draft.roster) do
-        local col = (idx - 1) % 2
-        local row = math.floor((idx - 1) / 2)
-        local mCard = track(CreateFrame('Frame', nil, scrollChild))
-        mCard:SetSize(214, 34)
-        mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 40)
-        UIStyle.Panel(mCard, 0, 0, 214, 34)
+    if editing then
+        local inbox = Statics:GetInboxForStatic(editing.id) or {}
+        local inboxHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
+        inboxHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
+        inboxHdr:SetText(string.format(T('Черга заявок (%d)'), #inbox))
+        rightY = rightY - 24
 
-        local mName = makeLabel(mCard, 12, true, c.text)
-        mName:SetPoint('LEFT', mCard, 'LEFT', 8, 0)
-        mName:SetText(string.format('%s (%s)', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
+        if #inbox == 0 then
+            local noApps = track(makeLabel(scrollChild, 12, false, c.mutedText))
+            noApps:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
+            noApps:SetText(T('Поки немає вхідних заявок.'))
+            rightY = rightY - 28
+        else
+            for _, app in ipairs(inbox) do
+                local aCard = track(CreateFrame('Frame', nil, scrollChild))
+                aCard:SetSize(CARD_W, 96)
+                aCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
+                UIStyle.Panel(aCard, 0, 0, CARD_W, 96)
 
-        local xBtn = makeButton(mCard, 'danger', { rounded = true })
-        xBtn:SetSize(20, 20)
-        xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
-        xBtn:SetText('×')
-        xBtn:SetScript('OnClick', function()
-            if editing then
+                local aName = makeLabel(aCard, 13, true, c.text)
+                aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
+                aName:SetText(coloredName(app.applicant, app.classFile))
+
+                local stLbl = makeLabel(aCard, 11, true, app.status == 'accepted' and { 0.41, 0.86, 0.55 }
+                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold))
+                stLbl:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -76, -10)
+                stLbl:SetText(T(STATUS_LABELS[app.status] or 'Очікує'))
+
+                local armBtn = makeArmoryButton(aCard, app.applicant)
+                armBtn:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -6)
+
+                local info = makeLabel(aCard, 11, false, c.mutedText)
+                info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
+                info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(app.attendance or 'full')))
+
+                local note = makeLabel(aCard, 11, false, c.text)
+                note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -44)
+                note:SetWidth(CARD_W - 20)
+                note:SetJustifyH('LEFT')
+                note:SetText(app.note or '')
+
+                if app.status == 'pending' then
+                    local accBtn = makeButton(aCard, 'primary', { rounded = true })
+                    accBtn:SetSize(92, 22)
+                    accBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -106, 8)
+                    accBtn:SetText(T('Прийняти'))
+                    accBtn:SetScript('OnClick', function()
+                        Statics:DecideApplication(app.id, 'accepted')
+                        refreshUI()
+                    end)
+
+                    local rejBtn = makeButton(aCard, 'danger', { rounded = true })
+                    rejBtn:SetSize(90, 22)
+                    rejBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -10, 8)
+                    rejBtn:SetText(T('Відхилити'))
+                    rejBtn:SetScript('OnClick', function()
+                        Statics:DecideApplication(app.id, 'rejected')
+                        refreshUI()
+                    end)
+                end
+                rightY = rightY - 104
+            end
+        end
+
+        -- Roster section below form (left column, 2-column member cards)
+        local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
+        rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
+        rosterHdr:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, draft.size))
+        leftY = leftY - 24
+
+        for idx, m in ipairs(draft.roster) do
+            local col = (idx - 1) % 2
+            local row = math.floor((idx - 1) / 2)
+            local mCard = track(CreateFrame('Frame', nil, scrollChild))
+            mCard:SetSize(214, 34)
+            mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 40)
+            UIStyle.Panel(mCard, 0, 0, 214, 34)
+
+            local mName = makeLabel(mCard, 12, true, c.text)
+            mName:SetPoint('LEFT', mCard, 'LEFT', 8, 0)
+            mName:SetText(string.format('%s (%s)', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
+
+            local xBtn = makeButton(mCard, 'danger', { rounded = true })
+            xBtn:SetSize(20, 20)
+            xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
+            xBtn:SetText('×')
+            xBtn:SetScript('OnClick', function()
                 Statics:RemoveRosterMember(editing.id, m.name)
                 refreshUI()
-            end
-        end)
+            end)
 
-        local armBtn = makeArmoryButton(mCard, m.name)
-        armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
+            local armBtn = makeArmoryButton(mCard, m.name)
+            armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
+        end
+
+        rosterRows = math.ceil(#draft.roster / 2)
+    else
+        local hintPanel = track(CreateFrame('Frame', nil, scrollChild))
+        hintPanel:SetSize(CARD_W, 56)
+        hintPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
+        UIStyle.Panel(hintPanel, 0, 0, CARD_W, 56)
+
+        local createHint = makeLabel(hintPanel, 12, false, c.mutedText)
+        createHint:SetPoint('LEFT', hintPanel, 'LEFT', 12, 0)
+        createHint:SetWidth(CARD_W - 24)
+        createHint:SetJustifyH('LEFT')
+        createHint:SetText(T('Склад статика, черга заявок і кнопка /g-анонсу з\'являться після публікації.'))
+        rightY = rightY - 68
     end
 
-    local rosterRows = math.ceil(#draft.roster / 2)
     local leftEnd = math.abs(leftY) + rosterRows * 40 + 20
     local rightEnd = math.abs(rightY) + 20
-    scrollChild:SetHeight(math.max(leftEnd, rightEnd, 520))
+    scrollChild:SetHeight(math.max(leftEnd, rightEnd, 510))
 end
 
 local function renderDetails()
