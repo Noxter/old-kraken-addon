@@ -555,7 +555,7 @@ local function CreateRosterWindow(parent)
     searchBox:SetSize(248, 34)
     searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 13, -59)
     searchBox:SetAutoFocus(false)
-    searchBox:SetTextInsets(10, 10, 0, 0)
+    searchBox:SetTextInsets(10, 26, 0, 0)
     searchBox:SetText(settings.search or "")
     local searchHint = searchBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     searchHint:SetPoint("LEFT", searchBox, "LEFT", 12, 0)
@@ -564,6 +564,24 @@ local function CreateRosterWindow(parent)
     if muted then searchHint:SetTextColor(muted[1], muted[2], muted[3]) end
     searchHint:SetShown((settings.search or "") == "")
     frame.searchHint = searchHint
+    local clearBtn = CreateFrame("Button", nil, searchBox)
+    clearBtn:SetSize(20, 20)
+    clearBtn:SetPoint("RIGHT", searchBox, "RIGHT", -5, 0)
+    local clearText = clearBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(clearText, 13, true) end
+    clearText:SetPoint("CENTER", clearBtn, "CENTER", 0, 0)
+    clearText:SetText("×")
+    if muted then clearText:SetTextColor(muted[1], muted[2], muted[3]) end
+    clearBtn.label = clearText
+    clearBtn:SetScript("OnEnter", function()
+        local active = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.text
+        if active then clearText:SetTextColor(active[1], active[2], active[3]) end
+    end)
+    clearBtn:SetScript("OnLeave", function()
+        if muted then clearText:SetTextColor(muted[1], muted[2], muted[3]) end
+    end)
+    clearBtn:SetShown((settings.search or "") ~= "")
+    frame.searchClearButton = clearBtn
     searchBox:SetScript("OnEditFocusGained", function() if frame.searchHint then frame.searchHint:Hide() end end)
     searchBox:SetScript("OnEditFocusLost", function(self) if frame.searchHint then frame.searchHint:SetShown((self:GetText() or "") == "") end end)
     searchBox:SetScript("OnTextChanged", function(self)
@@ -572,7 +590,24 @@ local function CreateRosterWindow(parent)
             local focused = type(self.HasFocus) == "function" and self:HasFocus()
             frame.searchHint:SetShown(not focused and settings.search == "")
         end
+        if frame.searchClearButton then
+            frame.searchClearButton:SetShown(settings.search ~= "")
+        end
         Roster:Render()
+    end)
+    clearBtn:SetScript("OnClick", function()
+        local prev = settings.search
+        searchBox:SetText("")
+        -- In WoW, SetText fires OnTextChanged synchronously; only sync/render here if it did not.
+        if settings.search == prev and prev ~= "" then
+            settings.search = ""
+            if frame.searchHint then
+                local focused = type(searchBox.HasFocus) == "function" and searchBox:HasFocus()
+                frame.searchHint:SetShown(not focused)
+            end
+            clearBtn:Hide()
+            Roster:Render()
+        end
     end)
     searchBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     frame.searchBox = searchBox

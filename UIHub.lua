@@ -54,6 +54,9 @@ local function updateButtons()
         local shortcutColor = selected and colors.brandGold or inactiveLabel
         button.label:SetTextColor(labelColor[1], labelColor[2], labelColor[3])
         button.shortcut:SetTextColor(shortcutColor[1], shortcutColor[2], shortcutColor[3])
+        if type(button.shortcutIcon) == 'table' then
+            button.shortcutIcon:SetVertexColor(shortcutColor[1], shortcutColor[2], shortcutColor[3], 1)
+        end
     end
 end
 
@@ -134,6 +137,13 @@ local function createPageButton(page)
     button.shortcut:SetPoint('LEFT', button, 'LEFT', 12, 0)
     button.shortcut:SetWidth(24)
     button.shortcut:SetText(page.shortcut)
+    if page.icon then
+        local icon = button:CreateTexture(nil, 'OVERLAY')
+        icon:SetSize(14, 14)
+        icon:SetPoint('CENTER', button.shortcut, 'CENTER', 0, 0)
+        icon:SetTexture(base .. page.icon)
+        button.shortcutIcon = icon
+    end
 
     button.label = button:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(button.label, 14) end
@@ -153,6 +163,7 @@ function Hub:RegisterPage(key, title, shortcut, create, options)
     assert(not self.pages[key], 'UI page already registered: ' .. key)
 
     local placement = type(options) == 'table' and options.placement or 'top'
+    local icon = type(options) == 'table' and options.icon or nil
     local topIndex = nil
     if placement ~= 'bottom' then
         topIndex = 0
@@ -161,7 +172,7 @@ function Hub:RegisterPage(key, title, shortcut, create, options)
         end
         topIndex = topIndex + 1
     end
-    local page = {key = key, title = title, shortcut = shortcut or '', create = create, index = #self.pageOrder + 1, placement = placement, topIndex = topIndex}
+    local page = {key = key, title = title, shortcut = shortcut or '', icon = icon, create = create, index = #self.pageOrder + 1, placement = placement, topIndex = topIndex}
     self.pages[key] = page
     self.pageOrder[#self.pageOrder + 1] = page
     if self.frame then createPageButton(page) end
@@ -1002,7 +1013,7 @@ end
 
 if OldKraken.GetLanguage then
     OldKraken:On('INITIALIZED', function()
-        Hub:RegisterPage('settings', 'Налаштування', '', createSettings, {placement = 'bottom'})
+        Hub:RegisterPage('settings', 'Налаштування', '', createSettings, {placement = 'bottom', icon = 'IconGear.tga'})
         Hub:RegisterPage('help', 'Довідка', '?', createHelp, {placement = 'bottom'})
     end)
 end
