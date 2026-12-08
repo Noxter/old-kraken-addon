@@ -48,6 +48,14 @@ local function makeLabel(parent, size, bold, color)
     return fs
 end
 
+local function makeButton(parent, variant, options)
+    local btn = CreateFrame('Button', nil, parent, 'UIPanelButtonTemplate')
+    if variant ~= false then
+        UIStyle.Button(btn, variant, options)
+    end
+    return btn
+end
+
 local function stylePillButton(btn, active)
     local c = UIStyle.Colors
     if active then
@@ -77,7 +85,7 @@ local function showArmoryDialog(charName)
             table.insert(UISpecialFrames, 'OldKrakenStaticsArmoryFrame')
         end
         UIStyle.Window(armoryDialog)
-        armoryDialog.title = armoryDialog.TitleText or makeLabel(armoryDialog, 14, true, UIStyle.Colors.gold)
+        armoryDialog.title = armoryDialog.TitleText or makeLabel(armoryDialog, 14, true, UIStyle.Colors.brandGold)
         armoryDialog.title:SetText(T('Armory (Ctrl+C для копіювання)'))
 
         local box = CreateFrame('EditBox', nil, armoryDialog, 'InputBoxTemplate')
@@ -96,9 +104,8 @@ local function showArmoryDialog(charName)
 end
 
 local function makeArmoryButton(parent, charName)
-    local btn = CreateFrame('Button', nil, parent)
+    local btn = makeButton(parent, nil, { rounded = true })
     btn:SetSize(58, 20)
-    UIStyle.Button(btn, nil, { rounded = true })
     btn:SetText('Armory')
     btn:SetScript('OnClick', function() showArmoryDialog(charName) end)
     return btn
@@ -137,15 +144,15 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local card = CreateFrame('Frame', nil, parent)
     card:SetSize(CARD_W, CARD_H)
     card:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
-    UIStyle.Panel(card, { rounded = true, edge = c.edge })
+    UIStyle.Panel(card, 0, 0, CARD_W, CARD_H)
 
-    local title = makeLabel(card, 15, true, c.cream)
+    local title = makeLabel(card, 15, true, c.text)
     title:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -10)
     title:SetWidth(270)
     title:SetJustifyH('LEFT')
     title:SetText(s.name ~= '' and s.name or T('Назва статика'))
 
-    local sizeBadge = makeLabel(card, 11, true, c.gold)
+    local sizeBadge = makeLabel(card, 11, true, c.brandGold)
     sizeBadge:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -12)
     sizeBadge:SetText(string.format('%d ppl · %s', tonumber(s.size) or 20, T(STYLE_LABELS[s.style] or 'Прогрес')))
 
@@ -155,14 +162,14 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local rlOnline = previewMode or Statics:IsPlayerOnline(s.rl)
     dot:SetTexture(rlOnline and ONLINE_TEX or OFFLINE_TEX)
 
-    local rlText = makeLabel(card, 12, false, c.muted)
+    local rlText = makeLabel(card, 12, false, c.mutedText)
     rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
     rlText:SetText(T('РЛ: ') .. (s.rl or ''))
 
     local filled = #(s.roster or {})
     local size = tonumber(s.size) or 20
     local daysText = table.concat(s.days or {}, '/')
-    local meta = makeLabel(card, 12, false, c.cream)
+    local meta = makeLabel(card, 12, false, c.text)
     meta:SetPoint('TOPLEFT', dot, 'BOTTOMLEFT', 0, -8)
     meta:SetWidth(CARD_W - 24)
     meta:SetJustifyH('LEFT')
@@ -173,17 +180,16 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local rx = 12
     for _, roleKey in ipairs({ 'T', 'H', 'D' }) do
         local cnt = tonumber(needs[roleKey]) or 0
-        local pill = CreateFrame('Frame', nil, card)
+        local pill = UIStyle.PanelFrame(card, cnt > 0 and 'selEdge' or 'panelEdge')
         pill:SetSize(74, 22)
         pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -80)
-        UIStyle.Panel(pill, { rounded = true, edge = cnt > 0 and c.selEdge or c.edge })
-        local pText = makeLabel(pill, 11, cnt > 0, cnt > 0 and c.cream or c.muted)
+        local pText = makeLabel(pill, 11, cnt > 0, cnt > 0 and c.text or c.mutedText)
         pText:SetPoint('CENTER')
         pText:SetText(T(ROLE_LABELS[roleKey]) .. ': ' .. cnt)
         rx = rx + 80
     end
 
-    local desc = makeLabel(card, 12, false, c.muted)
+    local desc = makeLabel(card, 12, false, c.mutedText)
     desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -110)
     desc:SetSize(CARD_W - 24, 54)
     desc:SetJustifyH('LEFT')
@@ -195,10 +201,10 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     local statusText, statusColor
     if not s.open then
         statusText = T('Набір закрито')
-        statusColor = c.muted
+        statusColor = c.mutedText
     elseif filled >= size or totalNeed == 0 then
         statusText = T('Набір у резерв')
-        statusColor = c.gold
+        statusColor = c.brandGold
     else
         statusText = string.format(T('Місць: %d'), totalNeed)
         statusColor = { 0.41, 0.86, 0.55 }
@@ -211,10 +217,9 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     if not previewMode then
         local me = Statics:GetPlayerIdentity()
         local isOwner = (s.rl == me)
-        local btn = CreateFrame('Button', nil, card)
+        local btn = makeButton(card, isOwner and 'primary' or nil, { rounded = true })
         btn:SetSize(136, 26)
         btn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 10)
-        UIStyle.Button(btn, isOwner and 'primary' or nil, { rounded = true })
         if isOwner then
             local pendingCnt = Statics:GetPendingInboxCount(s.id)
             if pendingCnt > 0 then
@@ -255,7 +260,7 @@ local function renderBrowse()
     local topY = -6
 
     -- Filter bar
-    local openBtn = track(CreateFrame('Button', nil, scrollChild))
+    local openBtn = track(makeButton(scrollChild, false))
     openBtn:SetSize(126, 28)
     openBtn:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, topY)
     stylePillButton(openBtn, filters.openOnly)
@@ -267,7 +272,7 @@ local function renderBrowse()
 
     local rx = 134
     for _, rKey in ipairs({ 'T', 'H', 'D' }) do
-        local rBtn = track(CreateFrame('Button', nil, scrollChild))
+        local rBtn = track(makeButton(scrollChild, false))
         rBtn:SetSize(64, 28)
         rBtn:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', rx, topY)
         stylePillButton(rBtn, filters.role == rKey)
@@ -279,10 +284,9 @@ local function renderBrowse()
         rx = rx + 70
     end
 
-    local newBtn = track(CreateFrame('Button', nil, scrollChild))
+    local newBtn = track(makeButton(scrollChild, 'primary', { rounded = true }))
     newBtn:SetSize(134, 28)
     newBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, topY)
-    UIStyle.Button(newBtn, 'primary', { rounded = true })
     newBtn:SetText(T('+ Новий статик'))
     newBtn:SetScript('OnClick', function()
         selectedStaticId = nil
@@ -291,7 +295,7 @@ local function renderBrowse()
     end)
 
     local myApps = Statics:GetMyApplications()
-    local appsBtn = track(CreateFrame('Button', nil, scrollChild))
+    local appsBtn = track(makeButton(scrollChild, false))
     appsBtn:SetSize(148, 28)
     appsBtn:SetPoint('RIGHT', newBtn, 'LEFT', -8, 0)
     stylePillButton(appsBtn, showMyApps)
@@ -309,10 +313,10 @@ local function renderBrowse()
         local appsPanel = track(CreateFrame('Frame', nil, scrollChild))
         appsPanel:SetSize(CONTENT_W, panelH)
         appsPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY)
-        UIStyle.Panel(appsPanel, { rounded = true, edge = c.edge })
+        UIStyle.Panel(appsPanel, 0, 0, CONTENT_W, panelH)
 
         if #myApps == 0 then
-            local empty = makeLabel(appsPanel, 12, false, c.muted)
+            local empty = makeLabel(appsPanel, 12, false, c.mutedText)
             empty:SetPoint('CENTER')
             empty:SetText(T('У вас поки немає надісланих заявок.'))
         else
@@ -321,7 +325,7 @@ local function renderBrowse()
                 local linkBtn = CreateFrame('Button', nil, appsPanel)
                 linkBtn:SetSize(250, 22)
                 linkBtn:SetPoint('TOPLEFT', appsPanel, 'TOPLEFT', 12, rowY)
-                local linkLbl = makeLabel(linkBtn, 12, true, c.gold)
+                local linkLbl = makeLabel(linkBtn, 12, true, c.brandGold)
                 linkLbl:SetPoint('LEFT')
                 linkLbl:SetText(app.staticName or app.staticId)
                 linkBtn:SetScript('OnClick', function()
@@ -332,12 +336,12 @@ local function renderBrowse()
                     end
                 end)
 
-                local charLbl = makeLabel(appsPanel, 12, false, c.cream)
+                local charLbl = makeLabel(appsPanel, 12, false, c.text)
                 charLbl:SetPoint('LEFT', linkBtn, 'RIGHT', 10, 0)
                 charLbl:SetText(string.format('%s (%s)', coloredName(app.applicant, app.classFile), T(ROLE_LABELS[app.role] or 'ДД')))
 
                 local stColor = app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.gold)
+                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold)
                 local stLbl = makeLabel(appsPanel, 12, true, stColor)
                 stLbl:SetPoint('RIGHT', appsPanel, 'RIGHT', app.status == 'pending' and -110 or -12, rowY - 11 + panelH / 2)
                 stLbl:ClearAllPoints()
@@ -345,10 +349,9 @@ local function renderBrowse()
                 stLbl:SetText(T(STATUS_LABELS[app.status] or 'Очікує'))
 
                 if app.status == 'pending' then
-                    local wBtn = CreateFrame('Button', nil, appsPanel)
+                    local wBtn = makeButton(appsPanel, nil, { rounded = true })
                     wBtn:SetSize(92, 22)
                     wBtn:SetPoint('TOPRIGHT', appsPanel, 'TOPRIGHT', -12, rowY)
-                    UIStyle.Button(wBtn, nil, { rounded = true })
                     wBtn:SetText(T('Відкликати'))
                     wBtn:SetScript('OnClick', function()
                         Statics:WithdrawMyApplication(app.staticId, app.applicant)
@@ -371,7 +374,7 @@ local function renderBrowse()
     end
 
     if #list == 0 then
-        local empty = track(makeLabel(scrollChild, 13, false, c.muted))
+        local empty = track(makeLabel(scrollChild, 13, false, c.mutedText))
         empty:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY - 24)
         empty:SetWidth(CONTENT_W)
         empty:SetJustifyH('CENTER')
@@ -437,14 +440,13 @@ local function renderAuthor()
     local dirty = not editing
 
     -- Header
-    local hdr = track(makeLabel(scrollChild, 16, true, c.gold))
+    local hdr = track(makeLabel(scrollChild, 16, true, c.brandGold))
     hdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -6)
     hdr:SetText(editing and (T('Редагування: ') .. editing.name) or T('Новий статик'))
 
-    local backBtn = track(CreateFrame('Button', nil, scrollChild))
+    local backBtn = track(makeButton(scrollChild, nil, { rounded = true }))
     backBtn:SetSize(130, 26)
     backBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -4)
-    UIStyle.Button(backBtn, nil, { rounded = true })
     backBtn:SetText(T('← До вітрини'))
     backBtn:SetScript('OnClick', function()
         currentView = 'browse'
@@ -456,7 +458,7 @@ local function renderAuthor()
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
     formPanel:SetSize(leftW, 438)
     formPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -38)
-    UIStyle.Panel(formPanel, { rounded = true, edge = c.edge })
+    UIStyle.Panel(formPanel, 0, 0, leftW, 438)
 
     local saveBtn, announceBtn, previewCardHolder
 
@@ -486,7 +488,7 @@ local function renderAuthor()
     end
 
     -- Name
-    local nameLbl = makeLabel(formPanel, 12, false, c.muted)
+    local nameLbl = makeLabel(formPanel, 12, false, c.mutedText)
     nameLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -12)
     nameLbl:SetText(T('Назва'))
     local nameBox = CreateFrame('EditBox', nil, formPanel, 'InputBoxTemplate')
@@ -501,7 +503,7 @@ local function renderAuthor()
     end)
 
     -- Loot
-    local lootLbl = makeLabel(formPanel, 12, false, c.muted)
+    local lootLbl = makeLabel(formPanel, 12, false, c.mutedText)
     lootLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 264, -12)
     lootLbl:SetText(T('Лут'))
     local lootBox = CreateFrame('EditBox', nil, formPanel, 'InputBoxTemplate')
@@ -516,12 +518,12 @@ local function renderAuthor()
     end)
 
     -- Size buttons
-    local sizeLbl = makeLabel(formPanel, 12, false, c.muted)
+    local sizeLbl = makeLabel(formPanel, 12, false, c.mutedText)
     sizeLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -64)
     sizeLbl:SetText(T('Формат'))
     local sizeBtns = {}
     for idx, sz in ipairs({ 10, 20, 40 }) do
-        local b = CreateFrame('Button', nil, formPanel)
+        local b = makeButton(formPanel, false)
         b:SetSize(48, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 52, -82)
         stylePillButton(b, draft.size == sz)
@@ -535,12 +537,12 @@ local function renderAuthor()
     end
 
     -- Style buttons
-    local styleLbl = makeLabel(formPanel, 12, false, c.muted)
+    local styleLbl = makeLabel(formPanel, 12, false, c.mutedText)
     styleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 180, -64)
     styleLbl:SetText(T('Стиль'))
     local styleBtns = {}
     for idx, st in ipairs({ 'progress', 'casual', 'hardcore' }) do
-        local b = CreateFrame('Button', nil, formPanel)
+        local b = makeButton(formPanel, false)
         b:SetSize(78, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 180 + (idx - 1) * 82, -82)
         stylePillButton(b, draft.style == st)
@@ -554,13 +556,13 @@ local function renderAuthor()
     end
 
     -- Days
-    local daysLbl = makeLabel(formPanel, 12, false, c.muted)
+    local daysLbl = makeLabel(formPanel, 12, false, c.mutedText)
     daysLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -114)
     daysLbl:SetText(T('Дні рейдів'))
     local daySet = {}
     for _, d in ipairs(draft.days) do daySet[d] = true end
     for idx, d in ipairs(DAYS_ORDER) do
-        local b = CreateFrame('Button', nil, formPanel)
+        local b = makeButton(formPanel, false)
         b:SetSize(36, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 40, -132)
         stylePillButton(b, daySet[d] == true)
@@ -577,7 +579,7 @@ local function renderAuthor()
     end
 
     -- Time
-    local timeLbl = makeLabel(formPanel, 12, false, c.muted)
+    local timeLbl = makeLabel(formPanel, 12, false, c.mutedText)
     timeLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 300, -114)
     timeLbl:SetText(T('Час (від–до)'))
     local tStartBox = CreateFrame('EditBox', nil, formPanel, 'InputBoxTemplate')
@@ -603,12 +605,12 @@ local function renderAuthor()
     end)
 
     -- Needs
-    local needsLbl = makeLabel(formPanel, 12, false, c.muted)
+    local needsLbl = makeLabel(formPanel, 12, false, c.mutedText)
     needsLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -166)
     needsLbl:SetText(T('Потреба в ролях (Т / Х / Д)'))
     local nx = 12
     for _, rKey in ipairs({ 'T', 'H', 'D' }) do
-        local rl = makeLabel(formPanel, 12, false, c.cream)
+        local rl = makeLabel(formPanel, 12, false, c.text)
         rl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', nx, -188)
         rl:SetText(T(ROLE_LABELS[rKey]) .. ':')
         local nb = CreateFrame('EditBox', nil, formPanel, 'InputBoxTemplate')
@@ -626,16 +628,16 @@ local function renderAuthor()
     end
 
     -- Description (180 B, multiline, Enter clears focus, \n stripped)
-    local descLbl = makeLabel(formPanel, 12, false, c.muted)
+    local descLbl = makeLabel(formPanel, 12, false, c.mutedText)
     descLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -218)
     descLbl:SetText(T('Опис (до 180 B)'))
-    local descCounter = makeLabel(formPanel, 11, false, c.muted)
+    local descCounter = makeLabel(formPanel, 11, false, c.mutedText)
     descCounter:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -218)
 
     local descPanel = CreateFrame('Frame', nil, formPanel)
     descPanel:SetSize(leftW - 24, 74)
     descPanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -236)
-    UIStyle.Panel(descPanel, { rounded = true, edge = c.edge })
+    UIStyle.Panel(descPanel, 0, 0, leftW - 24, 74)
 
     local descBox = CreateFrame('EditBox', nil, descPanel)
     descBox:SetPoint('TOPLEFT', descPanel, 'TOPLEFT', 8, -6)
@@ -643,7 +645,7 @@ local function renderAuthor()
     descBox:SetMultiLine(true)
     descBox:SetAutoFocus(false)
     if UIStyle.Font then UIStyle.Font(descBox, 12) end
-    descBox:SetTextColor(c.cream[1], c.cream[2], c.cream[3])
+    descBox:SetTextColor(c.text[1], c.text[2], c.text[3])
     descBox:SetText(draft.desc)
     descCounter:SetText(string.format('%d / 180 B', #draft.desc))
     descBox:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
@@ -660,7 +662,7 @@ local function renderAuthor()
     end)
 
     -- Open toggle
-    local openBtn = CreateFrame('Button', nil, formPanel)
+    local openBtn = makeButton(formPanel, false)
     openBtn:SetSize(134, 26)
     openBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -322)
     stylePillButton(openBtn, draft.open)
@@ -674,10 +676,9 @@ local function renderAuthor()
 
     -- Announce / Delete / Save buttons
     if editing then
-        announceBtn = CreateFrame('Button', nil, formPanel)
+        announceBtn = makeButton(formPanel, nil, { rounded = true })
         announceBtn:SetSize(156, 26)
         announceBtn:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 154, -322)
-        UIStyle.Button(announceBtn, nil, { rounded = true })
 
         local function updateAnnounceBtn()
             local rem = Statics:GetAnnounceCooldownRemaining(editing.id)
@@ -713,10 +714,9 @@ local function renderAuthor()
             end)
         end
 
-        local delBtn = CreateFrame('Button', nil, formPanel)
+        local delBtn = makeButton(formPanel, 'danger', { rounded = true })
         delBtn:SetSize(100, 28)
         delBtn:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 12)
-        UIStyle.Button(delBtn, 'danger', { rounded = true })
         delBtn:SetText(T('Видалити'))
         delBtn:SetScript('OnClick', function()
             if StaticPopup_Show then
@@ -738,10 +738,9 @@ local function renderAuthor()
         end)
     end
 
-    saveBtn = CreateFrame('Button', nil, formPanel)
+    saveBtn = makeButton(formPanel, 'primary', { rounded = true })
     saveBtn:SetSize(196, 28)
     saveBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
-    UIStyle.Button(saveBtn, 'primary', { rounded = true })
     saveBtn:SetText(editing and T('Зберегти зміни') or T('Створити й опублікувати'))
     saveBtn:SetScript('OnClick', function()
         local saved, err = Statics:SaveStatic(draft)
@@ -762,13 +761,13 @@ local function renderAuthor()
 
     local rightY = -38 - CARD_H - 14
     local inbox = editing and Statics:GetInboxForStatic(editing.id) or {}
-    local inboxHdr = track(makeLabel(scrollChild, 14, true, c.gold))
+    local inboxHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     inboxHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
     inboxHdr:SetText(string.format(T('Черга заявок (%d)'), #inbox))
     rightY = rightY - 24
 
     if #inbox == 0 then
-        local noApps = track(makeLabel(scrollChild, 12, false, c.muted))
+        local noApps = track(makeLabel(scrollChild, 12, false, c.mutedText))
         noApps:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
         noApps:SetText(T('Поки немає вхідних заявок.'))
         rightY = rightY - 28
@@ -777,45 +776,43 @@ local function renderAuthor()
             local aCard = track(CreateFrame('Frame', nil, scrollChild))
             aCard:SetSize(CARD_W, 96)
             aCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-            UIStyle.Panel(aCard, { rounded = true, edge = c.edge })
+            UIStyle.Panel(aCard, 0, 0, CARD_W, 96)
 
-            local aName = makeLabel(aCard, 13, true, c.cream)
+            local aName = makeLabel(aCard, 13, true, c.text)
             aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
             aName:SetText(coloredName(app.applicant, app.classFile))
 
             local stLbl = makeLabel(aCard, 11, true, app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.gold))
+                or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold))
             stLbl:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -76, -10)
             stLbl:SetText(T(STATUS_LABELS[app.status] or 'Очікує'))
 
             local armBtn = makeArmoryButton(aCard, app.applicant)
             armBtn:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -6)
 
-            local info = makeLabel(aCard, 11, false, c.muted)
+            local info = makeLabel(aCard, 11, false, c.mutedText)
             info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
             info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(app.attendance or 'full')))
 
-            local note = makeLabel(aCard, 11, false, c.cream)
+            local note = makeLabel(aCard, 11, false, c.text)
             note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -44)
             note:SetWidth(CARD_W - 20)
             note:SetJustifyH('LEFT')
             note:SetText(app.note or '')
 
             if app.status == 'pending' then
-                local accBtn = CreateFrame('Button', nil, aCard)
+                local accBtn = makeButton(aCard, 'primary', { rounded = true })
                 accBtn:SetSize(92, 22)
                 accBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -106, 8)
-                UIStyle.Button(accBtn, 'primary', { rounded = true })
                 accBtn:SetText(T('Прийняти'))
                 accBtn:SetScript('OnClick', function()
                     Statics:DecideApplication(app.id, 'accepted')
                     refreshUI()
                 end)
 
-                local rejBtn = CreateFrame('Button', nil, aCard)
+                local rejBtn = makeButton(aCard, 'danger', { rounded = true })
                 rejBtn:SetSize(90, 22)
                 rejBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -10, 8)
-                UIStyle.Button(rejBtn, 'danger', { rounded = true })
                 rejBtn:SetText(T('Відхилити'))
                 rejBtn:SetScript('OnClick', function()
                     Statics:DecideApplication(app.id, 'rejected')
@@ -828,7 +825,7 @@ local function renderAuthor()
 
     -- Roster section below form (left column, 2-column member cards)
     local leftY = -490
-    local rosterHdr = track(makeLabel(scrollChild, 14, true, c.gold))
+    local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
     rosterHdr:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, draft.size))
     leftY = leftY - 24
@@ -839,16 +836,15 @@ local function renderAuthor()
         local mCard = track(CreateFrame('Frame', nil, scrollChild))
         mCard:SetSize(214, 34)
         mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 40)
-        UIStyle.Panel(mCard, { rounded = true, edge = c.edge })
+        UIStyle.Panel(mCard, 0, 0, 214, 34)
 
-        local mName = makeLabel(mCard, 12, true, c.cream)
+        local mName = makeLabel(mCard, 12, true, c.text)
         mName:SetPoint('LEFT', mCard, 'LEFT', 8, 0)
         mName:SetText(string.format('%s (%s)', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
 
-        local xBtn = CreateFrame('Button', nil, mCard)
+        local xBtn = makeButton(mCard, 'danger', { rounded = true })
         xBtn:SetSize(20, 20)
         xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
-        UIStyle.Button(xBtn, 'danger', { rounded = true })
         xBtn:SetText('×')
         xBtn:SetScript('OnClick', function()
             if editing then
@@ -876,14 +872,13 @@ local function renderDetails()
         return
     end
 
-    local hdr = track(makeLabel(scrollChild, 16, true, c.gold))
+    local hdr = track(makeLabel(scrollChild, 16, true, c.brandGold))
     hdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -6)
     hdr:SetText(T('Деталі статика'))
 
-    local backBtn = track(CreateFrame('Button', nil, scrollChild))
+    local backBtn = track(makeButton(scrollChild, nil, { rounded = true }))
     backBtn:SetSize(130, 26)
     backBtn:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -4)
-    UIStyle.Button(backBtn, nil, { rounded = true })
     backBtn:SetText(T('← До вітрини'))
     backBtn:SetScript('OnClick', function()
         currentView = 'browse'
@@ -894,7 +889,7 @@ local function renderDetails()
     local leftCard = track(createStaticCard(scrollChild, s, 0, -38, function() end, true))
     local leftY = -38 - CARD_H - 14
     local filled = #(s.roster or {})
-    local rosterHdr = track(makeLabel(scrollChild, 14, true, c.gold))
+    local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
     rosterHdr:SetText(string.format(T('Склад (%d/%d)'), filled, s.size))
     leftY = leftY - 24
@@ -903,9 +898,9 @@ local function renderDetails()
         local row = track(CreateFrame('Frame', nil, scrollChild))
         row:SetSize(CARD_W, 32)
         row:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-        UIStyle.Panel(row, { rounded = true, edge = c.edge })
+        UIStyle.Panel(row, 0, 0, CARD_W, 32)
 
-        local lbl = makeLabel(row, 12, true, c.cream)
+        local lbl = makeLabel(row, 12, true, c.text)
         lbl:SetPoint('LEFT', row, 'LEFT', 10, 0)
         lbl:SetText(string.format('%s · %s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
 
@@ -918,9 +913,9 @@ local function renderDetails()
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
     formPanel:SetSize(CARD_W, 420)
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -38)
-    UIStyle.Panel(formPanel, { rounded = true, edge = c.edge })
+    UIStyle.Panel(formPanel, 0, 0, CARD_W, 420)
 
-    local fHdr = makeLabel(formPanel, 14, true, c.gold)
+    local fHdr = makeLabel(formPanel, 14, true, c.brandGold)
     fHdr:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -12)
     fHdr:SetText(T('Подача заявки'))
 
@@ -938,7 +933,7 @@ local function renderDetails()
     local selectedAtt = 'full'
     local noteText = ''
 
-    local charLbl = makeLabel(formPanel, 12, false, c.muted)
+    local charLbl = makeLabel(formPanel, 12, false, c.mutedText)
     charLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -38)
     charLbl:SetText(T('Персонаж (Мейн / Твінк)'))
 
@@ -996,12 +991,12 @@ local function renderDetails()
     end
 
     -- Role selection
-    local roleLbl = makeLabel(formPanel, 12, false, c.muted)
+    local roleLbl = makeLabel(formPanel, 12, false, c.mutedText)
     roleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -96)
     roleLbl:SetText(T('Роль'))
     local roleBtns = {}
     for idx, rKey in ipairs({ 'T', 'H', 'D' }) do
-        local b = CreateFrame('Button', nil, formPanel)
+        local b = makeButton(formPanel, false)
         b:SetSize(84, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 90, -114)
         stylePillButton(b, selectedRole == rKey)
@@ -1014,7 +1009,7 @@ local function renderDetails()
     end
 
     -- Attendance dynamic options
-    local attLbl = makeLabel(formPanel, 12, false, c.muted)
+    local attLbl = makeLabel(formPanel, 12, false, c.mutedText)
     attLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -148)
     attLbl:SetText(T('Відвідуваність'))
     local dayCount = #(s.days or {})
@@ -1028,7 +1023,7 @@ local function renderDetails()
 
     local attBtns = {}
     for idx, opt in ipairs(attOpts) do
-        local b = CreateFrame('Button', nil, formPanel)
+        local b = makeButton(formPanel, false)
         b:SetSize(CARD_W - 24, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -166 - (idx - 1) * 28)
         stylePillButton(b, selectedAtt == opt.key)
@@ -1042,17 +1037,17 @@ local function renderDetails()
 
     -- Note (150 B)
     local noteY = -166 - #attOpts * 28 - 8
-    local noteLbl = makeLabel(formPanel, 12, false, c.muted)
+    local noteLbl = makeLabel(formPanel, 12, false, c.mutedText)
     noteLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY)
     noteLbl:SetText(T('Коментар РЛу (до 150 B)'))
-    local noteCounter = makeLabel(formPanel, 11, false, c.muted)
+    local noteCounter = makeLabel(formPanel, 11, false, c.mutedText)
     noteCounter:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, noteY)
     noteCounter:SetText('0 / 150 B')
 
     local notePanel = CreateFrame('Frame', nil, formPanel)
     notePanel:SetSize(CARD_W - 24, 60)
     notePanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY - 18)
-    UIStyle.Panel(notePanel, { rounded = true, edge = c.edge })
+    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 60)
 
     local noteBox = CreateFrame('EditBox', nil, notePanel)
     noteBox:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 8, -6)
@@ -1060,7 +1055,7 @@ local function renderDetails()
     noteBox:SetMultiLine(true)
     noteBox:SetAutoFocus(false)
     if UIStyle.Font then UIStyle.Font(noteBox, 12) end
-    noteBox:SetTextColor(c.cream[1], c.cream[2], c.cream[3])
+    noteBox:SetTextColor(c.text[1], c.text[2], c.text[3])
     noteBox:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
     noteBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
     noteBox:SetScript('OnTextChanged', function(self)
@@ -1074,17 +1069,16 @@ local function renderDetails()
     end)
 
     if s.open and filled >= s.size then
-        local hint = makeLabel(formPanel, 11, false, c.gold)
+        local hint = makeLabel(formPanel, 11, false, c.brandGold)
         hint:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 46)
         hint:SetWidth(CARD_W - 24)
         hint:SetJustifyH('LEFT')
         hint:SetText(string.format(T('Основний склад заповнено (%d/%d) — заявка піде в резерв / на заміну'), filled, s.size))
     end
 
-    submitBtn = CreateFrame('Button', nil, formPanel)
+    submitBtn = makeButton(formPanel, 'primary', { rounded = true })
     submitBtn:SetSize(210, 28)
     submitBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
-    UIStyle.Button(submitBtn, 'primary', { rounded = true })
     updateSubmitState()
     submitBtn:SetScript('OnClick', function()
         local ok, err = Statics:SubmitApplication(s.id, {
@@ -1105,10 +1099,9 @@ local function renderDetails()
     -- Whisper RL button (hidden if own static)
     local me = Statics:GetPlayerIdentity()
     if s.rl ~= me then
-        local wBtn = CreateFrame('Button', nil, formPanel)
+        local wBtn = makeButton(formPanel, nil, { rounded = true })
         wBtn:SetSize(184, 28)
         wBtn:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 12)
-        UIStyle.Button(wBtn, nil, { rounded = true })
         local rlOnline = Statics:IsPlayerOnline(s.rl)
         wBtn:SetText(rlOnline and T('Шепнути РЛу') or T('Шепнути РЛу (офлайн)'))
         wBtn:SetEnabled(rlOnline)
@@ -1152,11 +1145,16 @@ end
 
 local function createPage(parent)
     pageFrame = CreateFrame('Frame', nil, parent)
-    pageFrame:SetSize(CONTENT_W + 24, 576)
+    pageFrame:SetSize(CONTENT_W + 24, 608)
 
+    local topOffset = (OldKraken.UIHub and OldKraken.UIHub.geometry
+        and (OldKraken.UIHub.geometry.titleHeight + OldKraken.UIHub.geometry.spacing)) or 47
     local scroll = CreateFrame('ScrollFrame', 'OldKrakenStaticsScroll', pageFrame, 'UIPanelScrollFrameTemplate')
-    scroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, 0)
+    scroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -topOffset)
     scroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
+    if UIStyle.ScrollBar then
+        UIStyle.ScrollBar(scroll)
+    end
 
     scrollChild = CreateFrame('Frame', nil, scroll)
     scrollChild:SetWidth(CONTENT_W)
