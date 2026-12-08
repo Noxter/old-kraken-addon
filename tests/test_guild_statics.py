@@ -517,6 +517,112 @@ def test_remove_roster_member_clears_inbox_and_marks_removed():
     ''')
 
 
+def test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed():
+    rl_lua = make_env('Лидер')
+    pl_lua = make_env('Гравець')
+
+    def deliver(src_lua, dst_lua, sender):
+        src_lua.execute('''
+            local msgs = {}
+            for _, job in ipairs(OldKraken.Communication.queue) do
+                msgs[#msgs + 1] = { job.message, job.channel or 'GUILD' }
+            end
+            OldKraken.Communication.queue = {}
+            _G._DELIVER_MSGS = msgs
+        ''')
+        msgs = list(src_lua.eval('_G._DELIVER_MSGS').values())
+        for pair in msgs:
+            dst_lua.globals()._MSG = pair[1]
+            dst_lua.globals()._CHAN = pair[2]
+            dst_lua.globals()._SENDER = sender
+            dst_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _MSG, _CHAN, _SENDER)")
+
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local roster = {}
+        for i = 1, 40 do
+            roster[i] = { name = 'Member' .. i, classFile = 'WARRIOR', role = 'D' }
+        end
+        local s, err = S:SaveStatic({
+            name = 'Full 40 Raid',
+            size = 40,
+            style = 'progress',
+            loot = 'MS > OS',
+            days = { 'Ср' },
+            timeStart = '20:00',
+            timeEnd = '23:00',
+            open = true,
+            needs = { T = 1, H = 1, D = 5 },
+            roster = roster,
+        })
+        assert(s ~= nil, err)
+        assert(#s.roster == 40)
+        _G._TEST_SID = s.id
+    ''')
+    static_id = rl_lua.eval('_G._TEST_SID')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok, err = S:SubmitApplication({static_id!r}, {{
+            applicant = 'Резервіст',
+            classFile = 'MAGE',
+            level = 60,
+            role = 'D',
+            attendance = 'reserve',
+            note = 'Bench ready',
+        }})
+        assert(ok, err)
+    ''')
+    deliver(pl_lua, rl_lua, 'Гравець')
+
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local inbox = S:GetInboxForStatic({static_id!r})
+        assert(#inbox == 1)
+        local ok = S:DecideApplication(inbox[1].id, 'accepted')
+        assert(ok)
+        local s = S:GetStatic({static_id!r})
+        assert(#s.roster == 40, 'Full roster must stay at MAX_ROSTER=40')
+        assert(not S:IsInRoster({static_id!r}, 'Резервіст'), 'Reserve applicant must not be added past MAX_ROSTER')
+        assert(s.needs.D == 5, 'Needs must not decrement when reserve applicant is not added to roster')
+    ''')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local myApp = S:GetMyAppFor({static_id!r}, 'Резервіст')
+        assert(myApp and myApp.status == 'accepted', 'Reserve accepted app must not be marked removed on STUPD')
+    ''')
+
+    # Subsequent STUPD/STSYNC while roster stays at 40 must keep reserve status as accepted
+    rl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local s = S:GetStatic({static_id!r})
+        local ok, err = S:SaveStatic({{
+            id = s.id,
+            name = s.name,
+            size = s.size,
+            style = s.style,
+            loot = s.loot,
+            days = s.days,
+            timeStart = s.timeStart,
+            timeEnd = s.timeEnd,
+            open = s.open,
+            needs = s.needs,
+            desc = 'Updated desc',
+        }})
+        assert(ok, err)
+    ''')
+    deliver(rl_lua, pl_lua, 'Лидер')
+
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local myApp = S:GetMyAppFor({static_id!r}, 'Резервіст')
+        assert(myApp and myApp.status == 'accepted', 'Subsequent STUPD/STSYNC must keep reserve app accepted')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -525,4 +631,5 @@ if __name__ == '__main__':
     test_tombstone_and_owner_auth_and_announce()
     test_tombstone_sync_ttl_and_prune()
     test_remove_roster_member_clears_inbox_and_marks_removed()
+    test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed()
     print('Guild Statics checks passed')

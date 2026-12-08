@@ -433,10 +433,19 @@ local function applyIncomingStatic(sender, payload)
     if tomb and s.rev > (tomb.rev or 0) then
         storage.tombstones[s.id] = nil
     end
+    local wasInRoster = {}
+    if existing and type(existing.roster) == 'table' then
+        for _, m in ipairs(existing.roster) do
+            if m.name then wasInRoster[m.name] = true end
+        end
+    end
     storage.items[s.id] = s
+    local rosterFull = #(s.roster or {}) >= MAX_ROSTER
     for _, myApp in pairs(storage.myApps) do
         if myApp.staticId == s.id and myApp.status == 'accepted' and not Statics:IsInRoster(s.id, myApp.applicant) then
-            markRemovedFromRoster(s.id, s.name, myApp.applicant, s.updatedAt)
+            if wasInRoster[myApp.applicant] or not rosterFull then
+                markRemovedFromRoster(s.id, s.name, myApp.applicant, s.updatedAt)
+            end
         end
     end
     fireChanged()
@@ -896,14 +905,16 @@ function Statics:DecideApplication(appId, decision)
     app.updatedAt = now
 
     if decision == 'accepted' then
+        local addedToRoster = false
         if not self:IsInRoster(s.id, app.applicant) and #s.roster < MAX_ROSTER then
             s.roster[#s.roster + 1] = {
                 name = app.applicant,
                 classFile = app.classFile,
                 role = app.role,
             }
+            addedToRoster = true
         end
-        if (s.needs[app.role] or 0) > 0 then
+        if addedToRoster and (s.needs[app.role] or 0) > 0 then
             s.needs[app.role] = s.needs[app.role] - 1
         end
         s.rev = (s.rev or 1) + 1
