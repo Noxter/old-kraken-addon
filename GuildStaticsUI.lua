@@ -367,7 +367,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local dot = card:CreateTexture(nil, 'ARTWORK')
     dot:SetSize(9, 9)
     dot:SetPoint('LEFT', rlPrefix, 'RIGHT', 6, 0)
-    local rlOnline = previewMode or Statics:IsPlayerOnline(s.rl)
+    local rlOnline = (previewMode and not (opts and opts.compact)) or Statics:IsPlayerOnline(s.rl)
     dot:SetTexture(rlOnline and ONLINE_TEX or OFFLINE_TEX)
 
     local filled = #(s.roster or {})
