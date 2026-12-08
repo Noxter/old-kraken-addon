@@ -1410,6 +1410,14 @@ local function renderDetails()
     end
     local selectedChar = chars[1]
     local selectedRole = 'D'
+    if OldKraken.GroupFinder and type(OldKraken.GroupFinder.PreferredRole) == 'function' then
+        local pref = OldKraken.GroupFinder:PreferredRole()
+        if pref == 'tank' then
+            selectedRole = 'T'
+        elseif pref == 'healer' then
+            selectedRole = 'H'
+        end
+    end
     local selectedAtt = 'full'
     local noteText = ''
 
