@@ -143,6 +143,7 @@ end
 local function makeSelectButton(parent, w, h)
     local btn = makeButton(parent, nil)
     btn:SetSize(w, h)
+    tintBorder(btn, UIStyle.Colors.brandGold, 0.35)
     attachGoldChevron(btn)
     return btn
 end
@@ -335,12 +336,14 @@ local function releasePool(pool)
     end
 end
 
-local function createStaticCard(parent, s, x, y, onAction, previewMode)
+local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local c = UIStyle.Colors
+    local hasDesc = type(s.desc) == 'string' and s.desc ~= ''
+    local cardH = (opts and opts.compact and not hasDesc) and 210 or CARD_H
     local card = CreateFrame('Frame', nil, parent)
-    card:SetSize(CARD_W, CARD_H)
+    card:SetSize(CARD_W, cardH)
     card:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
-    UIStyle.Panel(card, 0, 0, CARD_W, CARD_H)
+    UIStyle.Panel(card, 0, 0, CARD_W, cardH)
 
     local title = makeLabel(card, 15, true, c.text)
     title:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -10)
@@ -465,7 +468,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
         btn:SetScript('OnClick', function() onAction(s, isOwner) end)
     end
 
-    return card
+    return card, cardH
 end
 
 -- Screen state holders
@@ -1530,8 +1533,9 @@ local function renderDetails()
     end
 
     -- Left column: Info + Roster (top-aligned with right form)
-    local leftCard = track(createStaticCard(scrollChild, s, 0, -8, function() end, true))
-    local leftY = -8 - CARD_H - 14
+    local leftCard, leftCardH = createStaticCard(scrollChild, s, 0, -8, function() end, true, { compact = true })
+    track(leftCard)
+    local leftY = -8 - (leftCardH or CARD_H) - 14
     local filled = #(s.roster or {})
     local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
