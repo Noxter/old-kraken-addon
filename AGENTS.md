@@ -89,7 +89,7 @@ WhatsNew.lua
 
 `## SavedVariables: OldKrakenDB` — один глобальний SavedVariables, `OldKraken.DB` — живий хендл.
 
-**`SCHEMA_VERSION = 5`** у `Database.lua`.
+**`SCHEMA_VERSION = 6`** у `Database.lua`.
 
 Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6:
 
@@ -100,6 +100,7 @@ WhatsNew.lua
 | `< 3` | `workshop` |
 | `< 4` | `guildChat` |
 | `< 5` | `roster.altLinks` та секції альтів |
+| `< 6` | `statics` для постійних рейдових складів |
 
 Правила:
 - **Ніколи не видаляй і не перейменовуй поля** в міграціях — «Schema migrations must preserve existing SavedVariables wherever possible». Додавай `EnsureTable` для нової секції + новий `schemaVersion`.
