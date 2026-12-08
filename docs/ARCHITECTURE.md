@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.12` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.13-alpha.1` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
 
 ### Ідентичність — найризикованіше місце
 
@@ -188,7 +188,7 @@
 ### UIHub
 
 - `UIHub:RegisterPage(key, title, shortcut, create)` — реєстрація **на file scope**, порядок = порядок TOC.
-- Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
+- Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
 - Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
 - Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
 
@@ -201,11 +201,11 @@
 - Пулінг рядків: 500 членів → ≤ 21 рядок; події ростера коалесцуються; скан професій — чанки по 25.
 - Це ж файл-хост команд `/okr` (див. §11).
 
-### Minimap (`Minimap.lua`, 300 рядків)
+### Minimap (`Minimap.lua`)
 
 Кнопка аддона на мінікарті: за наявності `LibStub`, `LibDataBroker-1.1` і `LibDBIcon-1.0` (через `OptionalDeps` у `OldKraken.toc`) реєструється як LDB `launcher` у `DB.settings.minimap` (з міграцією `minimapAngle -> minimap.minimapPos` і відкладеним прикріпленням `groupIndicator` після `Show()` через `ensureLibDBIconButton()`). Якщо бібліотек немає або `Register` завершується помилкою, створюється власна кнопка-фолбек (`DB.settings.minimapAngle`).
 
-### ActivityCatalog (`ActivityCatalog.lua`, 120 рядків)
+### ActivityCatalog (`ActivityCatalog.lua`)
 
 Єдине джерело істини для назв і арту підземель/рейдів/PvP-активностей.
 
@@ -238,7 +238,7 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 1. `OldKraken.Communication:HandleCommand(command)` — `comm status`, `comm test`, `comm traffic [reset]`. Повертає `true` → вихід.
 2. `OldKraken.GroupFinderAPI:HandleCommand(command)` — лише `group api`.
 3. `OldKraken:HandlePerfCommand(command)` — `perf [on|off|reset|report]`.
-4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`.
+4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `statics`|`static`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`; `group api` обробляється окремим read-only probe.
 5. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
 
 **Немає help-виводу.** Невідома команда тихо відкриває ростер. Якщо додаєш підкоманду — вписуй її **перед** фолбеком `else` і пам'ятай, що `Communication` перевіряється першим (не називай підкоманду `comm …`, якщо не хочеш перехоплення).
@@ -287,7 +287,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **79 файлів** `tests/test_*.py`.
+- **83 файли** `tests/test_*.py` у поточній гілці `alpha`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.
