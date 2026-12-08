@@ -425,19 +425,18 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
         rx = rx + 84
     end
 
-    local descColor = hasDesc and c.mutedText or { c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.45 }
-    local desc = makeLabel(card, 12, false, descColor)
-    desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -166)
-    desc:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 44)
-    desc:SetJustifyH('LEFT')
-    desc:SetJustifyV('MIDDLE')
-    if desc.SetWordWrap then desc:SetWordWrap(true) end
-    if hasDesc then
-        desc:SetText(s.desc)
-    elseif cardH > 210 then
-        desc:SetText(T('Опис не додано.'))
-    else
-        desc:SetText('')
+    if hasDesc or cardH > 210 then
+        local descPanel = UIStyle.PanelFrame(card, 'panelEdge')
+        descPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -168)
+        descPanel:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 46)
+        local descColor = hasDesc and c.mutedText or { c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.45 }
+        local desc = makeLabel(descPanel, 12, false, descColor)
+        desc:SetPoint('TOPLEFT', descPanel, 'TOPLEFT', 8, -7)
+        desc:SetPoint('BOTTOMRIGHT', descPanel, 'BOTTOMRIGHT', -8, 7)
+        desc:SetJustifyH('LEFT')
+        desc:SetJustifyV('TOP')
+        if desc.SetWordWrap then desc:SetWordWrap(true) end
+        desc:SetText(hasDesc and s.desc or T('Опис не додано.'))
     end
 
     local footerLine = makeDivider(card, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.30 })
