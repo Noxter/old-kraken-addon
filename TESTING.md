@@ -1,8 +1,8 @@
-# Перевірка Old Kraken (`0.5.12`)
+# Перевірка Old Kraken — актуальна alpha та історичні регресійні сценарії
 
-Документ описує ручні та автоматизовані перевірки Old Kraken для WoW Forever `1.60.1 (70938)`. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
+Документ описує ручні та автоматизовані перевірки Old Kraken для WoW Forever `1.60.1 (70938)`. Поточна гілка `alpha` має версію `0.5.13-alpha.1` у `OldKraken.toc` і схему SavedVariables `v6`. Розділи з позначкою `0.5.12` нижче — історичні сценарії перевірки тієї версії, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
 
-Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Поточна версія `0.5.12` використовує схему SavedVariables v5. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Поточна alpha-версія `0.5.13-alpha.1` використовує схему SavedVariables v6. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
 
 ## Вікно «Що нового» (`0.5.12`)
 
@@ -159,7 +159,7 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 79 тестових файлів (`79/79` пройдених на `alpha`), включно з `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 83 тестові файли. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
 
 | Область | Що перевіряється автоматично |
 |---|---|
@@ -171,10 +171,11 @@ live-тест маршрутизації не є перевіркою цього
 | Guild Events | Відображення календаря, сторінки, деталі, підтвердження видалення, ізоляція прямого/ретрансльованого стану, блокування дій і сповіщень із relay |
 | UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі та ізоляція `DropDownList1`/`DropDownList2` |
 | Smart Notifications | Налаштування за замовчуванням і перемикач у UIHub, інстанс/бойова фільтрація, відкладення `request` під час бою, агрегація після `PLAYER_REGEN_ENABLED`, `PreviewAlert` і навігація |
-| Workshop recipes | Фільтрація рецептів за типом і слотами броні, інтерактивний вибір майстра, підрахунок реагентів у сумках/банку |
+| Workshop recipes | Фільтрація рецептів за типом і слотами броні, інтерактивний вибір майстра, підрахунок реагентів у сумках/банку, Shift-клік посилань і необов'язкові оцінки цін через TSM/Auctionator |
 | Workshop orders | Життєвий цикл замовлення, призначення майстра, передача стану через посередника, авторитет замовника, відновлення стану |
 | Workshop navigation/drafts | Ідемпотентність навігації, межа історії, скасування Picker із поверненням до форми, збереження чернетки після перезавантаження та ізоляція за персонажем/гільдією |
 | Workshop sync | Пряма передача знімка рецептів, повтор сторінки, перевірка індексу/сторінки та заборона повторної ретрансляції знімка, отриманого через посередника |
+| Guild Statics | Модель статиків, заявки, рішення РЛ, валідація та синхронізація в симуляції двох клієнтів |
 
 Це функціональне покриття критичних контрактів, а не вимірювання 100% line/branch coverage. Якщо змінюється формат протоколу, схема SavedVariables або публічна поведінка модуля, відповідний тест слід оновити разом із кодом.
 
