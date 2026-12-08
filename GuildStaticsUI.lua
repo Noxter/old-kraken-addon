@@ -945,8 +945,26 @@ local function renderAuthor()
             end
         end
 
-        minusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) - 1) end)
-        plusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) + 1) end)
+        local function stepSize()
+            return (type(IsShiftKeyDown) == 'function' and IsShiftKeyDown()) and 5 or 1
+        end
+        local function attachStepperTooltip(btn, signText)
+            btn:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(signText)
+                GameTooltip:AddLine(T('Shift + клік — змінити на 5'), 0.75, 0.82, 0.9, true)
+                GameTooltip:Show()
+            end)
+            btn:SetScript('OnLeave', function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+        end
+
+        minusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) - stepSize()) end)
+        plusBtn:SetScript('OnClick', function() applyRoleVal((draft.needs[rKey] or 0) + stepSize()) end)
+        attachStepperTooltip(minusBtn, T('Зменшити на 1'))
+        attachStepperTooltip(plusBtn, T('Збільшити на 1'))
         nx = nx + 140
     end
 
