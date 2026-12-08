@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-27 Lua-файлів у поточному `OldKraken.toc`. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
+27 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
 
 ---
 
