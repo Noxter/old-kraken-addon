@@ -1634,34 +1634,9 @@ local function renderDetails()
     charLbl:SetText(T('Персонаж (Мейн / Твінк)'))
 
     local submitBtn
-    local function updateSubmitState()
-        if not submitBtn then return end
-        local me = Statics:GetPlayerIdentity()
-        local isSelf = (s.rl == me)
-        local rlOnline = isSelf or Statics:IsPlayerOnline(s.rl)
-        local inRoster = Statics:IsInRoster(s.id, selectedChar.name)
-        local existingApp = Statics:GetMyAppFor(s.id, selectedChar.name)
-
-        if not s.open then
-            submitBtn:SetText(T('Набір закрито'))
-            setBtnEnabled(submitBtn, false)
-        elseif inRoster then
-            submitBtn:SetText(T('Ви вже в складі'))
-            setBtnEnabled(submitBtn, false)
-        elseif existingApp and existingApp.status == 'pending' then
-            submitBtn:SetText(T('Заявку вже надіслано'))
-            setBtnEnabled(submitBtn, false)
-        elseif not rlOnline then
-            submitBtn:SetText(T('РЛ офлайн — спробуйте пізніше'))
-            setBtnEnabled(submitBtn, false)
-        elseif filled >= s.size then
-            submitBtn:SetText(T('Подати заявку в резерв'))
-            setBtnEnabled(submitBtn, true)
-        else
-            submitBtn:SetText(T('Подати заявку'))
-            setBtnEnabled(submitBtn, true)
-        end
-    end
+    local withdrawBtn
+    local formLocked = false
+    local updateSubmitState
 
     local function charDisplay(ch)
         return string.format('%s (%d %s · %s)', ch.name, tonumber(ch.level) or 60, ch.classFile or '', ch.isMain and T('Мейн') or T('Альт'))
@@ -1738,6 +1713,7 @@ local function renderDetails()
 
         roleCards[rKey] = rCard
         rCard:SetScript('OnClick', function()
+            if formLocked then return end
             selectedRole = rKey
             syncRoleCards()
         end)
@@ -1770,6 +1746,7 @@ local function renderDetails()
         attDropLbl:SetText(item.label)
     end, 1, detailsMenus)
     attDropBtn:SetScript('OnClick', function()
+        if formLocked then return end
         local show = not attMenu:IsShown()
         closeDetailsMenus(attMenu)
         if show then attMenu:Show() else attMenu:Hide() end
@@ -1812,17 +1789,99 @@ local function renderDetails()
     local detailsFooterSep = makeDivider(formPanel, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.28 })
     detailsFooterSep:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 48)
 
-    if s.open and filled >= s.size then
-        local hint = makeLabel(formPanel, 11, false, c.brandGold)
-        hint:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 54)
-        hint:SetWidth(CARD_W - 24)
-        hint:SetJustifyH('LEFT')
-        hint:SetText(string.format(T('Основний склад заповнено (%d/%d) — заявка піде в резерв / на заміну'), filled, s.size))
-    end
+    local statusHint = makeLabel(formPanel, 11, false, c.brandGold)
+    statusHint:SetPoint('BOTTOMLEFT', formPanel, 'BOTTOMLEFT', 12, 54)
+    statusHint:SetWidth(CARD_W - 24)
+    statusHint:SetJustifyH('LEFT')
+    statusHint:Hide()
 
     submitBtn = makeButton(formPanel, 'primary')
     submitBtn:SetSize(210, 26)
     submitBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
+
+    withdrawBtn = makeButton(formPanel, 'danger')
+    withdrawBtn:SetSize(210, 26)
+    withdrawBtn:SetPoint('BOTTOMRIGHT', formPanel, 'BOTTOMRIGHT', -12, 12)
+    withdrawBtn:SetText(T('Відкликати заявку'))
+    withdrawBtn:Hide()
+    withdrawBtn:SetScript('OnClick', function()
+        if Statics:WithdrawMyApplication(s.id, selectedChar.name) then
+            refreshUI()
+        end
+    end)
+
+    local function setFormReadOnly(locked)
+        formLocked = locked and true or false
+        local alpha = formLocked and 0.65 or 1
+        for _, rCard in pairs(roleCards) do
+            if rCard.SetAlpha then rCard:SetAlpha(alpha) end
+        end
+        setBtnEnabled(attDropBtn, not formLocked)
+        if formLocked and attMenu.Hide then attMenu:Hide() end
+        if notePanel.SetAlpha then notePanel:SetAlpha(alpha) end
+        if noteBox.EnableMouse then noteBox:EnableMouse(not formLocked) end
+        if formLocked and noteBox.ClearFocus then noteBox:ClearFocus() end
+    end
+
+    updateSubmitState = function()
+        if not submitBtn then return end
+        local me = Statics:GetPlayerIdentity()
+        local isSelf = (s.rl == me)
+        local rlOnline = isSelf or Statics:IsPlayerOnline(s.rl)
+        local inRoster = Statics:IsInRoster(s.id, selectedChar.name)
+        local existingApp = Statics:GetMyAppFor(s.id, selectedChar.name)
+        local isPending = existingApp and existingApp.status == 'pending'
+
+        if isPending then
+            selectedRole = existingApp.role or selectedRole
+            syncRoleCards()
+            selectedAtt = existingApp.attendance or selectedAtt
+            for _, opt in ipairs(attOpts) do
+                if opt.value == selectedAtt then
+                    attDropLbl:SetText(opt.label)
+                    break
+                end
+            end
+            noteText = existingApp.note or ''
+            noteBox:SetText(noteText)
+            noteCounter:SetText(string.format('%d / 150 B', #noteText))
+            setFormReadOnly(true)
+            statusHint:SetText(T('Заявку надіслано · очікує розгляду РЛа'))
+            statusHint:Show()
+            submitBtn:Hide()
+            withdrawBtn:Show()
+            return
+        end
+
+        withdrawBtn:Hide()
+        submitBtn:Show()
+        setFormReadOnly(not s.open or inRoster)
+
+        if s.open and filled >= s.size then
+            statusHint:SetText(string.format(T('Основний склад заповнено (%d/%d) — заявка піде в резерв / на заміну'), filled, s.size))
+            statusHint:Show()
+        else
+            statusHint:Hide()
+        end
+
+        if not s.open then
+            submitBtn:SetText(T('Набір закрито'))
+            setBtnEnabled(submitBtn, false)
+        elseif inRoster then
+            submitBtn:SetText(T('Ви вже в складі'))
+            setBtnEnabled(submitBtn, false)
+        elseif not rlOnline then
+            submitBtn:SetText(T('РЛ офлайн — спробуйте пізніше'))
+            setBtnEnabled(submitBtn, false)
+        elseif filled >= s.size then
+            submitBtn:SetText(T('Подати заявку в резерв'))
+            setBtnEnabled(submitBtn, true)
+        else
+            submitBtn:SetText(T('Подати заявку'))
+            setBtnEnabled(submitBtn, true)
+        end
+    end
+
     updateSubmitState()
     submitBtn:SetScript('OnClick', function()
         local ok, err = Statics:SubmitApplication(s.id, {
