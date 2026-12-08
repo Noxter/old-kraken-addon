@@ -251,6 +251,25 @@ local function findBestAlignedShift(prevSnap, currSnap, lastSnapshotAt, now)
                 end
             end
         end
+        if pn == cn then
+            local matches, run, maxRun = 0, 0, 0
+            for i = 1, pn do
+                if itemsMatch(prevSnap[i], currSnap[i], lastSnapshotAt, now) then
+                    matches = matches + 1
+                    run = run + 1
+                    if run > maxRun then maxRun = run end
+                else
+                    run = 0
+                end
+            end
+            if maxRun >= 3 and matches * 5 >= pn * 4 then
+                if matches > bestMatches then
+                    bestDir, bestVal, bestMatches, bestTied = "same", pn, matches, false
+                elseif matches == bestMatches then
+                    bestTied = true
+                end
+            end
+        end
         if not bestTied and bestDir ~= nil then
             return bestDir, bestVal
         end
@@ -269,6 +288,14 @@ local function diffSnapshots(prevSnap, currSnap, lastSnapshotAt, now)
 
     local dir, valA, valB = findBestAlignedShift(prevSnap, currSnap, lastSnapshotAt, now)
     if dir == "none" then
+        return newItems
+    elseif dir == "same" then
+        for i = 1, #currSnap do
+            if not itemsMatch(prevSnap[i], currSnap[i], lastSnapshotAt, now)
+                and not itemsEquivalent(prevSnap[i], currSnap[i]) then
+                table.insert(newItems, currSnap[i])
+            end
+        end
         return newItems
     elseif dir == "prepend" then
         local newCount = #currSnap - valA
@@ -429,8 +456,10 @@ function History:ProcessEventLog()
     end
     trimEntries(bucket.entries)
 
-    bucket.lastSnapshot = currSnap
-    bucket.lastSnapshotAt = now
+    if #currSnap > 0 then
+        bucket.lastSnapshot = currSnap
+        bucket.lastSnapshotAt = now
+    end
     requestState = "completed"
     pendingScopeKey = nil
 

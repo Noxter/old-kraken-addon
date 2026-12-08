@@ -142,5 +142,30 @@ table.remove(timers,1).fn()
 now=6300; finder:Show()
 for _,entry in ipairs(window.visible) do assert(entry.key~=newKey) end
 assert(finder.groups[newKey]==newGroup)
+-- Closing or filling a selected group must clear the details panel when it leaves the visible list.
+local function hasKey(targetKey)
+    for _,entry in ipairs(window.visible) do if entry.key==targetKey then return true end end
+    return false
+end
+online=true; now=6400; finder:Show()
+card=nil
+for _,row in ipairs(window.rows) do if row.entry and row.entry.key==newKey then card=row; break end end
+assert(card); card.scripts.OnClick(card); assert(window.detailsHeading:IsShown() and window.applyButton:IsShown())
+newGroup.closed=true; finder:Show()
+assert(not hasKey(newKey) and not window.detailsHeading:IsShown() and not window.applyButton:IsShown())
+newGroup.closed=false; finder:Show()
+card=nil
+for _,row in ipairs(window.rows) do if row.entry and row.entry.key==newKey then card=row; break end end
+assert(card); card.scripts.OnClick(card); assert(window.detailsHeading:IsShown() and window.applyButton:IsShown())
+newGroup.members={'Remote Realm','A','B','C','D'}; finder:Show()
+assert(not hasKey(newKey) and not window.detailsHeading:IsShown() and not window.applyButton:IsShown())
+-- Pruning a pending application on the applications tab must also clear the details panel.
+newGroup.members={'Remote Realm'}; finder.pending[newKey]='pending'; online=false; now=7000
+window.tabBar.tabs.applications.scripts.OnClick()
+card=nil
+for _,row in ipairs(window.rows) do if row.entry and row.entry.key==newKey then card=row; break end end
+assert(card); card.scripts.OnClick(card); assert(window.detailsHeading:IsShown())
+now=7300; finder:Show()
+assert(finder.pending[newKey]==nil and not hasKey(newKey) and not window.detailsHeading:IsShown() and not window.applyButton:IsShown())
 ''')
 print('Phase 1 offline card checks passed')

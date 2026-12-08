@@ -904,13 +904,10 @@ refresh=function()
     if window.searchHint then window.searchHint:SetShown(searchText == '') end
     refreshPeople()
     pruneOfflineApplications()
-    if tab == 'all' and selected and isGroupHiddenByOfflineOwner(selected, Finder.groups and Finder.groups[selected]) then
-        selected = nil
-        requestOffset = 0
-    end
     local query = string.lower(searchText)
     local lines = {}
     local totalOpenGroups = 0
+    local selectedVisible = false
     for key, group in pairs(Finder.groups or {}) do
         local hiddenOffline = isGroupHiddenByOfflineOwner(key, group)
         if not group.closed and not hiddenOffline then totalOpenGroups = totalOpenGroups + 1 end
@@ -931,7 +928,13 @@ refresh=function()
         if (tab == 'all' and not group.closed and not hiddenOffline and #group.members < group.maxSize and matches) or (tab == 'mine' and group.owner == Finder.identity and not group.hidden)
             or (tab == 'applications' and Finder.pending[key]) then
             lines[#lines + 1] = {key=key, group=group}
+            if key == selected then selectedVisible = true end
         end
+    end
+    if tab ~= 'create' and selected and not selectedVisible then
+        selected = nil
+        requestOffset = 0
+        editingDescriptionKey = nil
     end
     table.sort(lines, function(a,b) return displayGroupTitle(a.group) < displayGroupTitle(b.group) end)
     window.visible = lines

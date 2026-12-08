@@ -410,6 +410,41 @@ for i = #_G._registeredFrames, 1, -1 do
 end
 ef2._scripts.OnEvent(ef2, "GUILD_EVENT_LOG_UPDATE")
 assert(#OldKraken.GuildRosterHistory:GetEntries() == 1, "Reload with saved lastSnapshot must not duplicate existing entry")
+
+-- 12d. Same-length snapshot with isolated age-drift quirk and transient empty update must not duplicate recent events
+local H2 = OldKraken.GuildRosterHistory
+_setGuild("SameLenAgeDrift", "Forever", true)
+_setTime(1700070000)
+assert(H2:RequestLog() == true)
+_setMockEvents({
+    {"join", "O1", nil, nil, 0, 0, 30, 23},
+    {"join", "O2", nil, nil, 0, 0, 10, 0},
+    {"join", "O3", nil, nil, 0, 0, 5, 0},
+    {"join", "O4", nil, nil, 0, 0, 2, 0},
+    {"quit", "Steff Ops", nil, "Новачок", 0, 0, 0, 0},
+})
+ef2._scripts.OnEvent(ef2, "GUILD_EVENT_LOG_UPDATE")
+assert(#H2:GetEntries() == 5)
+
+-- Transient empty log update must not wipe lastSnapshot
+_setTime(1700070300)
+assert(H2:RequestLog() == true)
+_setMockEvents({})
+ef2._scripts.OnEvent(ef2, "GUILD_EVENT_LOG_UPDATE")
+assert(#H2:GetEntries() == 5)
+
+-- Next update with 30d->1m boundary drift on O1 (743h -> 720h) must not duplicate Steff Ops quit
+_setTime(1700071200)
+assert(H2:RequestLog() == true)
+_setMockEvents({
+    {"join", "O1", nil, nil, 0, 1, 0, 0},
+    {"join", "O2", nil, nil, 0, 0, 10, 0},
+    {"join", "O3", nil, nil, 0, 0, 5, 0},
+    {"join", "O4", nil, nil, 0, 0, 2, 0},
+    {"quit", "Steff Ops", nil, "Новачок", 0, 0, 0, 0},
+})
+ef2._scripts.OnEvent(ef2, "GUILD_EVENT_LOG_UPDATE")
+assert(#H2:GetEntries() == 5, "Isolated age drift and transient empty update must not duplicate entries")
 ''')
 
 # 13. Embedded journal path uses the real CreateEmbedded()/Show() integration:

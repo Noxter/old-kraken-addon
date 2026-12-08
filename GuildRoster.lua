@@ -225,6 +225,12 @@ local function ShowMemberMenu(row)
                     btn:SetWidth(width - 20)
                     btn:ClearAllPoints()
                     btn:SetPoint('TOPLEFT', list, 'TOPLEFT', 10, -14 - (i == 1 and 0 or (22 + 4 + (i - 2) * 24)))
+                    local hl = _G['DropDownList1Button' .. i .. 'Highlight'] or (type(btn.GetHighlightTexture) == 'function' and btn:GetHighlightTexture())
+                    if type(hl) == 'table' and type(hl.ClearAllPoints) == 'function' then
+                        hl:ClearAllPoints()
+                        hl:SetPoint('TOPLEFT', btn, 'TOPLEFT', -2, 0)
+                        hl:SetPoint('BOTTOMRIGHT', btn, 'BOTTOMRIGHT', 2, 0)
+                    end
                     local nt = _G['DropDownList1Button' .. i .. 'NormalText']
                     if type(nt) == 'table' and OldKraken.UIStyle and OldKraken.UIStyle.Font then
                         OldKraken.UIStyle.Font(nt, 13, i == 1)
