@@ -67,6 +67,15 @@ local function coloredName(name, classFile)
     return '|c' .. classHex(classFile) .. tostring(name or '') .. '|r'
 end
 
+local function colorWrap(text, col)
+    if not col then return tostring(text or '') end
+    local hex = string.format('ff%02x%02x%02x',
+        math.floor((col[1] or 1) * 255),
+        math.floor((col[2] or 1) * 255),
+        math.floor((col[3] or 1) * 255))
+    return '|c' .. hex .. tostring(text or '') .. '|r'
+end
+
 local function makeLabel(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
     if UIStyle.Font then UIStyle.Font(fs, size or 13, bold) end
@@ -1226,53 +1235,74 @@ local function renderAuthor()
             rightY = rightY - 66
         else
             for _, app in ipairs(inbox) do
+                local cardH = 108
                 local aCard = track(CreateFrame('Frame', nil, scrollChild))
-                aCard:SetSize(CARD_W, 96)
+                aCard:SetSize(CARD_W, cardH)
                 aCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-                UIStyle.Panel(aCard, 0, 0, CARD_W, 96)
+                UIStyle.Panel(aCard, 0, 0, CARD_W, cardH)
 
+                local levelPart = app.level and (' (' .. tostring(app.level) .. ')') or ''
+                local roleColored = colorWrap(T(ROLE_LABELS[app.role] or 'ДД'), ROLE_COLORS[app.role] or c.text)
                 local aName = makeLabel(aCard, 13, true, c.text)
                 aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
-                aName:SetText(coloredName(app.applicant, app.classFile))
+                aName:SetText(string.format('%s%s · %s', coloredName(app.applicant, app.classFile), levelPart, roleColored))
 
-                local stLbl = makeLabel(aCard, 11, true, app.status == 'accepted' and { 0.41, 0.86, 0.55 }
-                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold))
-                stLbl:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -76, -10)
+                local stColor = app.status == 'accepted' and { 0.41, 0.86, 0.55 }
+                    or (app.status == 'rejected' and { 1, 0.48, 0.43 } or c.brandGold)
+                local stBadge = UIStyle.PanelFrame(aCard, 'panelEdge')
+                stBadge:SetSize(74, 20)
+                stBadge:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -7)
+                tintBorder(stBadge, stColor, 0.65)
+                local stLbl = makeLabel(stBadge, 11, true, stColor)
+                stLbl:SetPoint('CENTER')
                 stLbl:SetText(T(STATUS_LABELS[app.status] or 'Очікує'))
 
                 local armBtn = makeArmoryButton(aCard, app.applicant)
-                armBtn:SetPoint('TOPRIGHT', aCard, 'TOPRIGHT', -10, -6)
+                armBtn:SetPoint('RIGHT', stBadge, 'LEFT', -6, 0)
 
                 local info = makeLabel(aCard, 11, false, c.mutedText)
                 info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
-                info:SetText(string.format('%s · %s', T(ROLE_LABELS[app.role] or 'ДД'), T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')))
+                info:SetText(T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні'))
 
-                local note = makeLabel(aCard, 11, false, c.text)
-                note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -44)
-                note:SetWidth(CARD_W - 20)
-                note:SetJustifyH('LEFT')
-                note:SetText(app.note or '')
+                local noteText = app.note or ''
+                if noteText ~= '' then
+                    local quoteBar = aCard:CreateTexture(nil, 'ARTWORK')
+                    quoteBar:SetSize(2, 22)
+                    quoteBar:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -46)
+                    if quoteBar.SetColorTexture then
+                        quoteBar:SetColorTexture(c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.55)
+                    end
+
+                    local note = makeLabel(aCard, 11, false, c.text)
+                    note:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 18, -46)
+                    note:SetPoint('RIGHT', aCard, 'RIGHT', -10, 0)
+                    note:SetHeight(26)
+                    note:SetJustifyH('LEFT')
+                    note:SetJustifyV('TOP')
+                    if note.SetWordWrap then note:SetWordWrap(true) end
+                    note:SetText(noteText)
+                end
 
                 if app.status == 'pending' then
-                    local accBtn = makeButton(aCard, 'primary', { rounded = true })
+                    local accBtn = makeButton(aCard, 'primary')
                     accBtn:SetSize(92, 22)
-                    accBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -106, 8)
+                    accBtn:SetPoint('BOTTOMLEFT', aCard, 'BOTTOMLEFT', 10, 8)
                     accBtn:SetText(T('Прийняти'))
                     accBtn:SetScript('OnClick', function()
                         Statics:DecideApplication(app.id, 'accepted')
                         refreshUI()
                     end)
 
-                    local rejBtn = makeButton(aCard, 'danger', { rounded = true })
-                    rejBtn:SetSize(90, 22)
-                    rejBtn:SetPoint('BOTTOMRIGHT', aCard, 'BOTTOMRIGHT', -10, 8)
+                    local rejBtn = makeButton(aCard, 'danger')
+                    rejBtn:SetSize(92, 22)
+                    rejBtn:SetPoint('LEFT', accBtn, 'RIGHT', 8, 0)
                     rejBtn:SetText(T('Відхилити'))
                     rejBtn:SetScript('OnClick', function()
                         Statics:DecideApplication(app.id, 'rejected')
                         refreshUI()
                     end)
                 end
-                rightY = rightY - 104
+                rightY = rightY - (cardH + 8)
             end
         end
 
