@@ -966,6 +966,7 @@ local function createHelp(parent)
         '/okr groups — ' .. T('відкрити Пошук групи'),
         '/okr events — ' .. T('відкрити Івенти гільдії'),
         '/okr workshop — ' .. T('відкрити Майстерню'),
+        '/okr statics — ' .. T('відкрити Статики гільдії'),
         '/okr new — ' .. T('відкрити вікно «Що нового»'),
         '/okr refresh — ' .. T('оновити дані ростера'),
     }

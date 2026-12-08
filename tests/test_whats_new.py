@@ -188,50 +188,52 @@ lua.execute('''
     -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Нова форма подій',
-            desc = 'Швидкий вибір дати й часу, шаблони «Збору гільдії», відлік до старту та дублювання.',
-            enTitle = 'New Event Form',
-            enDesc = 'Quick date and time presets, Guild Gathering templates, countdowns, and duplication.',
-            tab = 'events',
+            title = 'Статики гільдії',
+            desc = 'Постійні рейдові склади, ролі й заявки, зв’язок із РЛом («Шепнути», Armory) та анонси.',
+            enTitle = 'Guild Statics',
+            enDesc = 'Permanent raid rosters, roles and applications, RL contact (Whisper, Armory), and announcements.',
+            tab = 'statics',
         },
         {
-            title = 'Статуси участі й нотатки',
-            desc = 'Позначки «Йду», «Можливо» чи «Спізнюсь», нотатки до 40 байтів, авто-резерв і фільтр ролей.',
-            enTitle = 'Attendance & Notes',
-            enDesc = 'Going, Maybe, and Late statuses, notes up to 40 bytes, auto-reserve, and role filtering.',
+            title = 'Пошук груп і подій',
+            desc = 'Швидкий вибір ролі у фільтрах та заявках, сповіщення про набір і покращені індикатори.',
+            enTitle = 'Group Finder & Events',
+            enDesc = 'Quick role selection in filters and applications, recruitment alerts, and improved indicators.',
+            tab = 'groups',
         },
         {
-            title = 'PvP та пошук активностей',
-            desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
-            enTitle = 'PvP & Activity Picker',
-            enDesc = 'New PvP category (AV, WSG, AB, World PvP) with custom art and level-based dungeon filtering.',
-        },
-        {
-            title = 'Майстерня і замовлення',
-            desc = "Оновлений вбудований режим замовлень і прев'ю, кешування рецептів та зручніший пошук.",
-            enTitle = 'Workshop & Orders',
-            enDesc = 'Updated embedded orders and preview mode, recipe caching, and smoother search.',
+            title = 'Майстерня: ціни й замовлення',
+            desc = 'Орієнтовні ціни реагентів із TSM/Auctionator, статус майстра, «Шепнути» та авто-синхронізація.',
+            enTitle = 'Workshop: Prices & Orders',
+            enDesc = 'Estimated reagent prices from TSM/Auctionator, crafter online status, Whisper, and auto-sync.',
             tab = 'workshop',
         },
         {
-            title = 'Ростер і профілі альтів',
-            desc = 'Виправлено кліки по альтах у ростері та стабільнішу роботу вбудованих карток гравців.',
-            enTitle = 'Roster & Alt Profiles',
-            enDesc = 'Fixed alt clicks in the roster and improved stability of embedded player cards.',
-            tab = 'roster',
+            title = 'Чат гільдії та посилання',
+            desc = 'Вставка ігрових посилань через Shift+клік і поділ довгих повідомлень (> 255 байтів).',
+            enTitle = 'Guild Chat & Links',
+            enDesc = 'Insert game links via Shift+Click and split long messages (> 255 bytes).',
+            tab = 'chat',
         },
         {
-            title = 'Прокрутка, скролбари й підказки',
-            desc = 'Виправлено бігунки скролбарів, прокрутку історії колесом миші та підказки в полях вводу.',
-            enTitle = 'Scrolling, Scrollbars & Hints',
-            enDesc = 'Fixed scrollbar thumbs, mouse-wheel history scrolling, and input field hints.',
+            title = 'Переклад посилань у чаті',
+            desc = 'Локалізація предметів, заклять, талантів і рецептів у чаті й Chattynator.',
+            enTitle = 'Chat Link Translation',
+            enDesc = 'Localization of items, spells, talents, and recipes in chat and Chattynator.',
+            tab = 'settings',
+        },
+        {
+            title = 'Швидкодія й стабільність UI',
+            desc = 'Прискорений індекс рецептів, чіткі рамки на будь-якому масштабі та захист від taint.',
+            enTitle = 'Performance & UI Stability',
+            enDesc = 'Faster recipe indexing, crisp borders at any UI scale, and taint protection.',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.12-alpha.1 cards')
+    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.13 cards')
     local stale = {
-        'Мейн і твінки', 'Асистенти подій', 'Редагування й реанонс',
-        'UBRS і чат гільдії', 'Посилання на предмети', 'Швидша синхронізація',
+        'Нова форма подій', 'Статуси участі й нотатки', 'PvP та пошук активностей',
+        'Майстерня і замовлення', 'Ростер і профілі альтів', 'Прокрутка, скролбари й підказки',
     }
     for i, card in ipairs(cards) do
         assert(card.title == expected[i].title, 'unexpected card title at ' .. i)
@@ -254,7 +256,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'events', 'workshop', 'roster' }
+    local expectedTabs = { 'statics', 'groups', 'workshop', 'chat', 'settings' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -336,7 +338,7 @@ lua.execute('''
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
     assert(specialCount('OldKrakenWhatsNewFrame') == 1)
     local pageIndex = click(openButtons[1])
-    assert(shownPages[pageIndex] == 'events')
+    assert(shownPages[pageIndex] == expectedTabs[1])
     assert(hubCreated == 1, 'a pre-existing UIHub must not be recreated')
     assertOverviewSuspended()
     assert(CloseWindows() == true)
@@ -349,7 +351,7 @@ lua.execute('''
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
     local noTimerPage = click(openButtons[3])
-    assert(shownPages[noTimerPage] == 'roster')
+    assert(shownPages[noTimerPage] == expectedTabs[3])
     assertOverviewSuspended()
     assert(CloseWindows() == true)
     assert(not OldKraken.UIHub.frame:IsShown())

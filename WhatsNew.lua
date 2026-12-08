@@ -8,37 +8,39 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Нова форма подій',
-        desc = 'Швидкий вибір дати й часу, шаблони «Збору гільдії», відлік до старту та дублювання.',
+        title = 'Статики гільдії',
+        desc = 'Постійні рейдові склади, ролі й заявки, зв’язок із РЛом («Шепнути», Armory) та анонси.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+        tab = 'statics',
+    },
+    {
+        title = 'Пошук груп і подій',
+        desc = 'Швидкий вибір ролі у фільтрах та заявках, сповіщення про набір і покращені індикатори.',
         icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = 'events',
+        tab = 'groups',
     },
     {
-        title = 'Статуси участі й нотатки',
-        desc = 'Позначки «Йду», «Можливо» чи «Спізнюсь», нотатки до 40 байтів, авто-резерв і фільтр ролей.',
-        icon = 'Interface\\Icons\\INV_Letter_15',
-    },
-    {
-        title = 'PvP та пошук активностей',
-        desc = 'Категорія PvP (AV, WSG, AB, World PvP) із власним артом та фільтр підземель за рівнем.',
-        icon = 'Interface\\Icons\\INV_Shield_06',
-    },
-    {
-        title = 'Майстерня і замовлення',
-        desc = 'Оновлений вбудований режим замовлень і прев\'ю, кешування рецептів та зручніший пошук.',
-        icon = 'Interface\\Icons\\INV_Misc_Gear_01',
+        title = 'Майстерня: ціни й замовлення',
+        desc = 'Орієнтовні ціни реагентів із TSM/Auctionator, статус майстра, «Шепнути» та авто-синхронізація.',
+        icon = 'Interface\\Icons\\INV_Misc_Coin_02',
         tab = 'workshop',
     },
     {
-        title = 'Ростер і профілі альтів',
-        desc = 'Виправлено кліки по альтах у ростері та стабільнішу роботу вбудованих карток гравців.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'roster',
+        title = 'Чат гільдії та посилання',
+        desc = 'Вставка ігрових посилань через Shift+клік і поділ довгих повідомлень (> 255 байтів).',
+        icon = 'Interface\\Icons\\INV_Letter_15',
+        tab = 'chat',
     },
     {
-        title = 'Прокрутка, скролбари й підказки',
-        desc = 'Виправлено бігунки скролбарів, прокрутку історії колесом миші та підказки в полях вводу.',
-        icon = 'Interface\\Icons\\INV_Misc_Map_01',
+        title = 'Переклад посилань у чаті',
+        desc = 'Локалізація предметів, заклять, талантів і рецептів у чаті й Chattynator.',
+        icon = 'Interface\\Icons\\INV_Misc_Book_09',
+        tab = 'settings',
+    },
+    {
+        title = 'Швидкодія й стабільність UI',
+        desc = 'Прискорений індекс рецептів, чіткі рамки на будь-якому масштабі та захист від taint.',
+        icon = 'Interface\\Icons\\INV_Misc_Gear_01',
     },
 }
 
