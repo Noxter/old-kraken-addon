@@ -308,10 +308,109 @@ def test_tombstone_and_owner_auth_and_announce():
     ''')
 
 
+def test_tombstone_sync_ttl_and_prune():
+    rl_lua = make_env(player_name='Лидер')
+    pl_lua = make_env(player_name='Гравець')
+
+    # RL creates static and syncs it to player
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local s = S:SaveStatic({
+            name = 'Накс 20', size = 20, style = 'progress', loot = 'MS > OS',
+            days = { 'Чт' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 1, H = 2, D = 5 }, desc = 'Синк тест'
+        })
+        assert(s ~= nil and s.rev == 1)
+        _G.T_ID = s.id
+        _G.T_PAYLOAD = S._encodeStatic(s)
+    ''')
+    static_id = rl_lua.eval('_G.T_ID')
+    stale_payload = rl_lua.eval('_G.T_PAYLOAD')
+
+    pl_lua.globals()._IN_PAYLOAD = stale_payload
+    pl_lua.execute(f'''
+        OldKraken.Communication.handlers['STNEW']('Лидер', '1-1', _IN_PAYLOAD)
+        assert(OldKraken.GuildStatics:GetStatic({static_id!r}) ~= nil)
+    ''')
+
+    # RL deletes static (tombstone rev=2, deletedAt=1700000000)
+    rl_lua.execute(f'''
+        assert(OldKraken.GuildStatics:DeleteStatic({static_id!r}) == true)
+        assert(OldKraken.GuildStatics:GetStatic({static_id!r}) == nil)
+    ''')
+
+    # Advance > 24h (86401s) and then to exact 7-day boundary (604800s):
+    # STQ must still include STDEL for the tombstone
+    rl_lua.execute('''
+        AdvanceTime(86401)
+        local comm = OldKraken.Communication
+        comm.queue = {}
+        comm.handlers['STQ']('Гравець', '2-1', '')
+        local stdelFrames = {}
+        for _, q in ipairs(comm.queue) do
+            if q.job and q.job.kind == 'STDEL' then
+                stdelFrames[#stdelFrames + 1] = q.message
+            end
+        end
+        assert(#stdelFrames == 1, 'Tombstone older than 24h within 7d TTL must be sent on STQ')
+
+        -- Exact 7-day TTL boundary (604800s total) is still valid
+        AdvanceTime(604800 - 86401)
+        comm.queue = {}
+        comm.handlers['STQ']('Гравець', '2-2', '')
+        local boundaryFrames = {}
+        for _, q in ipairs(comm.queue) do
+            if q.job and q.job.kind == 'STDEL' then
+                boundaryFrames[#boundaryFrames + 1] = q.message
+            end
+        end
+        assert(#boundaryFrames == 1, 'Tombstone at exact 7d TTL boundary must still be sent')
+        _G.STDEL_FRAMES = boundaryFrames
+    ''')
+    stdel_frames = list(rl_lua.eval('_G.STDEL_FRAMES').values())
+
+    # Offline player returns and receives STDEL; static is deleted and stale STSYNC cannot resurrect
+    for frame in stdel_frames:
+        pl_lua.globals()._FRAME = frame
+        pl_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _FRAME, 'GUILD', 'Лидер')")
+
+    pl_lua.globals()._STALE_PAYLOAD = stale_payload
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        assert(S:GetStatic({static_id!r}) == nil, 'STDEL must remove static on returning client')
+        OldKraken.Communication.handlers['STSYNC']('Лидер', '3-1', _STALE_PAYLOAD)
+        assert(S:GetStatic({static_id!r}) == nil, 'Stale STSYNC must not resurrect deleted static')
+    ''')
+
+    # Past 7-day TTL (604810s total, respecting 10s reply throttle):
+    # STQ must NOT send STDEL and tombstone must be pruned
+    rl_lua.execute(f'''
+        AdvanceTime(10)
+        local comm = OldKraken.Communication
+        comm.queue = {{}}
+        comm.handlers['STQ']('Гравець', '2-3', '')
+        for _, q in ipairs(comm.queue) do
+            assert(not (q.job and q.job.kind == 'STDEL'), 'Expired tombstone must not be sent')
+        end
+        local bucket = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        assert(bucket.tombstones[{static_id!r}] == nil, 'Expired tombstone must be pruned')
+    ''')
+
+    # INITIALIZED also prunes expired tombstones on player side
+    pl_lua.execute(f'''
+        AdvanceTime(604801)
+        local bucket = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        assert(bucket.tombstones[{static_id!r}] ~= nil)
+        OldKraken:Fire('INITIALIZED')
+        assert(bucket.tombstones[{static_id!r}] == nil, 'INITIALIZED must prune expired tombstone')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
     test_whisper_fail_closed_and_self_app_local()
     test_sentby_applicant_and_whisper_dropped()
     test_tombstone_and_owner_auth_and_announce()
+    test_tombstone_sync_ttl_and_prune()
     print('Guild Statics checks passed')

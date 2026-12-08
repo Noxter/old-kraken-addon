@@ -458,8 +458,10 @@ local function applyIncomingQuery()
             if p then comm:SendProtocol('STSYNC', p) end
         end
     end
+    local serverNow = nowTime()
+    pruneTombstones(serverNow)
     for id, t in pairs(storage.tombstones) do
-        if t.rl == identity and (nowTime() - (t.deletedAt or 0)) <= 86400 then
+        if t.rl == identity and (serverNow - (t.deletedAt or 0)) <= TOMBSTONE_TTL then
             local p = codec._pack({ id, t.rl, tostring(t.rev or 1), tostring(t.deletedAt or 0) })
             comm:SendProtocol('STDEL', p)
         end
