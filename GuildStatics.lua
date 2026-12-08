@@ -1,0 +1,957 @@
+-- Guild Statics domain logic, validation, SavedVariables storage, and GUILD/WHISPER sync.
+OldKraken = OldKraken or {}
+local T = OldKraken.Translate or function(text) return text end
+
+local Statics = {}
+OldKraken.GuildStatics = Statics
+
+local comm = OldKraken.Communication
+local codec = OldKraken.GroupFinder
+
+local MAX_STATICS = 100
+local MAX_ROSTER = 40
+local MAX_NAME_BYTES = 60
+local MAX_LOOT_BYTES = 32
+local MAX_DESC_BYTES = 180
+local MAX_NOTE_BYTES = 150
+local ANNOUNCE_COOLDOWN = 600
+local SYNC_THROTTLE = 30
+local TOMBSTONE_TTL = 604800
+
+local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
+local DAY_INDEX = {}
+for i = 1, #DAYS_ORDER do DAY_INDEX[DAYS_ORDER[i]] = i end
+
+local VALID_SIZES = { [10] = true, [20] = true, [40] = true }
+local VALID_STYLES = { progress = true, casual = true, hardcore = true }
+local VALID_ROLES = { T = true, H = true, D = true }
+local VALID_ATTENDANCE = { full = true, partial = true, reserve = true }
+
+local CLASS_TO_CODE = {
+    WARRIOR = 'WR', PALADIN = 'PL', HUNTER = 'HT', ROGUE = 'RG', PRIEST = 'PR',
+    DEATHKNIGHT = 'DK', SHAMAN = 'SH', MAGE = 'MG', WARLOCK = 'WL', DRUID = 'DR',
+}
+local CODE_TO_CLASS = {}
+for k, v in pairs(CLASS_TO_CODE) do CODE_TO_CLASS[v] = k end
+
+local CYRILLIC_LOWER = {
+    ['\208\129'] = '\209\145', -- Ё -> ё
+    ['\208\132'] = '\209\148', -- Є -> є
+    ['\208\134'] = '\209\150', -- І -> і
+    ['\208\135'] = '\209\151', -- Ї -> ї
+    ['\210\144'] = '\210\145', -- Ґ -> ґ
+}
+for b = 144, 159 do
+    CYRILLIC_LOWER['\208' .. string.char(b)] = '\208' .. string.char(b + 32) -- А-П -> а-п
+end
+for b = 160, 175 do
+    CYRILLIC_LOWER['\208' .. string.char(b)] = '\209' .. string.char(b - 32) -- Р-Я -> р-я
+end
+
+local active, scopeKey, storage, identity = false, nil, nil, nil
+local seq = 0
+local lastSyncQueryAt = 0
+local lastSyncReplyAt = 0
+
+local function nowTime()
+    return type(GetServerTime) == 'function' and GetServerTime() or os.time()
+end
+
+local function chatInfo(msg)
+    if OldKraken.Print then
+        OldKraken:Print(msg)
+    elseif type(print) == 'function' then
+        print('|cff2ec4b6Old Kraken|r: ' .. tostring(msg or ''))
+    end
+end
+
+local function chatError(msg)
+    if OldKraken.PrintError then
+        OldKraken:PrintError(msg)
+    elseif type(print) == 'function' then
+        print('|cffff5555Old Kraken|r: ' .. tostring(msg or ''))
+    end
+end
+
+local function isSecret(v)
+    return type(issecretvalue) == 'function' and issecretvalue(v)
+end
+
+local function validText(s, low, high)
+    if isSecret(s) or type(s) ~= 'string' then return false end
+    return #s >= low and #s <= high and not s:find('[%z\1-\31\127]')
+end
+
+local function sanitizeSingleLineUtf8(s, maxBytes)
+    if isSecret(s) or type(s) ~= 'string' then return '' end
+    s = s:gsub('[\r\n]+', ' '):gsub('[%z\1-\31\127]', '')
+    s = s:match('^%s*(.-)%s*$') or ''
+    if #s <= maxBytes then return s end
+    local cut = maxBytes
+    local nextByte = s:byte(cut + 1)
+    if nextByte and nextByte >= 128 and nextByte <= 191 then
+        while cut > 0 and s:byte(cut) >= 128 and s:byte(cut) <= 191 do
+            cut = cut - 1
+        end
+        if cut > 0 and s:byte(cut) >= 192 then
+            cut = cut - 1
+        end
+    end
+    return s:sub(1, cut):match('^(.-)%s*$') or ''
+end
+
+function Statics:Utf8Lower(s)
+    if type(s) ~= 'string' then return '' end
+    local out = {}
+    local i, len = 1, #s
+    while i <= len do
+        local b = s:byte(i)
+        if b < 128 then
+            out[#out + 1] = string.lower(s:sub(i, i))
+            i = i + 1
+        elseif b >= 192 and b <= 223 and i + 1 <= len then
+            local pair = s:sub(i, i + 1)
+            out[#out + 1] = CYRILLIC_LOWER[pair] or pair
+            i = i + 2
+        elseif b >= 224 and b <= 239 and i + 2 <= len then
+            out[#out + 1] = s:sub(i, i + 2)
+            i = i + 3
+        elseif b >= 240 and b <= 247 and i + 3 <= len then
+            out[#out + 1] = s:sub(i, i + 3)
+            i = i + 4
+        else
+            out[#out + 1] = s:sub(i, i)
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
+function Statics:BuildArmoryUrl(name)
+    local clean = sanitizeSingleLineUtf8(name, 80)
+    if clean == '' then return '' end
+    local lowered = self:Utf8Lower(clean):gsub('%s+', '-')
+    local encoded = lowered:gsub('([^a-z0-9%-_%.~])', function(ch)
+        return string.format('%%%02X', string.byte(ch))
+    end)
+    return 'https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/' .. encoded
+end
+
+function Statics:TrimUtf8(s, maxBytes)
+    return sanitizeSingleLineUtf8(s, maxBytes)
+end
+
+local function playerIdentity()
+    if type(UnitName) ~= 'function' then return nil end
+    local a, b = UnitName('player')
+    if isSecret(a) or type(a) ~= 'string' or a == '' then return nil end
+    if not isSecret(b) and type(b) == 'string' and b ~= '' then
+        return a .. ' ' .. b
+    end
+    return a
+end
+
+local function resolveScope()
+    local db = OldKraken.DB
+    if type(db) ~= 'table' or type(db.statics) ~= 'table' then return nil end
+    local realm = OldKraken.Database and OldKraken.Database.GetRealmScope and OldKraken.Database:GetRealmScope()
+    if not validText(realm, 1, 128) then return nil end
+    local guild = type(GetGuildInfo) == 'function' and GetGuildInfo('player') or nil
+    if not validText(guild, 1, 128) then return nil end
+    return realm .. '\001' .. guild
+end
+
+local function ensureStorage()
+    local key = resolveScope()
+    if not key then
+        active, scopeKey, storage, identity = false, nil, nil, nil
+        return false
+    end
+    local db = OldKraken.DB
+    if type(db.statics.guilds) ~= 'table' then db.statics.guilds = {} end
+    if type(db.statics.guilds[key]) ~= 'table' then db.statics.guilds[key] = {} end
+    local bucket = db.statics.guilds[key]
+    if type(bucket.items) ~= 'table' then bucket.items = {} end
+    if type(bucket.tombstones) ~= 'table' then bucket.tombstones = {} end
+    if type(bucket.myApps) ~= 'table' then bucket.myApps = {} end
+    if type(bucket.inboxApps) ~= 'table' then bucket.inboxApps = {} end
+    if type(bucket.announceCooldowns) ~= 'table' then bucket.announceCooldowns = {} end
+    active = true
+    scopeKey = key
+    storage = bucket
+    identity = playerIdentity()
+    return true
+end
+
+local function isValidTime(t)
+    if type(t) ~= 'string' then return false end
+    local h, m = t:match('^(%d%d):(%d%d)$')
+    if not h then return false end
+    h, m = tonumber(h), tonumber(m)
+    return h >= 0 and h <= 23 and m >= 0 and m <= 59
+end
+
+local function normalizeDays(days)
+    if type(days) ~= 'table' then return {} end
+    local seen, out = {}, {}
+    for _, d in ipairs(days) do
+        if DAY_INDEX[d] and not seen[d] then
+            seen[d] = true
+        end
+    end
+    for _, d in ipairs(DAYS_ORDER) do
+        if seen[d] then out[#out + 1] = d end
+    end
+    return out
+end
+
+local function encodeDaysBits(days)
+    local seen = {}
+    if type(days) == 'table' then
+        for _, d in ipairs(days) do seen[d] = true end
+    end
+    local bits = {}
+    for i = 1, #DAYS_ORDER do
+        bits[i] = seen[DAYS_ORDER[i]] and '1' or '0'
+    end
+    return table.concat(bits)
+end
+
+local function decodeDaysBits(bits)
+    if type(bits) ~= 'string' or #bits ~= #DAYS_ORDER then return nil end
+    local out = {}
+    for i = 1, #DAYS_ORDER do
+        local ch = bits:sub(i, i)
+        if ch == '1' then
+            out[#out + 1] = DAYS_ORDER[i]
+        elseif ch ~= '0' then
+            return nil
+        end
+    end
+    return out
+end
+
+local function normalizeNeeds(needs, size)
+    local t = math.max(0, math.floor(tonumber(needs and needs.T) or 0))
+    local h = math.max(0, math.floor(tonumber(needs and needs.H) or 0))
+    local d = math.max(0, math.floor(tonumber(needs and needs.D) or 0))
+    if t + h + d > size then
+        local rem = size
+        t = math.min(t, rem); rem = rem - t
+        h = math.min(h, rem); rem = rem - h
+        d = math.min(d, rem)
+    end
+    return { T = t, H = h, D = d }
+end
+
+local function cloneRoster(roster)
+    local out = {}
+    if type(roster) ~= 'table' then return out end
+    for i = 1, math.min(#roster, MAX_ROSTER) do
+        local m = roster[i]
+        if type(m) == 'table' and validText(m.name, 1, 64) and VALID_ROLES[m.role] then
+            local cf = validText(m.classFile, 1, 24) and m.classFile or 'WARRIOR'
+            out[#out + 1] = { name = m.name, classFile = cf, role = m.role }
+        end
+    end
+    return out
+end
+
+local function encodeStatic(s)
+    if type(s) ~= 'table' then return nil end
+    local fields = {
+        s.id,
+        s.name,
+        s.rl,
+        tostring(s.size),
+        s.style,
+        s.loot,
+        encodeDaysBits(s.days),
+        s.timeStart,
+        s.timeEnd,
+        s.open and '1' or '0',
+        tostring(s.needs and s.needs.T or 0),
+        tostring(s.needs and s.needs.H or 0),
+        tostring(s.needs and s.needs.D or 0),
+        s.desc or '',
+        tostring(s.rev or 1),
+        tostring(s.updatedAt or 0),
+        tostring(#(s.roster or {})),
+    }
+    for i = 1, math.min(#(s.roster or {}), MAX_ROSTER) do
+        local m = s.roster[i]
+        fields[#fields + 1] = m.name
+        fields[#fields + 1] = CLASS_TO_CODE[m.classFile] or m.classFile or 'WR'
+        fields[#fields + 1] = m.role
+    end
+    local payload = codec._pack(fields)
+    if #payload > 2560 then return nil end
+    return payload
+end
+
+local function decodeStatic(payload)
+    local fields = codec._unpackFields(payload, 17 + MAX_ROSTER * 3)
+    if not fields or #fields < 17 then return nil end
+    local id, name, rl = fields[1], fields[2], fields[3]
+    local size = tonumber(fields[4])
+    local style, loot = fields[5], fields[6]
+    local days = decodeDaysBits(fields[7])
+    local timeStart, timeEnd = fields[8], fields[9]
+    local open = fields[10] == '1'
+    local nT, nH, nD = tonumber(fields[11]), tonumber(fields[12]), tonumber(fields[13])
+    local desc = fields[14]
+    local rev = tonumber(fields[15])
+    local updatedAt = tonumber(fields[16])
+    local rosterCount = tonumber(fields[17])
+
+    if not validText(id, 1, 32) or not id:match('^[%w%-_]+$') then return nil end
+    if not validText(name, 1, MAX_NAME_BYTES) then return nil end
+    if not validText(rl, 1, 64) then return nil end
+    if not VALID_SIZES[size] then return nil end
+    if not VALID_STYLES[style] then return nil end
+    if not validText(loot, 1, MAX_LOOT_BYTES) then return nil end
+    if not days or #days == 0 then return nil end
+    if not isValidTime(timeStart) or not isValidTime(timeEnd) then return nil end
+    if fields[10] ~= '0' and fields[10] ~= '1' then return nil end
+    if not nT or not nH or not nD or nT < 0 or nH < 0 or nD < 0 or (nT + nH + nD) > size then return nil end
+    if type(desc) ~= 'string' or #desc > MAX_DESC_BYTES or desc:find('[%z\1-\31\127]') then return nil end
+    if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
+    if not updatedAt or updatedAt < 0 then return nil end
+    if not rosterCount or rosterCount < 0 or rosterCount > MAX_ROSTER or math.floor(rosterCount) ~= rosterCount then return nil end
+    if #fields ~= 17 + rosterCount * 3 then return nil end
+
+    local roster = {}
+    for i = 1, rosterCount do
+        local base = 17 + (i - 1) * 3
+        local mName, mClass, mRole = fields[base + 1], fields[base + 2], fields[base + 3]
+        if not validText(mName, 1, 64) or not validText(mClass, 1, 24) or not VALID_ROLES[mRole] then
+            return nil
+        end
+        roster[i] = {
+            name = mName,
+            classFile = CODE_TO_CLASS[mClass] or mClass,
+            role = mRole,
+        }
+    end
+
+    return {
+        id = id,
+        name = name,
+        rl = rl,
+        size = size,
+        style = style,
+        loot = loot,
+        days = days,
+        timeStart = timeStart,
+        timeEnd = timeEnd,
+        open = open,
+        needs = { T = nT, H = nH, D = nD },
+        desc = desc,
+        roster = roster,
+        rev = rev,
+        updatedAt = updatedAt,
+    }
+end
+
+Statics._encodeStatic = encodeStatic
+Statics._decodeStatic = decodeStatic
+
+local function countItems(tbl)
+    local n = 0
+    for _ in pairs(tbl) do n = n + 1 end
+    return n
+end
+
+local function isMemberOnline(name)
+    if type(name) ~= 'string' or name == '' then return false end
+    if identity and name == identity then return true end
+    if OldKraken.Roster and type(OldKraken.Roster.members) == 'table' then
+        for _, m in ipairs(OldKraken.Roster.members) do
+            if m.name == name then return m.online == true end
+        end
+    end
+    if comm and type(comm.HasRosterAddon) == 'function' and comm:HasRosterAddon(name) then
+        return true
+    end
+    return false
+end
+
+function Statics:IsPlayerOnline(name)
+    return isMemberOnline(name)
+end
+
+function Statics:GetPlayerIdentity()
+    if not identity then identity = playerIdentity() end
+    return identity
+end
+
+local function makeId(prefix)
+    seq = (seq + 1) % 100000
+    return string.format('%s%x%02x', prefix or 'st', nowTime() % 0xFFFFFF, seq % 256)
+end
+
+local function fireChanged(eventName, ...)
+    if type(OldKraken.Fire) == 'function' then
+        OldKraken:Fire('GUILD_STATICS_CHANGED')
+        if eventName then OldKraken:Fire(eventName, ...) end
+    end
+end
+
+local function pruneTombstones(now)
+    if not storage then return end
+    for id, t in pairs(storage.tombstones) do
+        if type(t) ~= 'table' or (now - (t.deletedAt or 0)) > TOMBSTONE_TTL then
+            storage.tombstones[id] = nil
+        end
+    end
+end
+
+local function applyIncomingStatic(sender, payload)
+    if not ensureStorage() then return end
+    local s = decodeStatic(payload)
+    if not s or sender ~= s.rl then return end
+    local tomb = storage.tombstones[s.id]
+    if tomb and s.rev <= (tomb.rev or 0) then return end
+    local existing = storage.items[s.id]
+    if existing then
+        if existing.rl ~= sender then return end
+        if s.rev < existing.rev then return end
+        if s.rev == existing.rev and s.updatedAt <= (existing.updatedAt or 0) then return end
+    elseif countItems(storage.items) >= MAX_STATICS then
+        return
+    end
+    if tomb and s.rev > (tomb.rev or 0) then
+        storage.tombstones[s.id] = nil
+    end
+    storage.items[s.id] = s
+    fireChanged()
+end
+
+local function applyIncomingDelete(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 4)
+    if not fields or #fields ~= 4 then return end
+    local id, rl = fields[1], fields[2]
+    local rev, deletedAt = tonumber(fields[3]), tonumber(fields[4])
+    if not validText(id, 1, 32) or not validText(rl, 1, 64) or sender ~= rl then return end
+    if not rev or rev < 1 or not deletedAt or deletedAt < 0 then return end
+    local tomb = storage.tombstones[id]
+    if tomb and rev <= (tomb.rev or 0) then return end
+    local existing = storage.items[id]
+    if existing then
+        if existing.rl ~= sender or rev < existing.rev then return end
+        storage.items[id] = nil
+    end
+    storage.tombstones[id] = { rev = rev, deletedAt = deletedAt, rl = rl }
+    fireChanged()
+end
+
+local function applyIncomingQuery()
+    if not ensureStorage() or not comm then return end
+    local now = type(GetTime) == 'function' and GetTime() or nowTime()
+    if (now - lastSyncReplyAt) < 10 then return end
+    if #(comm.queue or {}) > 8 then return end
+    lastSyncReplyAt = now
+    for _, s in pairs(storage.items) do
+        if s.rl == identity then
+            local p = encodeStatic(s)
+            if p then comm:SendProtocol('STSYNC', p) end
+        end
+    end
+    local serverNow = nowTime()
+    pruneTombstones(serverNow)
+    for id, t in pairs(storage.tombstones) do
+        if t.rl == identity and (serverNow - (t.deletedAt or 0)) <= TOMBSTONE_TTL then
+            local p = codec._pack({ id, t.rl, tostring(t.rev or 1), tostring(t.deletedAt or 0) })
+            comm:SendProtocol('STDEL', p)
+        end
+    end
+end
+
+local function findInboxApp(staticId, applicant)
+    if not storage then return nil, nil end
+    for appId, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId and app.applicant == applicant and app.status == 'pending' then
+            return appId, app
+        end
+    end
+    return nil, nil
+end
+
+local function applyIncomingApplication(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 9)
+    if not fields or #fields ~= 9 then return end
+    local appId, staticId, applicant, classFile, level, role, attendance, note, createdAt =
+        fields[1], fields[2], fields[3], fields[4], tonumber(fields[5]), fields[6], fields[7], fields[8], tonumber(fields[9])
+    if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
+    if not validText(classFile, 1, 24) or not level or level < 1 or level > 80 then return end
+    if not VALID_ROLES[role] or not VALID_ATTENDANCE[attendance] then return end
+    if type(note) ~= 'string' or #note > MAX_NOTE_BYTES or note:find('[%z\1-\31\127]') then return end
+    if not createdAt or createdAt < 0 then return end
+
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity or not s.open then return end
+
+    local existingId = findInboxApp(staticId, applicant)
+    if existingId then
+        storage.inboxApps[existingId] = nil
+    end
+
+    storage.inboxApps[appId] = {
+        id = appId,
+        staticId = staticId,
+        applicant = applicant,
+        sentBy = sender,
+        classFile = classFile,
+        level = level,
+        role = role,
+        attendance = attendance,
+        note = note,
+        status = 'pending',
+        createdAt = createdAt,
+        updatedAt = createdAt,
+    }
+    chatInfo(string.format(T('Нова заявка у статик «%s» від %s.'), s.name, applicant))
+    fireChanged('GUILD_STATICS_NEW_APP', appId)
+end
+
+local function applyIncomingResponse(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 5)
+    if not fields or #fields ~= 5 then return end
+    local appId, staticId, applicant, decision, updatedAt =
+        fields[1], fields[2], fields[3], fields[4], tonumber(fields[5])
+    if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
+    if decision ~= 'accepted' and decision ~= 'rejected' then return end
+    if not updatedAt or updatedAt < 0 then return end
+
+    local s = storage.items[staticId]
+    if not s or sender ~= s.rl then return end
+
+    local appKey = staticId .. '\001' .. applicant
+    local myApp = storage.myApps[appKey]
+    if myApp and myApp.id == appId then
+        myApp.status = decision
+        myApp.updatedAt = updatedAt
+        local label = decision == 'accepted' and T('Прийнято') or T('Відхилено')
+        chatInfo(string.format(T('Заявка у статик «%s» (%s): %s.'), s.name, applicant, label))
+        fireChanged()
+    end
+end
+
+if comm and type(comm.RegisterHandler) == 'function' then
+    comm:RegisterHandler('STNEW', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
+    comm:RegisterHandler('STUPD', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
+    comm:RegisterHandler('STSYNC', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
+    comm:RegisterHandler('STDEL', function(sender, _, payload) applyIncomingDelete(sender, payload) end)
+    comm:RegisterHandler('STQ', function() applyIncomingQuery() end)
+    comm:RegisterHandler('STAPP', function(sender, _, payload) applyIncomingApplication(sender, payload) end)
+    comm:RegisterHandler('STRESP', function(sender, _, payload) applyIncomingResponse(sender, payload) end)
+end
+
+if type(OldKraken.On) == 'function' then
+    OldKraken:On('COMM_WHISPER_DROPPED', function(kind, target, _, dropID)
+        if kind ~= 'STAPP' or not ensureStorage() then return end
+        local changed = false
+        for key, app in pairs(storage.myApps) do
+            if app.status == 'pending' and ((dropID and app.commId == dropID) or (target and app.rl == target)) then
+                storage.myApps[key] = nil
+                changed = true
+            end
+        end
+        if changed then
+            chatError(T('РЛ офлайн — не вдалося доставити заявку. Спробуйте пізніше.'))
+            fireChanged()
+        end
+    end)
+
+    OldKraken:On('INITIALIZED', function()
+        if ensureStorage() then
+            pruneTombstones(nowTime())
+        end
+    end)
+end
+
+function Statics:RequestSync(force)
+    if not ensureStorage() or not comm or not comm.ready then return false end
+    local now = type(GetTime) == 'function' and GetTime() or nowTime()
+    if not force and (now - lastSyncQueryAt) < SYNC_THROTTLE then return false end
+    if #(comm.queue or {}) > 8 then return false end
+    lastSyncQueryAt = now
+    return comm:SendProtocol('STQ', '')
+end
+
+function Statics:ListStatics()
+    if not ensureStorage() then return {} end
+    local out = {}
+    for _, s in pairs(storage.items) do
+        out[#out + 1] = s
+    end
+    table.sort(out, function(a, b)
+        if a.open ~= b.open then return a.open end
+        if (a.updatedAt or 0) ~= (b.updatedAt or 0) then
+            return (a.updatedAt or 0) > (b.updatedAt or 0)
+        end
+        return a.name < b.name
+    end)
+    return out
+end
+
+function Statics:GetStatic(id)
+    if not ensureStorage() or type(id) ~= 'string' then return nil end
+    return storage.items[id]
+end
+
+function Statics:GetInboxForStatic(staticId)
+    if not ensureStorage() then return {} end
+    local out = {}
+    for _, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId then
+            out[#out + 1] = app
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.status == 'pending') ~= (b.status == 'pending') then
+            return a.status == 'pending'
+        end
+        return (a.createdAt or 0) > (b.createdAt or 0)
+    end)
+    return out
+end
+
+function Statics:GetPendingInboxCount(staticId)
+    if not ensureStorage() then return 0 end
+    local n = 0
+    for _, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId and app.status == 'pending' then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function Statics:GetMyApplications()
+    if not ensureStorage() then return {} end
+    local out = {}
+    for _, app in pairs(storage.myApps) do
+        out[#out + 1] = app
+    end
+    table.sort(out, function(a, b)
+        return (a.createdAt or 0) > (b.createdAt or 0)
+    end)
+    return out
+end
+
+function Statics:GetMyAppFor(staticId, charName)
+    if not ensureStorage() or type(staticId) ~= 'string' or type(charName) ~= 'string' then return nil end
+    return storage.myApps[staticId .. '\001' .. charName]
+end
+
+function Statics:IsInRoster(staticId, charName)
+    local s = self:GetStatic(staticId)
+    if not s or type(charName) ~= 'string' then return false end
+    for _, m in ipairs(s.roster or {}) do
+        if m.name == charName then return true end
+    end
+    return false
+end
+
+function Statics:SaveStatic(data)
+    if not ensureStorage() or not identity then return nil, 'unavailable' end
+    if type(data) ~= 'table' then return nil, 'invalid' end
+
+    local isEdit = type(data.id) == 'string' and data.id ~= ''
+    local existing = isEdit and storage.items[data.id] or nil
+    if isEdit and (not existing or existing.rl ~= identity) then
+        return nil, 'forbidden'
+    end
+    if not isEdit and countItems(storage.items) >= MAX_STATICS then
+        return nil, 'capacity'
+    end
+
+    local name = sanitizeSingleLineUtf8(data.name, MAX_NAME_BYTES)
+    local loot = sanitizeSingleLineUtf8(data.loot, MAX_LOOT_BYTES)
+    local desc = sanitizeSingleLineUtf8(data.desc or '', MAX_DESC_BYTES)
+    local size = tonumber(data.size)
+    local style = data.style
+    local days = normalizeDays(data.days)
+    local timeStart = data.timeStart
+    local timeEnd = data.timeEnd
+
+    if name == '' then return nil, 'invalid_name' end
+    if loot == '' then return nil, 'invalid_loot' end
+    if not VALID_SIZES[size] then return nil, 'invalid_size' end
+    if not VALID_STYLES[style] then return nil, 'invalid_style' end
+    if #days == 0 then return nil, 'invalid_days' end
+    if not isValidTime(timeStart) or not isValidTime(timeEnd) then return nil, 'invalid_time' end
+
+    local needs = normalizeNeeds(data.needs, size)
+    local now = nowTime()
+    local s = {
+        id = isEdit and existing.id or makeId('st'),
+        name = name,
+        rl = identity,
+        size = size,
+        style = style,
+        loot = loot,
+        days = days,
+        timeStart = timeStart,
+        timeEnd = timeEnd,
+        open = data.open ~= false,
+        needs = needs,
+        desc = desc,
+        roster = existing and cloneRoster(existing.roster) or cloneRoster(data.roster),
+        rev = existing and ((existing.rev or 1) + 1) or 1,
+        updatedAt = now,
+    }
+
+    local payload = encodeStatic(s)
+    if not payload then return nil, 'too_large' end
+
+    storage.items[s.id] = s
+    storage.tombstones[s.id] = nil
+    if comm and comm.ready then
+        comm:SendProtocol(isEdit and 'STUPD' or 'STNEW', payload)
+    end
+    chatInfo(isEdit and string.format(T('Статик «%s» оновлено.'), s.name) or string.format(T('Статик «%s» створено.'), s.name))
+    fireChanged()
+    return s
+end
+
+function Statics:DeleteStatic(staticId)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    local existing = storage.items[staticId]
+    if not existing or existing.rl ~= identity then return false, 'forbidden' end
+    local rev = (existing.rev or 1) + 1
+    local now = nowTime()
+    storage.items[staticId] = nil
+    storage.tombstones[staticId] = { rev = rev, deletedAt = now, rl = identity }
+    for appId, app in pairs(storage.inboxApps) do
+        if app.staticId == staticId then storage.inboxApps[appId] = nil end
+    end
+    if comm and comm.ready then
+        comm:SendProtocol('STDEL', codec._pack({ staticId, identity, tostring(rev), tostring(now) }))
+    end
+    chatInfo(string.format(T('Статик «%s» видалено.'), existing.name))
+    fireChanged()
+    return true
+end
+
+function Statics:RemoveRosterMember(staticId, memberName)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return false, 'forbidden' end
+    local removed = false
+    for i = #s.roster, 1, -1 do
+        if s.roster[i].name == memberName then
+            table.remove(s.roster, i)
+            removed = true
+            break
+        end
+    end
+    if not removed then return false, 'not_found' end
+    s.rev = (s.rev or 1) + 1
+    s.updatedAt = nowTime()
+    local payload = encodeStatic(s)
+    if payload and comm and comm.ready then
+        comm:SendProtocol('STUPD', payload)
+    end
+    fireChanged()
+    return true
+end
+
+function Statics:SubmitApplication(staticId, params)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    local s = storage.items[staticId]
+    if not s then return false, 'not_found' end
+    if not s.open then return false, 'closed' end
+    if type(params) ~= 'table' then return false, 'invalid' end
+
+    local applicant = sanitizeSingleLineUtf8(params.applicant or identity, 64)
+    local classFile = validText(params.classFile, 1, 24) and params.classFile or 'WARRIOR'
+    local level = math.floor(tonumber(params.level) or 60)
+    local role = params.role
+    local attendance = params.attendance or 'full'
+    local note = sanitizeSingleLineUtf8(params.note or '', MAX_NOTE_BYTES)
+
+    if applicant == '' or not VALID_ROLES[role] or not VALID_ATTENDANCE[attendance] then
+        return false, 'invalid'
+    end
+    if level < 1 or level > 80 then level = 60 end
+    if self:IsInRoster(staticId, applicant) then return false, 'already_in_roster' end
+
+    local appKey = staticId .. '\001' .. applicant
+    local prev = storage.myApps[appKey]
+    if prev and prev.status == 'pending' then return false, 'duplicate' end
+
+    local now = nowTime()
+    local appId = makeId('ap')
+    local isSelf = (s.rl == identity)
+
+    local myApp = {
+        id = appId,
+        staticId = staticId,
+        staticName = s.name,
+        rl = s.rl,
+        applicant = applicant,
+        classFile = classFile,
+        level = level,
+        role = role,
+        attendance = attendance,
+        note = note,
+        status = 'pending',
+        createdAt = now,
+        updatedAt = now,
+    }
+
+    if isSelf then
+        storage.myApps[appKey] = myApp
+        storage.inboxApps[appId] = {
+            id = appId,
+            staticId = staticId,
+            applicant = applicant,
+            sentBy = identity,
+            classFile = classFile,
+            level = level,
+            role = role,
+            attendance = attendance,
+            note = note,
+            status = 'pending',
+            createdAt = now,
+            updatedAt = now,
+        }
+        chatInfo(string.format(T('Заявку у власний статик «%s» (%s) подано.'), s.name, applicant))
+        fireChanged('GUILD_STATICS_NEW_APP', appId)
+        return true, appId
+    end
+
+    if not isMemberOnline(s.rl) then
+        return false, 'rl_offline'
+    end
+    if not comm or not comm.ready then
+        return false, 'transport_unavailable'
+    end
+
+    local payload = codec._pack({
+        appId, staticId, applicant, classFile, tostring(level), role, attendance, note, tostring(now),
+    })
+    local ok, commIdOrErr = comm:SendProtocol('STAPP', payload, s.rl)
+    if not ok then
+        return false, commIdOrErr or 'whisper_unavailable'
+    end
+
+    myApp.commId = commIdOrErr
+    storage.myApps[appKey] = myApp
+    chatInfo(string.format(T('Заявку у статик «%s» (%s) надіслано РЛу %s.'), s.name, applicant, s.rl))
+    fireChanged()
+    return true, appId
+end
+
+function Statics:WithdrawMyApplication(staticId, applicant)
+    if not ensureStorage() then return false end
+    local appKey = staticId .. '\001' .. applicant
+    local myApp = storage.myApps[appKey]
+    if not myApp or myApp.status ~= 'pending' then return false end
+    storage.myApps[appKey] = nil
+    if myApp.id and storage.inboxApps[myApp.id] then
+        storage.inboxApps[myApp.id] = nil
+    end
+    fireChanged()
+    return true
+end
+
+function Statics:DecideApplication(appId, decision)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    if decision ~= 'accepted' and decision ~= 'rejected' then return false, 'invalid' end
+    local app = storage.inboxApps[appId]
+    if not app or app.status ~= 'pending' then return false, 'not_found' end
+    local s = storage.items[app.staticId]
+    if not s or s.rl ~= identity then return false, 'forbidden' end
+
+    local now = nowTime()
+    app.status = decision
+    app.updatedAt = now
+
+    if decision == 'accepted' then
+        if not self:IsInRoster(s.id, app.applicant) and #s.roster < MAX_ROSTER then
+            s.roster[#s.roster + 1] = {
+                name = app.applicant,
+                classFile = app.classFile,
+                role = app.role,
+            }
+        end
+        if (s.needs[app.role] or 0) > 0 then
+            s.needs[app.role] = s.needs[app.role] - 1
+        end
+        s.rev = (s.rev or 1) + 1
+        s.updatedAt = now
+        local spayload = encodeStatic(s)
+        if spayload and comm and comm.ready then
+            comm:SendProtocol('STUPD', spayload)
+        end
+    end
+
+    if app.sentBy == identity then
+        local myApp = storage.myApps[app.staticId .. '\001' .. app.applicant]
+        if myApp then
+            myApp.status = decision
+            myApp.updatedAt = now
+        end
+    elseif comm and comm.ready then
+        local rpayload = codec._pack({ app.id, app.staticId, app.applicant, decision, tostring(now) })
+        comm:SendProtocol('STRESP', rpayload, app.sentBy)
+    end
+
+    fireChanged()
+    return true
+end
+
+function Statics:GetAnnounceCooldownRemaining(staticId)
+    if not ensureStorage() or type(staticId) ~= 'string' then return 0 end
+    local lastAt = storage.announceCooldowns[staticId]
+    if not lastAt then return 0 end
+    return math.max(0, lastAt + ANNOUNCE_COOLDOWN - nowTime())
+end
+
+function Statics:AnnounceStatic(staticId)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return false, 'forbidden' end
+    if not s.open then return false, 'closed' end
+    if self:GetAnnounceCooldownRemaining(staticId) > 0 then return false, 'cooldown' end
+
+    local daysText = table.concat(s.days, '/')
+    local totalNeed = (s.needs.T or 0) + (s.needs.H or 0) + (s.needs.D or 0)
+    local slotsText
+    if #s.roster >= s.size or totalNeed == 0 then
+        slotsText = T('набір у резерв')
+    else
+        local parts = {}
+        if (s.needs.T or 0) > 0 then parts[#parts + 1] = T('Танк') .. ' ' .. s.needs.T end
+        if (s.needs.H or 0) > 0 then parts[#parts + 1] = T('Хіл') .. ' ' .. s.needs.H end
+        if (s.needs.D or 0) > 0 then parts[#parts + 1] = T('ДД') .. ' ' .. s.needs.D end
+        slotsText = table.concat(parts, ', ')
+    end
+    local msg = string.format('[Old Kraken] %s: %s · %s %s–%s · %s #%s — /okr',
+        T('Статик'), s.name, daysText, s.timeStart, s.timeEnd, slotsText, s.id)
+
+    local sendChat = (type(SendChatMessage) == 'function' and SendChatMessage)
+        or (C_ChatInfo and type(C_ChatInfo.SendChatMessage) == 'function' and C_ChatInfo.SendChatMessage)
+    if type(sendChat) ~= 'function' then return false, 'chat_unavailable' end
+
+    sendChat(msg, 'GUILD')
+    storage.announceCooldowns[staticId] = nowTime()
+    fireChanged()
+    return true
+end
+
+function Statics:Show(staticId)
+    if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+        local frame = OldKraken.UIHub:ShowPage('statics')
+        if staticId and type(self.OpenStaticDetails) == 'function' then
+            self:OpenStaticDetails(staticId)
+        end
+        return frame
+    end
+end

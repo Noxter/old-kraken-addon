@@ -893,7 +893,11 @@ local function createPage(parent)
                 return
             end
         end
-        if link == 'oldkraken:groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
+        if OldKraken.GroupFinderChat and type(OldKraken.GroupFinderChat.HandleLink) == 'function' then
+            if OldKraken.GroupFinderChat:HandleLink(link) then
+                return
+            end
+        elseif link == 'oldkraken:groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
             OldKraken.GroupFinder:Show('all')
             return
         elseif link == 'oldkraken:events' and OldKraken.GuildEvents and type(OldKraken.GuildEvents.Show) == 'function' then

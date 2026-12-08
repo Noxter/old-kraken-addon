@@ -1002,7 +1002,7 @@ end
 
 if OldKraken.GetLanguage then
     OldKraken:On('INITIALIZED', function()
-        Hub:RegisterPage('settings', 'Налаштування', '06', createSettings, {placement = 'bottom'})
+        Hub:RegisterPage('settings', 'Налаштування', '', createSettings, {placement = 'bottom'})
         Hub:RegisterPage('help', 'Довідка', '?', createHelp, {placement = 'bottom'})
     end)
 end
