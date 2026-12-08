@@ -1364,8 +1364,8 @@ lua_ellesmere = make_client('''
     C_AddOns = { IsAddOnLoaded = function(name) return name == 'EllesmereUIChat' and ellesmereLoaded end }
     timers = {}
     C_Timer = {
-        After = function(_, fn)
-            timers[#timers + 1] = { fn = fn }
+        After = function(delay, fn)
+            timers[#timers + 1] = { delay = delay, fn = fn }
         end,
     }
     questTitles = {}
@@ -1410,6 +1410,45 @@ lua_ellesmere.execute('''
     assert(#timers == 1)
     timers[1].fn()
     assert(getShown() == '|cffffff00|Hquest:18:0|h[Bruderschaft der Diebe]|h|r')
+''')
+
+# 29: EllesmereUIChat cached link avoids returning tainted args in filterChat and refreshes via C_Timer.After(0)
+lua_ellesmere.execute('''
+    itemNames[19019] = 'Громовержець'
+    local msgCached = 'Лінк |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Thunderfury]|h|r!'
+    local smfShown = getShown()
+    local keep2, out2 = registered['CHAT_MSG_WHISPER'](nil, 'CHAT_MSG_WHISPER', msgCached, 'Sender')
+    assert(keep2 == false and out2 == nil, 'EllesmereUIChat filterChat must not return modified args into MessageEventHandler')
+    assert(#timers == 2 and timers[2].delay == 0)
+    -- Simulate Blizzard adding the original message to the frame before timer fires
+    local target = UIParent
+    local _, bg = target:GetChildren()
+    local smf = bg:GetChildren()
+    local origTransform = smf.TransformMessages
+    local updatedMsg = nil
+    smf.TransformMessages = function(_, pred, xform)
+        if pred(msgCached) then
+            updatedMsg = xform(msgCached, 1, 1, 1, 'whisper')
+        end
+    end
+    timers[2].fn()
+    smf.TransformMessages = origTransform
+    assert(updatedMsg == 'Лінк |cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Громовержець]|h|r!')
+''')
+
+# 30: Secret vararg in ... (e.g. secret whisper sender) short-circuits filterChat cleanly
+lua_secret_arg = make_client('''
+    itemNames[19019] = 'Громовержець'
+    secretValues['SECRET_SENDER'] = true
+''')
+lua_secret_arg.execute('''
+    local filter = registered['CHAT_MSG_WHISPER']
+    local msg = '|cffff8000|Hitem:19019:0:0:0:0:0:0:0|h[Thunderfury]|h|r'
+    local keep, out = filter(nil, 'CHAT_MSG_WHISPER', msg, 'SECRET_SENDER')
+    assert(keep == false and out == nil, 'filterChat must not re-pass secret varargs')
+    local keepOk, outOk, senderOk = filter(nil, 'CHAT_MSG_WHISPER', msg, 'VisibleSender')
+    assert(keepOk == false and senderOk == 'VisibleSender')
+    assert(string.find(outOk, '[Громовержець]', 1, true) ~= nil)
 ''')
 
 print('ItemLinkLocale checks passed')
