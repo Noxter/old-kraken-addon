@@ -116,9 +116,15 @@ local function tintBorder(frame, col, alpha)
     end
 end
 
-local function makeDivider(parent, width, color)
+local function makeDivider(parent, width, color, height)
     local line = parent:CreateTexture(nil, 'ARTWORK')
-    line:SetSize(width or CONTENT_W, 1)
+    line:SetSize(width or CONTENT_W, height or 1)
+    if type(line.SetSnapToPixelGrid) == 'function' then
+        line:SetSnapToPixelGrid(false)
+    end
+    if type(line.SetTexelSnappingBias) == 'function' then
+        line:SetTexelSnappingBias(0)
+    end
     local col = color or UIStyle.Colors.brandGold or { 0.88, 0.69, 0.32, 0.45 }
     if line.SetColorTexture then
         line:SetColorTexture(col[1], col[2], col[3], col[4] or 0.45)
@@ -1887,7 +1893,7 @@ local function createPage(parent)
 
     local topOffset = (OldKraken.UIHub and OldKraken.UIHub.geometry
         and (OldKraken.UIHub.geometry.titleHeight + OldKraken.UIHub.geometry.spacing)) or 47
-    local headerLine = makeDivider(pageFrame, CONTENT_W)
+    local headerLine = makeDivider(pageFrame, CONTENT_W, nil, 2)
     headerLine:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -(topOffset - 14))
 
     local scroll = CreateFrame('ScrollFrame', 'OldKrakenStaticsScroll', pageFrame, 'UIPanelScrollFrameTemplate')
