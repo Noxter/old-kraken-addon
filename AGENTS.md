@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальний стан коду (`0.5.12` у `alpha` та `main`).** Обидві гілки містять повну структуру аддона (25 Lua-файлів, включно з `ItemLinkLocale.lua`, `GuildRosterHistory.lua`, `GuildRosterAlts.lua`, `GuildChat.lua` і `WhatsNew.lua`); схема БД: `v5` в обох гілках.
+> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.13-alpha.1`, схема SavedVariables — `v6`, у TOC завантажуються 27 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-25 Lua-файлів. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
+27 Lua-файлів у поточному `OldKraken.toc`. Найбільші: `GroupFinderUI.lua` (3012), `WorkshopRecipes.lua` (2113), `GuildEvents.lua` (1692), `GuildRoster.lua` (1671), `Communication.lua` (1626), `Core.lua` (1492), `WorkshopOrders.lua` (1461).
 
 ---
 
@@ -35,7 +35,7 @@
 | Гілка | Призначення |
 |---|---|
 | `alpha` | **актуальна розробка** (також може бути розгорнута в окремій робочій копії / worktree) |
-| `main` | **релізна гілка** (`0.5.12`) |
+| `main` | **релізна гілка** (версію перевіряй у її `OldKraken.toc`) |
 
 **Перед початком роботи завжди:** перевіряй `git status -sb` + `git log --oneline -1` у поточній робочій копії. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
 
@@ -53,6 +53,7 @@ GroupFinderIntegration.lua   GroupFinderChat.lua   ItemLinkLocale.lua
 GroupFinderUI.lua     GroupFinderAPI.lua  GuildEvents.lua
 Workshop.lua          WorkshopRecipes.lua WorkshopSync.lua
 WorkshopOrders.lua    WorkshopDeliveries.lua
+GuildStatics.lua       GuildStaticsUI.lua
 Minimap.lua           ChatLayoutSwitcher.lua
 WhatsNew.lua
 ```
@@ -90,7 +91,7 @@ WhatsNew.lua
 
 **`SCHEMA_VERSION = 5`** у `Database.lua`.
 
-Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5:
+Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6:
 
 | Порог | Що додає |
 |---|---|
@@ -144,16 +145,17 @@ WhatsNew.lua
   `WorkshopDeliveries` — пасивний хук.
 - **§10 Ростер / Minimap / UIHub / ActivityCatalog** — сортування за локацією
   регістронезалежне, кнопки «Оновити» немає (`/okr refresh`), сторінки
-  UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `settings`, `help`)
+  UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `statics`, `settings`, `help`)
   створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв
   і арту, `validActivity` виводиться з каталогу.
 - **§11 Команди `/okr`** — диспетчеризація: `Communication` → `GroupFinderAPI`
   → `HandlePerfCommand` → локальні (`new`/`whatsnew`, `chat`, `chat clear`,
-  `roster history`, `workshop …`, `group status/sync`, `craft`) → фолбек
+  `roster history`, `workshop …`, `statics`, `group status/sync`, `craft`, `group api`) → фолбек
   (невідома команда відкриває ростер).
 - **§12 Шина подій** — `OldKraken:On` / `Fire`; подію, що змінює БД, стріляй
   після запису.
-- **§13 Тести й CI** — запуск
+- **§13 Guild Statics** — модель і UI статиків; деталі в §13 `docs/ARCHITECTURE.md`.
+- **§14 Тести й CI** — запуск
   `for test in tests/test_*.py; do python "$test" || exit 1; done`;
   Lupa 2.8 / Lua 5.1, без pytest, CI парсить TOC через `awk`.
 
