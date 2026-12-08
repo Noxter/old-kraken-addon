@@ -339,7 +339,7 @@ end
 local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local c = UIStyle.Colors
     local hasDesc = type(s.desc) == 'string' and s.desc ~= ''
-    local cardH = (opts and opts.compact and not hasDesc) and 210 or CARD_H
+    local cardH = (opts and opts.height) or ((opts and opts.compact and not hasDesc) and 210 or CARD_H)
     local card = CreateFrame('Frame', nil, parent)
     card:SetSize(CARD_W, cardH)
     card:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
@@ -419,13 +419,20 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
         rx = rx + 84
     end
 
-    local desc = makeLabel(card, 12, false, c.mutedText)
+    local descColor = hasDesc and c.mutedText or { c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.45 }
+    local desc = makeLabel(card, 12, false, descColor)
     desc:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -166)
     desc:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 44)
     desc:SetJustifyH('LEFT')
     desc:SetJustifyV('MIDDLE')
     if desc.SetWordWrap then desc:SetWordWrap(true) end
-    desc:SetText(s.desc or '')
+    if hasDesc then
+        desc:SetText(s.desc)
+    elseif cardH > 210 then
+        desc:SetText(T('Опис не додано.'))
+    else
+        desc:SetText('')
+    end
 
     local footerLine = makeDivider(card, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.30 })
     footerLine:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 38)
@@ -634,20 +641,25 @@ local function renderBrowse()
         return
     end
 
-    for i, s in ipairs(list) do
-        local col = (i - 1) % 2
-        local row = math.floor((i - 1) / 2)
-        local cx = col * (CARD_W + CARD_GAP)
-        local cy = cursorY - row * (CARD_H + CARD_GAP)
-        track(createStaticCard(scrollChild, s, cx, cy, function(item, isOwner)
+    for rowStart = 1, #list, 2 do
+        local s1 = list[rowStart]
+        local s2 = list[rowStart + 1]
+        local rowHasDesc = (type(s1.desc) == 'string' and s1.desc ~= '')
+            or (s2 and type(s2.desc) == 'string' and s2.desc ~= '')
+        local rowH = rowHasDesc and CARD_H or 210
+        local onCardAction = function(item, isOwner)
             selectedStaticId = item.id
             currentView = isOwner and 'author' or 'details'
             refreshUI()
-        end, false))
+        end
+        track(createStaticCard(scrollChild, s1, 0, cursorY, onCardAction, false, { height = rowH }))
+        if s2 then
+            track(createStaticCard(scrollChild, s2, CARD_W + CARD_GAP, cursorY, onCardAction, false, { height = rowH }))
+        end
+        cursorY = cursorY - rowH - CARD_GAP
     end
 
-    local totalRows = math.ceil(#list / 2)
-    scrollChild:SetHeight(math.abs(cursorY) + totalRows * (CARD_H + CARD_GAP) + 20)
+    scrollChild:SetHeight(math.abs(cursorY) + 20)
 end
 
 local function renderAuthor()
