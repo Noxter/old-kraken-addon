@@ -854,6 +854,143 @@ assert(not OldKraken.GuildChat:SendMessage(overMsg), 'message > 255 bytes must f
 assert(#sentCalls == 0, 'oversized message must not send')
 
 SendChatMessage = origSendChat
+
+-- Shift+Click link insertion via ChatFrameUtil.InsertLink and ChatEdit_InsertLink
+OldKraken.UIStyle.Colors = { mutedText = { 0.65, 0.70, 0.78, 1 } }
+local utilCalls = {}
+local editCalls = {}
+ChatFrameUtil = {
+    InsertLink = function(...)
+        utilCalls[#utilCalls + 1] = { n = select('#', ...), ... }
+        return 'util-ret', 42
+    end,
+}
+ChatEdit_InsertLink = function(...)
+    editCalls[#editCalls + 1] = { n = select('#', ...), ... }
+    return 'edit-ret', 99
+end
+
+local linkPage = _G._registeredPages.chat.create(UIParent)
+linkPage:Show()
+
+local composeBox, byteCounter
+for i = #_G._createdFrames, 1, -1 do
+    local f = _G._createdFrames[i]
+    if f._parent == linkPage then
+        if f._kind == 'EditBox' and not composeBox then
+            composeBox = f
+        elseif f._kind == 'FontString' and f._text == '0 / 255' and not byteCounter then
+            byteCounter = f
+        end
+    end
+end
+assert(composeBox ~= nil, 'compose EditBox must exist')
+assert(byteCounter ~= nil, 'byteCounter FontString must exist')
+
+local composeFocused = false
+function composeBox:HasFocus() return composeFocused end
+function composeBox:Insert(txt)
+    self._text = (self._text or '') .. txt
+end
+function byteCounter:SetTextColor(r, g, b, a)
+    self._color = { r, g, b, a }
+end
+
+local itemLink = '|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury]|h|r'
+local spellLink = '|cff71d5ff|Hspell:1494|h[Track Humanoids]|h|r'
+local enchantLink = '|cffffd000|Henchant:2149|h[Leatherworking: Light Leather]|h|r'
+local questLink = '|cffffff00|Hquest:1234:15|h[Lost Shipping Crate]|h|r'
+
+-- 1) Active compose receives full link payloads via ChatFrameUtil.InsertLink without calling orig
+composeFocused = true
+local r1 = ChatFrameUtil.InsertLink(itemLink)
+assert(r1 == true, 'ChatFrameUtil.InsertLink must return true when compose is active')
+assert(#utilCalls == 0, 'orig ChatFrameUtil.InsertLink must not be called when compose is active')
+assert(composeBox:GetText() == itemLink, 'item link must be inserted in full')
+assert(byteCounter:GetText() == (#itemLink .. ' / 255'), 'byteCounter must update after link insertion')
+
+-- Method-style call ChatFrameUtil:InsertLink(link) also works
+composeBox:SetText('')
+local r1b = ChatFrameUtil:InsertLink(spellLink)
+assert(r1b == true and composeBox:GetText() == spellLink and #utilCalls == 0)
+
+-- Enchant & quest links
+composeBox:SetText('')
+assert(ChatFrameUtil.InsertLink(enchantLink) == true and composeBox:GetText() == enchantLink)
+composeBox:SetText('')
+assert(ChatFrameUtil.InsertLink(questLink) == true and composeBox:GetText() == questLink)
+
+-- 2) ChatEdit_InsertLink fallback/compat route also works when compose is active
+composeBox:SetText('')
+local r2 = ChatEdit_InsertLink(itemLink)
+assert(r2 == true, 'ChatEdit_InsertLink must return true when compose is active')
+assert(#editCalls == 0, 'orig ChatEdit_InsertLink must not be called when compose is active')
+assert(composeBox:GetText() == itemLink)
+
+-- 3) Unfocused compose delegates to original functions with exact args and return values
+composeFocused = false
+composeBox:SetText('keep')
+local u1, u2 = ChatFrameUtil.InsertLink(itemLink, 'extra-u', nil, 'tail')
+assert(u1 == 'util-ret' and u2 == 42, 'unfocused ChatFrameUtil.InsertLink must preserve return values')
+assert(#utilCalls == 1 and utilCalls[1].n == 4 and utilCalls[1][1] == itemLink and utilCalls[1][2] == 'extra-u' and utilCalls[1][4] == 'tail')
+local e1, e2 = ChatEdit_InsertLink(spellLink, 'extra-e')
+assert(e1 == 'edit-ret' and e2 == 99, 'unfocused ChatEdit_InsertLink must preserve return values')
+assert(#editCalls == 1 and editCalls[1].n == 2 and editCalls[1][1] == spellLink and editCalls[1][2] == 'extra-e')
+assert(composeBox:GetText() == 'keep', 'unfocused compose must remain untouched')
+
+-- 4) Hidden page or hidden compose delegates even if HasFocus() returns true
+composeFocused = true
+linkPage:Hide()
+local h1, h2 = ChatFrameUtil.InsertLink(itemLink)
+assert(h1 == 'util-ret' and h2 == 42 and #utilCalls == 2 and composeBox:GetText() == 'keep')
+linkPage:Show()
+composeBox:Hide()
+local h3, h4 = ChatEdit_InsertLink(spellLink)
+assert(h3 == 'edit-ret' and h4 == 99 and #editCalls == 2 and composeBox:GetText() == 'keep')
+composeBox:Show()
+
+-- 5) 255-byte overflow does NOT partially insert link, shows red limit counter, and recovers
+local prefix = string.rep('a', 225)
+composeBox:SetText(prefix)
+if composeBox._scripts.OnTextChanged then composeBox._scripts.OnTextChanged(composeBox) end
+assert(byteCounter:GetText() == '225 / 255')
+assert(byteCounter._color and byteCounter._color[1] == 0.95 and byteCounter._color[2] == 0.78, '225 bytes must be amber')
+
+local overRes = ChatFrameUtil.InsertLink(itemLink)
+assert(overRes == true, 'overflow rejection in active compose must still return true to suppress StackSplitFrame')
+assert(#utilCalls == 2, 'overflow rejection must not delegate to orig ChatFrameUtil.InsertLink')
+assert(composeBox:GetText() == prefix, 'overflow must not partially insert hyperlink')
+assert(byteCounter:GetText() == '225 / 255 (ліміт)', 'byteCounter must show localized limit warning')
+assert(byteCounter._color and byteCounter._color[1] == 0.95 and byteCounter._color[2] == 0.35, 'limit warning must be red')
+
+-- Recovery on OnEditFocusLost and OnTextChanged
+if composeBox._scripts.OnEditFocusLost then composeBox._scripts.OnEditFocusLost(composeBox) end
+assert(byteCounter:GetText() == '225 / 255', 'OnEditFocusLost must restore byteCounter')
+assert(byteCounter._color and byteCounter._color[1] == 0.95 and byteCounter._color[2] == 0.78, 'restored 225 bytes must be amber')
+
+composeBox:SetText('ok')
+if composeBox._scripts.OnTextChanged then composeBox._scripts.OnTextChanged(composeBox) end
+assert(byteCounter:GetText() == '2 / 255', 'OnTextChanged must restore byteCounter')
+assert(byteCounter._color and byteCounter._color[1] == 0.65, 'restored <220 bytes must be mutedText')
+
+-- 6) Internal feed OnHyperlinkClick reuses 255-byte-safe compose insertion
+local linkFeed
+for i = #_G._createdFrames, 1, -1 do
+    if _G._createdFrames[i]._kind == 'ScrollingMessageFrame' then
+        linkFeed = _G._createdFrames[i]
+        break
+    end
+end
+assert(linkFeed ~= nil)
+IsShiftKeyDown = function() return true end
+composeFocused = true
+composeBox:SetText('hi ')
+linkFeed._scripts.OnHyperlinkClick(linkFeed, 'item:19019', itemLink, 'LeftButton')
+assert(composeBox:GetText() == ('hi ' .. itemLink), 'feed Shift+Click must insert link into active compose')
+composeBox:SetText(prefix)
+linkFeed._scripts.OnHyperlinkClick(linkFeed, 'item:19019', itemLink, 'LeftButton')
+assert(composeBox:GetText() == prefix, 'feed Shift+Click must also respect 255-byte limit')
+IsShiftKeyDown = function() return false end
 ''')
 
 print('GuildChat checks passed')

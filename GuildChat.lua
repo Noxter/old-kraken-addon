@@ -394,6 +394,77 @@ function GuildChat:SendMessage(text)
     return ok and true or false
 end
 
+local chatFrameUtilLinkHooked = false
+local chatEditLinkHooked = false
+
+local function isComposeActive()
+    local box = pageState.compose
+    if not box then return false end
+    if type(box.IsVisible) == 'function' and not box:IsVisible() then return false end
+    if pageState.frame and type(pageState.frame.IsVisible) == 'function' and not pageState.frame:IsVisible() then return false end
+    return type(box.HasFocus) == 'function' and box:HasFocus() and true or false
+end
+
+local function insertIntoCompose(text)
+    local box = pageState.compose
+    if not box or type(text) ~= 'string' or text == '' then return false end
+    local current = box:GetText() or ''
+    if #current + #text > MAX_GUILD_CHAT_BYTES then
+        if pageState.byteCounter then
+            pageState.byteCounter:SetText(string.format(T('%d / %d (ліміт)'), #current, MAX_GUILD_CHAT_BYTES))
+            if type(pageState.byteCounter.SetTextColor) == 'function' then
+                pageState.byteCounter:SetTextColor(0.95, 0.35, 0.35, 1)
+            end
+        end
+        return false
+    end
+    if type(box.Insert) == 'function' then
+        box:Insert(text)
+    else
+        box:SetText(current .. text)
+    end
+    if type(pageState.updateByteCounter) == 'function' then
+        pageState.updateByteCounter(box:GetText() or '')
+    end
+    return true
+end
+
+local function handleChatInsertLink(text)
+    if isComposeActive() and type(text) == 'string' and text ~= '' then
+        insertIntoCompose(text)
+        return true
+    end
+    return false
+end
+
+local function installChatLinkHook()
+    if not chatFrameUtilLinkHooked and type(ChatFrameUtil) == 'table' and type(ChatFrameUtil.InsertLink) == 'function' then
+        chatFrameUtilLinkHooked = true
+        local orig = ChatFrameUtil.InsertLink
+        ChatFrameUtil.InsertLink = function(...)
+            local text = select(1, ...)
+            if text == ChatFrameUtil then
+                text = select(2, ...)
+            end
+            if handleChatInsertLink(text) then
+                return true
+            end
+            return orig(...)
+        end
+    end
+    if not chatEditLinkHooked and type(ChatEdit_InsertLink) == 'function' then
+        chatEditLinkHooked = true
+        local orig = ChatEdit_InsertLink
+        ChatEdit_InsertLink = function(...)
+            local text = select(1, ...)
+            if handleChatInsertLink(text) then
+                return true
+            end
+            return orig(...)
+        end
+    end
+end
+
 local function updateOnlineCount()
     if not pageState.onlineLabel then return end
     local total, online = 0, 0
@@ -791,14 +862,18 @@ local function createPage(parent)
             local target = string.match(link, '^player:([^:]+)')
             if target and target ~= '' then
                 if isShift and button == 'LeftButton' then
-                    local box = pageState.compose
-                    if box and box.HasFocus and box:HasFocus() then
-                        if box.Insert then box:Insert(target) else box:SetText((box:GetText() or '') .. target) end
+                    if isComposeActive() then
+                        insertIntoCompose(target)
                         return
                     end
-                    if type(ChatEdit_GetActiveWindow) == 'function' and ChatEdit_GetActiveWindow() and type(ChatEdit_InsertLink) == 'function' then
-                        ChatEdit_InsertLink(target)
-                        return
+                    if type(ChatEdit_GetActiveWindow) == 'function' and ChatEdit_GetActiveWindow() then
+                        if type(ChatFrameUtil) == 'table' and type(ChatFrameUtil.InsertLink) == 'function' then
+                            ChatFrameUtil.InsertLink(target)
+                            return
+                        elseif type(ChatEdit_InsertLink) == 'function' then
+                            ChatEdit_InsertLink(target)
+                            return
+                        end
                     end
                     if type(SetItemRef) == 'function' then
                         pcall(SetItemRef, link, text, button, self)
@@ -813,9 +888,8 @@ local function createPage(parent)
             return
         end
         if isShift and button == 'LeftButton' and type(text) == 'string' and text ~= '' then
-            local box = pageState.compose
-            if box and box.HasFocus and box:HasFocus() then
-                if box.Insert then box:Insert(text) else box:SetText((box:GetText() or '') .. text) end
+            if isComposeActive() then
+                insertIntoCompose(text)
                 return
             end
         end
@@ -885,7 +959,11 @@ local function createPage(parent)
         updateByteCounter(txt)
     end)
     compose:SetScript('OnEditFocusGained', function() composeHint:Hide() end)
-    compose:SetScript('OnEditFocusLost', function(self) composeHint:SetShown((self:GetText() or '') == '') end)
+    compose:SetScript('OnEditFocusLost', function(self)
+        local txt = self:GetText() or ''
+        composeHint:SetShown(txt == '')
+        updateByteCounter(txt)
+    end)
     local function submitCompose()
         local msg = compose:GetText() or ''
         if GuildChat:SendMessage(msg) then
@@ -928,7 +1006,10 @@ local function createPage(parent)
     pageState.feed = feed
     pageState.scrollbar = scrollbar
     pageState.compose = compose
+    pageState.byteCounter = byteCounter
+    pageState.updateByteCounter = updateByteCounter
     pageState.countLabel = countLabel
+    installChatLinkHook()
     renderMessages()
     return page
 end

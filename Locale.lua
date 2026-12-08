@@ -1061,6 +1061,7 @@ local english = {
     ["Копіювати"] = "Copy",
     ["Гільдія: повідомлення в гільдчат... (Enter — надіслати)"] = "Guild: message to guild chat... (Enter to send)",
     ["Надіслати"] = "Send",
+    ["%d / %d (ліміт)"] = "%d / %d (limit)",
     ["Показано %d з %d рядків за 7 днів · ПКМ по імені — меню · Shift+коліщатко — на початок / в кінець"] = "Showing %d of %d lines for 7 days · Right-click name for menu · Shift+wheel for top/bottom",
     ["Копіювання історії чату (Ctrl+C)"] = "Copy Chat History (Ctrl+C)",
     ["Виділіть або натисніть Ctrl+C, щоб скопіювати текст"] = "Press Ctrl+C to copy the selected text",
