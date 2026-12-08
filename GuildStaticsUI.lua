@@ -731,10 +731,10 @@ local function renderAuthor()
         refreshPreview()
     end
 
-    local rosterHdrRef
+    local rosterCntRef
     local function updateRosterHeader()
-        if rosterHdrRef and editing then
-            rosterHdrRef:SetText(string.format(T('Склад статика (%d/%d)'), #draft.roster, tonumber(draft.size) or 20))
+        if rosterCntRef and editing then
+            rosterCntRef:SetText(string.format('%d / %d', #draft.roster, tonumber(draft.size) or 20))
         end
     end
 
@@ -1229,33 +1229,41 @@ local function renderAuthor()
     refreshPreview()
 
     local rightY = -8 - CARD_H - 14
-    local leftY = -476
-    local rosterRows = 0
+    local leftY = -466
+    local rosterPanelH = 0
+    local inboxPanelH = 0
 
     if editing then
         local inbox = Statics:GetInboxForStatic(editing.id) or {}
-        local inboxHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
-        inboxHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-        inboxHdr:SetText(string.format(T('Черга заявок (%d)'), #inbox))
-        rightY = rightY - 24
+        local cardH = 106
+        inboxPanelH = 44 + (#inbox == 0 and 40 or (#inbox * (cardH + 8)))
+        local inboxPanel = track(CreateFrame('Frame', nil, scrollChild))
+        inboxPanel:SetSize(CARD_W, inboxPanelH)
+        inboxPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
+        UIStyle.Panel(inboxPanel, 0, 0, CARD_W, inboxPanelH)
+
+        local inboxHdr = makeLabel(inboxPanel, 14, true, c.brandGold)
+        inboxHdr:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -10)
+        inboxHdr:SetText(T('Черга заявок'))
+
+        local inboxCnt = makeLabel(inboxPanel, 12, true, c.text)
+        inboxCnt:SetPoint('TOPRIGHT', inboxPanel, 'TOPRIGHT', -12, -11)
+        inboxCnt:SetText(tostring(#inbox))
+
+        local inboxLine = makeDivider(inboxPanel, CARD_W - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.35 })
+        inboxLine:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -32)
 
         if #inbox == 0 then
-            local emptyInbox = track(CreateFrame('Frame', nil, scrollChild))
-            emptyInbox:SetSize(CARD_W, 56)
-            emptyInbox:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-            UIStyle.Panel(emptyInbox, 0, 0, CARD_W, 56)
-
-            local noApps = makeLabel(emptyInbox, 12, false, c.mutedText)
-            noApps:SetPoint('LEFT', emptyInbox, 'LEFT', 12, 0)
+            local noApps = makeLabel(inboxPanel, 12, false, c.mutedText)
+            noApps:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -44)
             noApps:SetText(T('Поки немає вхідних заявок.'))
-            rightY = rightY - 66
         else
-            for _, app in ipairs(inbox) do
-                local cardH = 108
-                local aCard = track(CreateFrame('Frame', nil, scrollChild))
-                aCard:SetSize(CARD_W, cardH)
-                aCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', CONTENT_W - CARD_W, rightY)
-                UIStyle.Panel(aCard, 0, 0, CARD_W, cardH)
+            for idx, app in ipairs(inbox) do
+                local aCard = CreateFrame('Frame', nil, inboxPanel)
+                local innerW = CARD_W - 24
+                aCard:SetSize(innerW, cardH)
+                aCard:SetPoint('TOPLEFT', inboxPanel, 'TOPLEFT', 12, -40 - (idx - 1) * (cardH + 8))
+                UIStyle.Panel(aCard, 0, 0, innerW, cardH)
 
                 local levelPart = app.level and (' (' .. tostring(app.level) .. ')') or ''
                 local roleColored = colorWrap(T(ROLE_LABELS[app.role] or 'ДД'), ROLE_COLORS[app.role] or c.text)
@@ -1318,67 +1326,71 @@ local function renderAuthor()
                         refreshUI()
                     end)
                 end
-                rightY = rightY - (cardH + 8)
             end
         end
 
-        -- Roster section below form (left column, 2-column member cards)
-        local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
-        rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-        rosterHdrRef = rosterHdr
+        -- Roster section below form (left column, framed container + 2-column member cards)
+        local rosterRows = math.ceil(#draft.roster / 2)
+        rosterPanelH = 44 + (rosterRows == 0 and 40 or (rosterRows * 50))
+        local rosterPanel = track(CreateFrame('Frame', nil, scrollChild))
+        rosterPanel:SetSize(leftW, rosterPanelH)
+        rosterPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
+        UIStyle.Panel(rosterPanel, 0, 0, leftW, rosterPanelH)
+
+        local rosterHdr = makeLabel(rosterPanel, 14, true, c.brandGold)
+        rosterHdr:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -10)
+        rosterHdr:SetText(T('Склад статика'))
+
+        local rosterCnt = makeLabel(rosterPanel, 12, true, c.text)
+        rosterCnt:SetPoint('TOPRIGHT', rosterPanel, 'TOPRIGHT', -12, -11)
+        rosterCntRef = rosterCnt
         updateRosterHeader()
-        leftY = leftY - 24
+
+        local rosterLine = makeDivider(rosterPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.35 })
+        rosterLine:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -32)
 
         if #draft.roster == 0 then
-            local emptyRoster = track(CreateFrame('Frame', nil, scrollChild))
-            emptyRoster:SetSize(leftW, 56)
-            emptyRoster:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-            UIStyle.Panel(emptyRoster, 0, 0, leftW, 56)
-
-            local noRoster = makeLabel(emptyRoster, 12, false, c.mutedText)
-            noRoster:SetPoint('LEFT', emptyRoster, 'LEFT', 12, 0)
+            local noRoster = makeLabel(rosterPanel, 12, false, c.mutedText)
+            noRoster:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -44)
             noRoster:SetWidth(leftW - 24)
             noRoster:SetJustifyH('LEFT')
             noRoster:SetText(T('Поки немає учасників у складі. Прийміть заявки праворуч.'))
-            leftY = leftY - 66
         else
             for idx, m in ipairs(draft.roster) do
-            local col = (idx - 1) % 2
-            local row = math.floor((idx - 1) / 2)
-            local mCard = track(CreateFrame('Frame', nil, scrollChild))
-            mCard:SetSize(214, 44)
-            mCard:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', col * 222, leftY - row * 50)
-            UIStyle.Panel(mCard, 0, 0, 214, 44)
+                local col = (idx - 1) % 2
+                local row = math.floor((idx - 1) / 2)
+                local mCard = CreateFrame('Frame', nil, rosterPanel)
+                mCard:SetSize(202, 44)
+                mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12 + col * 210, -40 - row * 50)
+                UIStyle.Panel(mCard, 0, 0, 202, 44)
 
-            local xBtn = makeButton(mCard, 'danger')
-            xBtn:SetSize(20, 20)
-            xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
-            xBtn:SetText('×')
-            xBtn:SetScript('OnClick', function()
-                Statics:RemoveRosterMember(editing.id, m.name)
-                refreshUI()
-            end)
+                local xBtn = makeButton(mCard, 'danger')
+                xBtn:SetSize(20, 20)
+                xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
+                xBtn:SetText('×')
+                xBtn:SetScript('OnClick', function()
+                    Statics:RemoveRosterMember(editing.id, m.name)
+                    refreshUI()
+                end)
 
-            local armBtn = makeArmoryButton(mCard, m.name)
-            armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
+                local armBtn = makeArmoryButton(mCard, m.name)
+                armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
 
-            local mName = makeLabel(mCard, 12, true, c.text)
-            mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -7)
-            mName:SetPoint('RIGHT', armBtn, 'LEFT', -6, 0)
-            mName:SetJustifyH('LEFT')
-            mName:SetText(coloredName(m.name, m.classFile))
+                local mName = makeLabel(mCard, 12, true, c.text)
+                mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -7)
+                mName:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                mName:SetJustifyH('LEFT')
+                mName:SetText(coloredName(m.name, m.classFile))
 
-            local cls = classLabel(m.classFile)
-            local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
-            local mSub = makeLabel(mCard, 11, false, c.mutedText)
-            mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 10, -24)
-            mSub:SetPoint('RIGHT', armBtn, 'LEFT', -6, 0)
-            mSub:SetJustifyH('LEFT')
-            mSub:SetText(cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored)
+                local cls = classLabel(m.classFile)
+                local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
+                local mSub = makeLabel(mCard, 11, false, c.mutedText)
+                mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -24)
+                mSub:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                mSub:SetJustifyH('LEFT')
+                mSub:SetText(cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored)
             end
         end
-
-        rosterRows = math.ceil(#draft.roster / 2)
     else
         local hintPanel = track(CreateFrame('Frame', nil, scrollChild))
         hintPanel:SetSize(CARD_W, 56)
@@ -1390,11 +1402,11 @@ local function renderAuthor()
         createHint:SetWidth(CARD_W - 24)
         createHint:SetJustifyH('LEFT')
         createHint:SetText(T('Склад статика, черга заявок і кнопка /g-анонсу з\'являться після публікації.'))
-        rightY = rightY - 68
+        inboxPanelH = 56
     end
 
-    local leftEnd = math.abs(leftY) + rosterRows * 50 + 20
-    local rightEnd = math.abs(rightY) + 20
+    local leftEnd = math.abs(leftY) + rosterPanelH + 20
+    local rightEnd = math.abs(rightY) + inboxPanelH + 20
     scrollChild:SetHeight(math.max(leftEnd, rightEnd, 510))
 end
 
