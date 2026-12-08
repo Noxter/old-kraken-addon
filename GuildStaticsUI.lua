@@ -447,7 +447,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode)
     if not previewMode then
         local me = Statics:GetPlayerIdentity()
         local isOwner = (s.rl == me)
-        local btn = makeButton(card, isOwner and 'primary' or nil, { rounded = true })
+        local btn = makeButton(card, (isOwner or s.open) and 'primary' or nil, { rounded = true })
         btn:SetSize(136, 26)
         btn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 7)
         if isOwner then
