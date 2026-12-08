@@ -39,6 +39,8 @@ local lateTail = 0
 local lateCount = 0
 local lateSeq = 0
 local lateTimer = false
+local readyFixes = {}
+local readyFixCount = 0
 
 local chatWaits = {} -- full item payload -> { [message ID] = timestamp }
 local chatWaitIds = {} -- full item payload -> item ID
@@ -562,31 +564,39 @@ end
 
 local function fixShown()
     lateTimer = false
-    if not isEnabled() or lateCount == 0 then return end
-    purgeExpiredLate(now())
-    if lateCount == 0 then return end
+    if not isEnabled() or (lateCount == 0 and readyFixCount == 0) then return end
     local donePayloads = {}
     local doneSet = {}
-    for cacheKey in pairs(lateItems) do
-        local pendingKey = lateItemIds[cacheKey]
-        local kind, data = cacheKey:match('^([^:]+):(.*)$')
-        local id = pendingKey and tonumber(pendingKey:match(':(%d+)$'))
-        local f7 = nil
-        if kind == 'item' then
-            local _, parsedF7 = parseItemPayload(data)
-            f7 = parsedF7
-        end
-        local name = cache[cacheKey] or (id and resolveByKind(kind, id, data, f7, cacheKey, pendingKey, true))
-        if name then
-            cachePut(cacheKey, name)
-            donePayloads[#donePayloads + 1] = cacheKey
+    if readyFixCount > 0 then
+        for cacheKey in pairs(readyFixes) do
             doneSet[cacheKey] = true
         end
+        readyFixes = {}
+        readyFixCount = 0
     end
-    for _, cacheKey in ipairs(donePayloads) do
-        clearLate(cacheKey)
+    if lateCount > 0 then
+        purgeExpiredLate(now())
+        for cacheKey in pairs(lateItems) do
+            local pendingKey = lateItemIds[cacheKey]
+            local kind, data = cacheKey:match('^([^:]+):(.*)$')
+            local id = pendingKey and tonumber(pendingKey:match(':(%d+)$'))
+            local f7 = nil
+            if kind == 'item' then
+                local _, parsedF7 = parseItemPayload(data)
+                f7 = parsedF7
+            end
+            local name = cache[cacheKey] or (id and resolveByKind(kind, id, data, f7, cacheKey, pendingKey, true))
+            if name then
+                cachePut(cacheKey, name)
+                donePayloads[#donePayloads + 1] = cacheKey
+                doneSet[cacheKey] = true
+            end
+        end
+        for _, cacheKey in ipairs(donePayloads) do
+            clearLate(cacheKey)
+        end
     end
-    if #donePayloads == 0 then return end
+    if next(doneSet) == nil then return end
 
     local function has(entryOrMsg)
         local msg = type(entryOrMsg) == 'table' and entryOrMsg.message or entryOrMsg
@@ -625,11 +635,12 @@ local function fixShown()
     transformEllesmereWindows(has, fix)
 end
 
-local function scheduleFix()
-    if lateTimer or lateCount == 0 then return end
+local function scheduleFix(delay)
+    if lateTimer or (lateCount == 0 and readyFixCount == 0) then return end
     if type(C_Timer) ~= 'table' or type(C_Timer.After) ~= 'function' then return end
     lateTimer = true
-    C_Timer.After(0.25, fixShown)
+    local wait = delay ~= nil and delay or (readyFixCount > 0 and 0 or 0.25)
+    C_Timer.After(wait, fixShown)
 end
 
 local function removeChatWaitData(data)
@@ -784,12 +795,52 @@ local function chattynatorMayBeActive()
     return not ok or loaded
 end
 
+local function ellesmereMayBeActive()
+    if EllesmereUIChat ~= nil then return true end
+    local ok, loaded = isAddonLoaded('EllesmereUIChat')
+    return ok and loaded
+end
+
+local function hasSecretArg(...)
+    if type(issecretvalue) ~= 'function' then return false end
+    local n = select('#', ...)
+    for i = 1, n do
+        local v = select(i, ...)
+        if v ~= nil then
+            local ok, secret = pcall(issecretvalue, v)
+            if not ok or secret then return true end
+        end
+    end
+    return false
+end
+
+local function queueReadyFixes(message)
+    for linkKind, linkData in message:gmatch('|H(%a+):([^|]*)|h') do
+        if SUPPORTED_KINDS[linkKind] then
+            local cacheKey = linkKind .. ':' .. linkData
+            if not readyFixes[cacheKey] then
+                if readyFixCount >= MAX_LATE then return end
+                readyFixes[cacheKey] = true
+                readyFixCount = readyFixCount + 1
+            end
+        end
+    end
+end
+
 local function filterChat(chatFrame, event, message, ...)
     if not isEnabled() then clearChatWaits(); return false end
     if not isAccessibleString(message) or not hasSupportedLink(message) then return false end
     if chattynatorMayBeActive() then return false end
+    if hasSecretArg(...) then return false end
     local localized = Module:LocalizeMessage(message)
-    if localized then return false, localized, ... end
+    if localized then
+        if ellesmereMayBeActive() and type(C_Timer) == 'table' and type(C_Timer.After) == 'function' then
+            queueReadyFixes(message)
+            scheduleFix(0)
+            return false
+        end
+        return false, localized, ...
+    end
     return false
 end
 
