@@ -652,6 +652,24 @@ local function renderAuthor()
     local editing = selectedStaticId and Statics:GetStatic(selectedStaticId) or nil
     local me = Statics:GetPlayerIdentity() or ''
 
+    local rlRole = 'D'
+    if OldKraken.GroupFinder and type(OldKraken.GroupFinder.PreferredRole) == 'function' then
+        local pref = OldKraken.GroupFinder:PreferredRole()
+        if pref == 'tank' then
+            rlRole = 'T'
+        elseif pref == 'healer' then
+            rlRole = 'H'
+        end
+    end
+    local rlClassFile
+    if type(UnitClass) == 'function' then
+        local _, cls = UnitClass('player')
+        rlClassFile = cls
+    end
+    if not rlClassFile or rlClassFile == '' then
+        rlClassFile = 'WARRIOR'
+    end
+
     local draft = editing and {
         id = editing.id,
         name = editing.name,
@@ -679,10 +697,12 @@ local function renderAuthor()
         open = true,
         needs = { T = 1, H = 2, D = 5 },
         desc = '',
-        roster = {},
+        roster = me ~= '' and { { name = me, classFile = rlClassFile, role = rlRole } } or {},
     }
     if editing then
         for _, d in ipairs(editing.days or {}) do draft.days[#draft.days + 1] = d end
+    elseif #draft.roster > 0 and (draft.needs[rlRole] or 0) > 0 then
+        draft.needs[rlRole] = draft.needs[rlRole] - 1
     end
 
     local dirty = not editing
@@ -739,7 +759,7 @@ local function renderAuthor()
 
     local rosterCntRef
     local function updateRosterHeader()
-        if rosterCntRef and editing then
+        if rosterCntRef then
             rosterCntRef:SetText(string.format('%d / %d', #draft.roster, tonumber(draft.size) or 20))
         end
     end
@@ -1346,69 +1366,6 @@ local function renderAuthor()
                 end
             end
         end
-
-        -- Roster section below form (left column, framed container + 2-column member cards)
-        local rosterRows = math.ceil(#draft.roster / 2)
-        rosterPanelH = 44 + (rosterRows == 0 and 40 or (rosterRows * 50))
-        local rosterPanel = track(CreateFrame('Frame', nil, scrollChild))
-        rosterPanel:SetSize(leftW, rosterPanelH)
-        rosterPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-        UIStyle.Panel(rosterPanel, 0, 0, leftW, rosterPanelH)
-
-        local rosterHdr = makeLabel(rosterPanel, 14, true, c.brandGold)
-        rosterHdr:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -10)
-        rosterHdr:SetText(T('Склад статика'))
-
-        local rosterCnt = makeLabel(rosterPanel, 12, true, c.text)
-        rosterCnt:SetPoint('TOPRIGHT', rosterPanel, 'TOPRIGHT', -12, -11)
-        rosterCntRef = rosterCnt
-        updateRosterHeader()
-
-        local rosterLine = makeDivider(rosterPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.35 })
-        rosterLine:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -32)
-
-        if #draft.roster == 0 then
-            local noRoster = makeLabel(rosterPanel, 12, false, c.mutedText)
-            noRoster:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -44)
-            noRoster:SetWidth(leftW - 24)
-            noRoster:SetJustifyH('LEFT')
-            noRoster:SetText(T('Поки немає учасників у складі. Прийміть заявки праворуч.'))
-        else
-            for idx, m in ipairs(draft.roster) do
-                local col = (idx - 1) % 2
-                local row = math.floor((idx - 1) / 2)
-                local mCard = CreateFrame('Frame', nil, rosterPanel)
-                mCard:SetSize(202, 44)
-                mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12 + col * 210, -40 - row * 50)
-                UIStyle.Panel(mCard, 0, 0, 202, 44)
-
-                local xBtn = makeButton(mCard, 'danger')
-                xBtn:SetSize(20, 20)
-                xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
-                xBtn:SetText('×')
-                xBtn:SetScript('OnClick', function()
-                    Statics:RemoveRosterMember(editing.id, m.name)
-                    refreshUI()
-                end)
-
-                local armBtn = makeArmoryButton(mCard, m.name)
-                armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
-
-                local mName = makeLabel(mCard, 12, true, c.text)
-                mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -7)
-                mName:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
-                mName:SetJustifyH('LEFT')
-                mName:SetText(coloredName(m.name, m.classFile))
-
-                local cls = classLabel(m.classFile)
-                local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
-                local mSub = makeLabel(mCard, 11, false, c.mutedText)
-                mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -24)
-                mSub:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
-                mSub:SetJustifyH('LEFT')
-                mSub:SetText(cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored)
-            end
-        end
     else
         local hintPanel = track(CreateFrame('Frame', nil, scrollChild))
         hintPanel:SetSize(CARD_W, 56)
@@ -1423,9 +1380,144 @@ local function renderAuthor()
         inboxPanelH = 56
     end
 
-    local leftEnd = math.abs(leftY) + rosterPanelH + 20
-    local rightEnd = math.abs(rightY) + inboxPanelH + 20
-    scrollChild:SetHeight(math.max(leftEnd, rightEnd, 510))
+    -- Roster section below form (left column, framed container + 2-column member cards)
+    local NEXT_ROLE = { T = 'H', H = 'D', D = 'T' }
+    local rosterPanel = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
+    rosterPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
+
+    local rosterHdr = makeLabel(rosterPanel, 14, true, c.brandGold)
+    rosterHdr:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -10)
+    rosterHdr:SetText(T('Склад статика'))
+
+    local rosterCnt = makeLabel(rosterPanel, 12, true, c.text)
+    rosterCnt:SetPoint('TOPRIGHT', rosterPanel, 'TOPRIGHT', -12, -11)
+    rosterCntRef = rosterCnt
+
+    local rosterLine = makeDivider(rosterPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.35 })
+    rosterLine:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -32)
+
+    local function updateScrollHeight()
+        local leftEnd = math.abs(leftY) + rosterPanelH + 20
+        local rightEnd = math.abs(rightY) + inboxPanelH + 20
+        scrollChild:SetHeight(math.max(leftEnd, rightEnd, 510))
+    end
+
+    local rosterBodyItems = {}
+    local function rebuildRosterCards()
+        for _, item in ipairs(rosterBodyItems) do
+            if item.Hide then item:Hide() end
+            if item.SetParent then item:SetParent(nil) end
+        end
+        rosterBodyItems = {}
+
+        local rosterRows = math.ceil(#draft.roster / 2)
+        rosterPanelH = 44 + (rosterRows == 0 and 40 or (rosterRows * 50))
+        rosterPanel:SetSize(leftW, rosterPanelH)
+        updateRosterHeader()
+
+        if #draft.roster == 0 then
+            local noRoster = makeLabel(rosterPanel, 12, false, c.mutedText)
+            noRoster:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -44)
+            noRoster:SetWidth(leftW - 24)
+            noRoster:SetJustifyH('LEFT')
+            noRoster:SetText(editing and T('Поки немає учасників у складі. Прийміть заявки праворуч.')
+                or T('Поки немає учасників у складі.'))
+            rosterBodyItems[#rosterBodyItems + 1] = noRoster
+        else
+            for idx, m in ipairs(draft.roster) do
+                local col = (idx - 1) % 2
+                local row = math.floor((idx - 1) / 2)
+                local mCard = CreateFrame('Frame', nil, rosterPanel)
+                mCard:SetSize(202, 44)
+                mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12 + col * 210, -40 - row * 50)
+                UIStyle.Panel(mCard, 0, 0, 202, 44)
+                rosterBodyItems[#rosterBodyItems + 1] = mCard
+
+                local xBtn = makeButton(mCard, 'danger')
+                xBtn:SetSize(20, 20)
+                xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
+                xBtn:SetText('×')
+                xBtn:SetScript('OnClick', function()
+                    if editing then
+                        Statics:RemoveRosterMember(editing.id, m.name)
+                        refreshUI()
+                    else
+                        local removedRole = m.role
+                        table.remove(draft.roster, idx)
+                        if removedRole and draft.needs[removedRole] ~= nil then
+                            local otherSum = 0
+                            for _, k in ipairs({ 'T', 'H', 'D' }) do
+                                if k ~= removedRole then otherSum = otherSum + (tonumber(draft.needs[k]) or 0) end
+                            end
+                            local maxForThis = math.max(0, maxNeedsBudget() - otherSum)
+                            draft.needs[removedRole] = math.min(maxForThis, (tonumber(draft.needs[removedRole]) or 0) + 1)
+                            if roleSyncers[removedRole] then roleSyncers[removedRole]() end
+                        end
+                        updateNeedsLabel()
+                        rebuildRosterCards()
+                        refreshPreview()
+                    end
+                end)
+
+                local armBtn = makeArmoryButton(mCard, m.name)
+                armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
+
+                local mName = makeLabel(mCard, 12, true, c.text)
+                mName:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -7)
+                mName:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                mName:SetJustifyH('LEFT')
+                mName:SetText(coloredName(m.name, m.classFile))
+
+                local cls = classLabel(m.classFile)
+                local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
+                local subText = cls ~= '' and (cls .. ' · ' .. roleColored) or roleColored
+                if m.name == me then
+                    local roleBtn = CreateFrame('Button', nil, mCard)
+                    roleBtn:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -22)
+                    roleBtn:SetPoint('BOTTOMRIGHT', armBtn, 'BOTTOMLEFT', -4, 4)
+                    roleBtn:SetText(T(ROLE_LABELS[m.role] or 'ДД'))
+                    local mSub = makeLabel(roleBtn, 11, false, c.mutedText)
+                    mSub:SetAllPoints(roleBtn)
+                    mSub:SetJustifyH('LEFT')
+                    mSub:SetText(subText)
+                    roleBtn:SetScript('OnEnter', function(self)
+                        if not GameTooltip then return end
+                        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                        GameTooltip:SetText(T('Змінити роль'))
+                        GameTooltip:AddLine(T('Натисніть, щоб перемкнути роль: Танк → Хіл → ДД'), 0.75, 0.82, 0.9, true)
+                        GameTooltip:Show()
+                    end)
+                    roleBtn:SetScript('OnLeave', function()
+                        if GameTooltip then GameTooltip:Hide() end
+                    end)
+                    roleBtn:SetScript('OnClick', function()
+                        local oldRole = m.role or 'D'
+                        local newRole = NEXT_ROLE[oldRole] or 'T'
+                        m.role = newRole
+                        if draft.needs[oldRole] ~= nil then
+                            draft.needs[oldRole] = (tonumber(draft.needs[oldRole]) or 0) + 1
+                        end
+                        if draft.needs[newRole] ~= nil then
+                            draft.needs[newRole] = math.max(0, (tonumber(draft.needs[newRole]) or 0) - 1)
+                        end
+                        clampNeedsToSize()
+                        markDirty()
+                        rebuildRosterCards()
+                    end)
+                else
+                    local mSub = makeLabel(mCard, 11, false, c.mutedText)
+                    mSub:SetPoint('TOPLEFT', mCard, 'TOPLEFT', 8, -24)
+                    mSub:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                    mSub:SetJustifyH('LEFT')
+                    mSub:SetText(subText)
+                end
+            end
+        end
+
+        updateScrollHeight()
+    end
+
+    rebuildRosterCards()
 end
 
 local function renderDetails()
