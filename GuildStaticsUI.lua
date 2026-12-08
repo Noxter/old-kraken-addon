@@ -1788,6 +1788,16 @@ local function createPage(parent)
     if UIStyle.ScrollBar then
         UIStyle.ScrollBar(scroll)
     end
+    if scroll.EnableMouseWheel then scroll:EnableMouseWheel(true) end
+    local origScrollWheel = type(scroll.GetScript) == 'function' and scroll:GetScript('OnMouseWheel')
+    scroll:SetScript('OnMouseWheel', function(self, delta)
+        if OldKraken.UIHub and OldKraken.UIHub.HandleScaleWheel and OldKraken.UIHub:HandleScaleWheel(delta) then return end
+        if type(origScrollWheel) == 'function' then
+            origScrollWheel(self, delta)
+        elseif type(ScrollFrameTemplate_OnMouseWheel) == 'function' then
+            ScrollFrameTemplate_OnMouseWheel(self, delta)
+        end
+    end)
 
     scrollChild = CreateFrame('Frame', nil, scroll)
     scrollChild:SetWidth(CONTENT_W)
