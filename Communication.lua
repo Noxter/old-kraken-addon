@@ -113,7 +113,7 @@ local function Decode(payload)
     return (payload:gsub("%x%x", HEX_DEC))
 end
 
-local VALID_TYPES = { ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
+local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
     UPDATE = true, QUERY = true, SYNC = true, BUMP = true,
     CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true, CEVMETA = true,
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,

@@ -21,6 +21,7 @@ local EMBEDDED_ROWS_PER_PAGE=6
 local active,identity,profile,scope,own,observed,intents=false,nil,nil,nil,{}, {}, {}
 local dirty,relayDirty,relaySeen,sequence,nextSync,lastQueries,nextDisplay={}, {}, {},0,0,{},0
 local requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
+local deletionDirty={}
 local nextRelaySweep=0
 local lastSnapshotQuery=-60
 local RELAY_LIMIT,RELAY_TTL=1000,2592000
@@ -215,6 +216,16 @@ local function displayStatus(o)
     if (o.status=='open' or o.status=='assigned') and o.deadline<GetServerTime() then return 'expired' end
     return o.status
 end
+local function discardOrder(k, owner, id, created, broadcast)
+    if not scope or not nameOK(owner) or not idOK(id) or not int(created,GetServerTime()-2592000,GetServerTime()+600) or k~=key(owner,id) then return false end
+    scope.orderDeletes[k]={owner=owner,id=id,created=created}
+    own[k],observed[k],intents[k],dirty[k],relayDirty[k],relaySeen[k]=nil,nil,nil,nil,nil,nil
+    requestDirty[k],paymentDirty[k],scope.orderRelays[k]=nil,nil,nil
+    scope.orderDeliveryTallies[identity][k]=nil
+    if broadcast and owner==identity then deletionDirty[k]=true end
+    persist(); changed()
+    return true
+end
 local function canCraft(o)
     if not OldKraken.Workshop or not OldKraken.Workshop:HasProfession(o.profession) then return false,false end
     if (o.itemID or 0)>0 or (o.recipeID or 0)>0 then
@@ -255,17 +266,22 @@ local function connect()
     if type(db.workshop.guilds)~='table' then db.workshop.guilds={} end
     if type(db.workshop.guilds[guildKey])~='table' then db.workshop.guilds[guildKey]={} end
     scope=db.workshop.guilds[guildKey]
-    for _,field in ipairs({'orderOwners','orderObserved','orderIntents','orderSequences','orderRelays','orderDeliveryTallies','orderActionRelays','orderPaymentRelays','orderResults','orderResultRelays','orderDrafts'}) do if type(scope[field])~='table' then scope[field]={} end end
+    for _,field in ipairs({'orderOwners','orderObserved','orderIntents','orderSequences','orderRelays','orderDeliveryTallies','orderActionRelays','orderPaymentRelays','orderResults','orderResultRelays','orderDrafts','orderDeletes'}) do if type(scope[field])~='table' then scope[field]={} end end
     scope.orderActionRelays={}; scope.orderPaymentRelays={}
     if type(scope.orderDeliveryTallies[name])~='table' then scope.orderDeliveryTallies[name]={} end
     active,identity,profile=true,name,guildKey
     own,observed,intents,dirty,relayDirty,relaySeen={}, {}, {}, {}, {}, {}
     requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
+    deletionDirty={}
+    for k,mark in pairs(scope.orderDeletes) do
+        if type(mark)~='table' or not nameOK(mark.owner) or not idOK(mark.id) or not int(mark.created,GetServerTime()-2592000,GetServerTime()+600) or k~=key(mark.owner,mark.id) then scope.orderDeletes[k]=nil
+        elseif mark.owner==identity then deletionDirty[k]=true end
+    end
     local function loadOrders(source,target,requireOwner)
         if type(source)~='table' then return end
         for k,o in pairs(source) do
             if size(target)>=100 then break end
-            if type(o)=='table' and type(o.candidates)=='table' and type(o.acks)=='table' and nameOK(o.owner) and (not requireOwner or o.owner==identity) then
+            if not scope.orderDeletes[k] and type(o)=='table' and type(o.candidates)=='table' and type(o.acks)=='table' and nameOK(o.owner) and (not requireOwner or o.owner==identity) then
                 local ok,payload=pcall(encode,o); local valid=ok and decode(payload,o.owner)
                 if valid and k==key(valid.owner,valid.id) then
                     if not requireOwner then
@@ -280,7 +296,7 @@ local function connect()
     loadOrders(scope.orderOwners[name],own,true); loadOrders(scope.orderObserved,observed,false)
     for k,payload in pairs(scope.orderRelays) do
         local o=type(payload)=='string' and #payload<=2560 and decode(payload,nil,true)
-        if not o or o.owner==identity or k~=key(o.owner,o.id) then scope.orderRelays[k]=nil end
+        if not o or o.owner==identity or k~=key(o.owner,o.id) or scope.orderDeletes[k] then scope.orderRelays[k]=nil end
     end
     local stored=scope.orderIntents[name]
     if type(stored)=='table' then for k,v in pairs(stored) do
@@ -467,6 +483,8 @@ local function receiveOrder(sender,payload,isRelay)
     if not active or not nameOK(sender) or sender==identity or type(payload)~='string' or #payload>2560 then return end
     local o=decode(payload,sender,isRelay); if not o or o.owner==identity or (isRelay and sender==o.owner) then return end
     local k=key(o.owner,o.id); local previous=observed[k]
+    if scope.orderDeletes[k] then return end
+    if isRelay and (o.status=='done' or o.status=='cancelled' or o.status=='deleted') then return end
     if previous and not sameOrder(previous,o) then
         if isRelay or not previous.relayed then return end
         local direct=scope.orderRelays[k] and decode(scope.orderRelays[k],nil,true)
@@ -481,6 +499,9 @@ local function receiveOrder(sender,payload,isRelay)
         if o.rev<ownerRev then return end
         if previous and not previous.relayed and previous.rev==o.rev and encode(previous)~=encode(o) then return end
         o.ownerRev=o.rev
+    end
+    if not isRelay and (o.status=='done' or o.status=='cancelled' or o.status=='deleted') then
+        discardOrder(k,o.owner,o.id,o.created,false); return
     end
     if not previous and size(observed)>=100 then return end
     suppressRelay(k,sender,o,isRelay)
@@ -509,6 +530,16 @@ local function receiveOrder(sender,payload,isRelay)
 end
 comm:RegisterHandler('WORDER',function(sender,_,payload) receiveOrder(sender,payload,false) end)
 comm:RegisterHandler('WORELAY',function(sender,_,payload) receiveOrder(sender,payload,true) end)
+comm:RegisterHandler('WODEL',function(sender,_,payload)
+    if not active or not nameOK(sender) or sender==identity then return end
+    local f=codec._unpackFields(payload,3)
+    if not f or #f~=3 or f[1]~=sender then return end
+    local created=tonumber(f[3])
+    if not idOK(f[2]) or not int(created,GetServerTime()-2592000,GetServerTime()+600) then return end
+    local k=key(sender,f[2]); local prior=observed[k]
+    if prior and prior.created~=created then return end
+    discardOrder(k,sender,f[2],created,false)
+end)
 local function resultPayload(entry)
     return codec._pack({entry.owner,entry.id,entry.actor,entry.action,string.format('%.0f',entry.version),entry.assignment,entry.result,entry.rev})
 end
@@ -641,6 +672,7 @@ comm:RegisterHandler('WOQUERY',function(sender,_,payload)
     if now-lastSnapshotQuery>=30 then
         lastSnapshotQuery=now
         for k in pairs(own) do dirty[k]=true end
+        for k,mark in pairs(scope.orderDeletes) do if mark.owner==identity then deletionDirty[k]=true end end
         for k in pairs(scope.orderRelays) do relayDirty[k]=true; relaySeen[k]=nil end
     end
     for k,entry in pairs(scope.orderResults) do if entry.owner==identity and entry.actor==sender then resultDirty[k]=true end end
@@ -684,6 +716,14 @@ local function pumpRelay(scheduled,entries,kind,validation,encodeEntry)
 end
 local function runOrdersTick()
     connect(); if not active then return end
+    for k,o in pairs(own) do
+        local s=displayStatus(o)
+        if s=='expired' or s=='cancelled' or s=='done' or s=='deleted' then discardOrder(k,o.owner,o.id,o.created,true) end
+    end
+    for k,o in pairs(observed) do
+        if not o.relayed and displayStatus(o)=='expired' then discardOrder(k,o.owner,o.id,o.created,false) end
+    end
+    for k,mark in pairs(scope.orderDeletes) do if mark.created<GetServerTime()-2592000 then scope.orderDeletes[k]=nil; deletionDirty[k]=nil end end
     local now=GetTime(); if now>=nextSync then
         if comm:SendProtocol('WOQUERY','') then nextSync=now+180 end
         for k in pairs(intents) do requestDirty[k]=true end
@@ -727,6 +767,11 @@ local function runOrdersTick()
         elseif comm:SendProtocol('WOPAY',codec._pack({o.owner,o.id,o.assignment or 0,tally.money})) then paymentDirty[paymentKey]=nil end
     end
     local k=next(dirty); if k and #comm.queue<=8 then local o=own[k]; if not o or comm:SendProtocol('WORDER',encode(o)) then dirty[k]=nil end end
+    local deletedKey=next(deletionDirty)
+    if deletedKey and #comm.queue<=8 then
+        local mark=scope.orderDeletes[deletedKey]
+        if not mark or comm:SendProtocol('WODEL',codec._pack({mark.owner,mark.id,mark.created})) then deletionDirty[deletedKey]=nil end
+    end
     local relayKey=next(relayDirty)
     if relayKey and #comm.queue<=8 then
         local payload=scope.orderRelays[relayKey]
@@ -905,7 +950,8 @@ refresh=function()
         local isMine=o.owner==identity
         local isWork=o.worker==identity or o.candidates[identity]
         local available=view=='available' and isAvail
-        if o.status~='deleted' and not seen[k] then
+        local activeStatus=status~='expired' and status~='cancelled' and status~='done'
+        if o.status~='deleted' and (statusFilter~='all' or activeStatus) and not seen[k] then
             seen[k]=true
             viewCounts.all=viewCounts.all+1
             if isAvail then viewCounts.available=viewCounts.available+1 end
@@ -1190,11 +1236,11 @@ local function createWindow(parent)
     else
         dropdown(f,'OldKrakenOrdersView',embedded and 10 or 18,embedded and -103 or y(-42),embedded and 158 or 190,{'all','available','mine','work'},views,function() return view end,function(v) view=v; offset=0; refresh() end,{rounded=true})
     end
-    local statusLabels={all=T('Усі стани'),open=T('Шукає майстра'),assigned=T('У роботі'),delivered=T('Передано'),done=T('Виконано'),cancelled=T('Скасовано'),expired=T('Термін минув')}
+    local statusLabels={all=T('Активні замовлення'),open=T('Шукає майстра'),assigned=T('У роботі'),delivered=T('Передано')}
     local professionLabels={[0]=T('Усі професії')}; local filterIDs={0}
     for _,id in ipairs(professionIDs) do professionLabels[id]=professionNames[id]; filterIDs[#filterIDs+1]=id end
     dropdown(f,'OldKrakenOrdersFilterProfession',embedded and 458 or 675,embedded and -136 or y(-42),embedded and 212 or 185,filterIDs,professionLabels,function() return professionFilter end,function(v) professionFilter=v; offset=0; refresh() end,{rounded=true})
-    dropdown(f,'OldKrakenOrdersStatus',embedded and 678 or 500,embedded and -136 or y(-42),embedded and 212 or 165,{'all','open','assigned','delivered','done','cancelled','expired'},statusLabels,function() return statusFilter end,function(v) statusFilter=v; offset=0; refresh() end,{rounded=true})
+    dropdown(f,'OldKrakenOrdersStatus',embedded and 678 or 500,embedded and -136 or y(-42),embedded and 212 or 165,{'all','open','assigned','delivered'},statusLabels,function() return statusFilter end,function(v) statusFilter=v; offset=0; refresh() end,{rounded=true})
     if embedded and OldKraken.UIStyle.Chip then
         f.alerts = OldKraken.UIStyle.Chip(f, T('Нові: увімк.'), {dot = 'success', width = 126, height = 26, fontSize = 11, rounded = true})
         f.alerts:SetPoint('TOPLEFT', f, 'TOPLEFT', 658, -103)

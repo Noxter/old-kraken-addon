@@ -1004,12 +1004,12 @@ def test_workshop_orders_worelay_suppression():
     worder_v1 = owner.globals().worder_v1
     assert worder_v1
 
-    # Cancel order on owner to produce rev=2
+    # Update an active order to produce rev=2 for relay suppression.
     owner.execute('''
         outgoing = {}
-        OldKraken.WorkshopOrders:Show(orderKey)
-        local b = OldKrakenWorkshopOrdersFrame.cancel
-        b.scripts.OnClick(b)
+        local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']
+        s.orderOwners['Alice Mon'][orderKey].rev=2
+        handlers.WOQUERY('Tester Mon','GUILD','')
     ''')
     tick(owner)
     owner.execute('''
@@ -1093,9 +1093,8 @@ def test_workshop_orders_worelay_suppression():
     a3_v1 = alice3.globals().a3_v1
     alice3.execute('''
         outgoing = {}
-        OldKraken.WorkshopOrders:Show(orderKey)
-        local b = OldKrakenWorkshopOrdersFrame.cancel
-        b.scripts.OnClick(b)
+        OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderOwners['AliceThree Mon'][orderKey].rev=2
+        handlers.WOQUERY('Tester Mon','GUILD','')
     ''')
     tick(alice3)
     alice3.execute("for _, p in ipairs(outgoing) do if p[1] == 'WORDER' then a3_v2 = p[2] end end")
@@ -1134,9 +1133,8 @@ def test_workshop_orders_worelay_suppression():
     a2_v1 = alice2.globals().a2_v1
     alice2.execute('''
         outgoing = {}
-        OldKraken.WorkshopOrders:Show(orderKey)
-        local b = OldKrakenWorkshopOrdersFrame.cancel
-        b.scripts.OnClick(b)
+        OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderOwners['AliceTwo Mon'][orderKey].rev=2
+        handlers.WOQUERY('Tester Mon','GUILD','')
     ''')
     tick(alice2)
     alice2.execute('''
@@ -1153,7 +1151,7 @@ def test_workshop_orders_worelay_suppression():
         local s = OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderObserved
         local updated = false
         for _, o in pairs(s) do
-            if o.owner == 'AliceTwo Mon' and o.status == 'cancelled' and o.rev == 2 then updated = true end
+            if o.owner == 'AliceTwo Mon' and o.status == 'open' and o.rev == 2 then updated = true end
         end
         assert(updated, 'newer WORELAY must still update observed')
     ''')

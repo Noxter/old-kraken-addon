@@ -190,7 +190,7 @@ def test_orders():
     alice.execute("assert(order.status=='delivered', 'status before finish: '..order.status); OldKraken.WorkshopOrders:Show(orderKey); local b=OldKrakenWorkshopOrdersFrame.finish; b.scripts.OnClick(b); assert(order.status=='done', 'status after finish: '..order.status)")
     tick(alice); flush(alice, bob)
     bob.execute('''
-        local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(s.orderObserved[orderKey].status=='done')
+        local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(not s.orderObserved[orderKey] and s.orderDeletes[orderKey])
         s.recipes['Bob Mon'][456]={recipe=456,item=0,profession=171,seen=now,name='Test',product=''}
         assert(OldKraken.WorkshopRecipes:Knows(987,456)); assert(#OldKraken.WorkshopRecipes:FindMasters(987,456)==1)
     ''')
@@ -203,12 +203,6 @@ def test_orders():
     bob.execute("OldKraken.WorkshopOrders:Show(); selectOption(OldKrakenOrdersView,'all'); click('Запропонувати допомогу')")
     tick(bob); flush(bob, alice); tick(alice); flush(alice, bob)
     alice.execute("OldKraken.WorkshopOrders:Show(orderKey); local b=OldKrakenWorkshopOrdersFrame.candidates[1].choose; b.scripts.OnClick(b); assert(order.status=='assigned'); now=now+86401")
-    alice.execute('''
-        OldKraken.WorkshopOrders:Show(orderKey); local f=OldKrakenWorkshopOrdersFrame
-        assert(f.reopen:IsShown()); assert(f.details.text:find('прострочено'))
-        f.reopen.scripts.OnClick(f.reopen); assert(order.status=='assigned')
-        popup.callback(); assert(order.status=='open' and order.worker==nil and next(order.candidates)==nil and order.deadline==now+86400)
-    ''')
     tick(alice); flush(alice, bob)
     alice.execute('''
         saved=OldKraken.DB; OldKraken={DB=saved,UIStyle={Button=function() end,Window=function() end,Dropdown=function() end,Input=function() end}}
@@ -222,7 +216,7 @@ def test_orders():
     alice.execute('''
         for _,f in ipairs(frames) do if f.events.PLAYER_LOGIN then f.scripts.OnEvent(f,'PLAYER_LOGIN') end end
         local restored=OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderOwners['Alice Mon'][orderKey]
-        assert(restored and restored.status=='open' and restored.deadline==now+86400)
+        assert(not restored and OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderDeletes[orderKey])
     ''')
 
 
@@ -364,29 +358,55 @@ def test_order_relay_and_owner_authority():
         assert(o.rev==2 and not o.relayed and o.candidates['Carol Mon'])
         assert(not s.orderIntents['Carol Mon'][orderKey] and s.orderRelays[orderKey])
     ''')
-    # A previously observed terminal state can be recovered while the owner is offline.
+    # Cancellation removes the full record and sends an owner-authenticated marker.
     alice.execute("OldKraken.WorkshopOrders:Show(orderKey); local b=OldKrakenWorkshopOrdersFrame.cancel; b.scripts.OnClick(b); assert(order.status=='cancelled')")
     tick(alice); flush(alice, bob)
-    bob.execute("assert(OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderObserved[orderKey].status=='cancelled')")
-    dave.execute("clock=clock+40; OldKraken.Communication:SendProtocol('WOQUERY','')")
-    bob.execute('clock=clock+40')
-    flush(dave,bob); tick(bob); flush(bob,dave)
-    dave.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; local o; for _,v in pairs(s.orderObserved) do o=v end; assert(o and o.status=='cancelled' and o.relayed)")
-    alice.execute('''
-        OldKraken.WorkshopOrders:Show(orderKey)
-        local card; for _,row in ipairs(OldKrakenWorkshopOrdersFrame.orderRows) do if row.entryKey==orderKey then card=row end end
-        assert(card and card.delete:IsShown()); card.delete.scripts.OnClick(card.delete)
-        assert(order.status=='cancelled'); popup.callback()
-        assert(order.status=='deleted' and not card:IsShown())
-    ''')
-    tick(alice); flush(alice,bob)
-    bob.execute("assert(OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderObserved[orderKey].status=='deleted'); OldKraken.WorkshopOrders:Show(); for _,row in ipairs(OldKrakenWorkshopOrdersFrame.orderRows) do assert(row.entryKey~=orderKey) end")
+    bob.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(not s.orderObserved[orderKey] and s.orderDeletes[orderKey]); OldKraken.WorkshopOrders:Show(); for _,row in ipairs(OldKrakenWorkshopOrdersFrame.orderRows) do assert(row.entryKey~=orderKey) end")
     restart(alice); restart(bob)
-    alice.execute("assert(OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderOwners['Alice Mon'][orderKey].status=='deleted')")
-    bob.execute("assert(OldKraken.DB.workshop.guilds['Realm\\001Guild'].orderObserved[orderKey].status=='deleted')")
-    bob.execute('clock=clock+40'); dave.execute("OldKraken.Communication:SendProtocol('WOQUERY','')")
-    flush(dave,bob); tick(bob); flush(bob,dave)
-    dave.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; local o; for _,v in pairs(s.orderObserved) do o=v end; assert(o and o.status=='deleted')")
+    alice.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(not s.orderOwners['Alice Mon'][orderKey] and s.orderDeletes[orderKey])")
+    bob.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(not s.orderObserved[orderKey] and s.orderDeletes[orderKey])")
+    tick(alice); flush(alice,dave)
+    dave.globals().orderKey=alice.globals().orderKey
+    dave.execute("local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']; assert(not s.orderObserved[orderKey] and s.orderDeletes[orderKey])")
+
+
+def test_active_order_visibility():
+    for is_embedded in (False, True):
+        lua = client('Alice', embedded=is_embedded)
+        tick(lua)
+        lua.execute('''
+            OldKraken.WorkshopOrders:Show()
+            win = embedded and OldKraken.UIHub.pages.workshop.frame.ordersView or OldKrakenWorkshopOrdersFrame
+            local scope=OldKraken.DB.workshop.guilds['Realm\\001Guild']
+            local own=scope.orderOwners['Alice Mon']
+            local function add(k, status, due)
+                own['Alice Mon\\001'..k]={owner='Alice Mon',id=k,rev=1,created=now,deadline=due,profession=171,
+                    item=k,itemID=0,recipeID=0,quantity=1,reward=0,rewardSilver=0,
+                    materials='customer',note='',status=status,candidates={},acks={}}
+            end
+            add('open','open',now+30)
+            add('assigned','assigned',now+60)
+            add('delivered','delivered',now-10)
+            add('expired','open',now-1)
+            add('done','done',now+60)
+            add('cancelled','cancelled',now+60)
+            function hasRow(key)
+                for _,row in ipairs(win.orderRows) do if row:IsShown() and row.entryKey=='Alice Mon\\001'..key then return true end end
+                return false
+            end
+            OldKraken.WorkshopOrders:Show()
+            assert(hasRow('open') and hasRow('assigned') and hasRow('delivered'))
+            assert(not hasRow('expired') and not hasRow('done') and not hasRow('cancelled'))
+            selectOption(OldKrakenOrdersStatus,'open'); assert(hasRow('open') and not hasRow('assigned'))
+            selectOption(OldKrakenOrdersStatus,'all')
+            now=now+31; clock=clock+31
+            for _,fn in ipairs(timers) do fn() end
+            assert(not hasRow('open') and hasRow('assigned') and hasRow('delivered'))
+            for _,id in ipairs({'expired','done','cancelled','open'}) do
+                local k='Alice Mon\\001'..id
+                assert(not own[k] and scope.orderDeletes[k])
+            end
+        ''')
 
 
 def test_embedded_orders():
@@ -745,6 +765,7 @@ def test_owner_online_status_and_whisper():
 
 
 if __name__ == '__main__':
+    test_active_order_visibility()
     test_orders()
     test_relayed_actions_cannot_impersonate_worker()
     test_embedded_orders()
