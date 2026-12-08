@@ -246,7 +246,7 @@ local function showArmoryDialog(charName)
     if url == '' then return end
     if not armoryDialog then
         armoryDialog = CreateFrame('Frame', 'OldKrakenStaticsArmoryFrame', UIParent, 'BasicFrameTemplateWithInset')
-        armoryDialog:SetSize(520, 128)
+        armoryDialog:SetSize(560, 128)
         armoryDialog:SetPoint('CENTER')
         armoryDialog:EnableMouse(true)
         armoryDialog:SetMovable(true)
@@ -259,19 +259,25 @@ local function showArmoryDialog(charName)
         UIStyle.Window(armoryDialog)
         armoryDialog:SetFrameStrata('DIALOG')
         armoryDialog.title = armoryDialog.TitleText or makeLabel(armoryDialog, 14, true, UIStyle.Colors.brandGold)
-        armoryDialog.title:SetText(T('Armory (Ctrl+C для копіювання)'))
 
         local box = CreateFrame('EditBox', nil, armoryDialog, 'InputBoxTemplate')
-        UIStyle.Input(box, { rounded = true })
-        box:SetSize(480, 30)
+        UIStyle.Input(box)
+        box:SetSize(528, 30)
         box:SetPoint('CENTER', armoryDialog, 'CENTER', 0, -6)
         box:SetAutoFocus(true)
         box:SetScript('OnEscapePressed', function() armoryDialog:Hide() end)
         box:SetScript('OnEnterPressed', function() armoryDialog:Hide() end)
+        box:SetScript('OnKeyUp', function(_, key)
+            if key == 'C' and type(IsControlKeyDown) == 'function' and IsControlKeyDown() then
+                armoryDialog:Hide()
+            end
+        end)
         armoryDialog.box = box
     end
+    armoryDialog.title:SetText(string.format(T('Armory — %s (Ctrl+C для копіювання)'), tostring(charName or '')))
     armoryDialog.box:SetText(url)
     armoryDialog:Show()
+    if armoryDialog.box.SetCursorPosition then armoryDialog.box:SetCursorPosition(0) end
     if armoryDialog.box.SetFocus then armoryDialog.box:SetFocus() end
     if armoryDialog.box.HighlightText then armoryDialog.box:HighlightText() end
 end
