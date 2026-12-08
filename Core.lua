@@ -147,7 +147,7 @@ local function slicePill(parent, layer, sublayer, capWidth, insets)
 end
 
 function OldKraken.UIStyle.Window(frame)
-    frame:SetFrameStrata('FULLSCREEN')
+    frame:SetFrameStrata('HIGH')
     frame:SetToplevel(true)
     for _, key in ipairs({'NineSlice', 'Bg', 'Inset', 'TitleBg', 'TopTileStreaks'}) do
         local part = frame[key]

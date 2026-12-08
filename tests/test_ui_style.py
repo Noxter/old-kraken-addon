@@ -97,7 +97,7 @@ assert(colors.actionBlue[3] > colors.actionBlue[1])
 
 local window = CreateFrame()
 style.Window(window)
-assert(window.strata == 'FULLSCREEN' and window.toplevel)
+assert(window.strata == 'HIGH' and window.toplevel)
 assert(window.textures[1].color[1] == colors.window[1])
 assert(window.textures[2].color[1] == colors.header[1])
 assert(window.textures[3].color[1] == colors.brandGold[1])
