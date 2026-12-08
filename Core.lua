@@ -792,6 +792,12 @@ local UIStyle = OldKraken.UIStyle
 
 local function solid(frame, layer, color, alpha)
     local texture = frame:CreateTexture(nil, layer or 'BACKGROUND')
+    if type(texture.SetSnapToPixelGrid) == 'function' then
+        texture:SetSnapToPixelGrid(false)
+    end
+    if type(texture.SetTexelSnappingBias) == 'function' then
+        texture:SetTexelSnappingBias(0)
+    end
     texture:SetColorTexture(color[1], color[2], color[3], alpha or color[4] or 1)
     return texture
 end
