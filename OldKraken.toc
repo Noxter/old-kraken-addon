@@ -29,6 +29,8 @@ WorkshopRecipes.lua
 WorkshopSync.lua
 WorkshopOrders.lua
 WorkshopDeliveries.lua
+GuildStatics.lua
+GuildStaticsUI.lua
 Minimap.lua
 ChatLayoutSwitcher.lua
 WhatsNew.lua

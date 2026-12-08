@@ -7,21 +7,24 @@ lua.execute('OldKraken = {version="0.3.3"}; OldKrakenDB = {schemaVersion=1, rost
 lua.execute(source)
 lua.execute('''
 local db = OldKraken.Database.Initialize()
-assert(db.schemaVersion == 5 and type(db.groupFinder) == 'table' and type(db.workshop) == 'table' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table')
+assert(db.schemaVersion == 6 and type(db.groupFinder) == 'table' and type(db.workshop) == 'table' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table' and type(db.statics) == 'table')
 assert(db.settings.showMinimapButton == true)
 assert(db.roster.keep == 'roster' and db.events.keep == 'event')
 assert(db.settings.roster.search == 'тест')
 OldKrakenDB = {schemaVersion=2, groupFinder={keep="finder"}}
 db = OldKraken.Database.Initialize()
-assert(db.schemaVersion == 5 and db.groupFinder.keep == 'finder' and type(db.workshop) == 'table' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table')
+assert(db.schemaVersion == 6 and db.groupFinder.keep == 'finder' and type(db.workshop) == 'table' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table' and type(db.statics) == 'table')
 OldKrakenDB = {schemaVersion=3, workshop={keep="ws"}}
 db = OldKraken.Database.Initialize()
-assert(db.schemaVersion == 5 and db.workshop.keep == 'ws' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table')
+assert(db.schemaVersion == 6 and db.workshop.keep == 'ws' and type(db.guildChat) == 'table' and type(db.roster.altLinks) == 'table' and type(db.statics) == 'table')
 OldKrakenDB = {schemaVersion=4, guildChat={keep="gc"}, roster={keep="r"}}
 db = OldKraken.Database.Initialize()
-assert(db.schemaVersion == 5 and db.guildChat.keep == 'gc' and db.roster.keep == 'r' and type(db.roster.altLinks) == 'table')
+assert(db.schemaVersion == 6 and db.guildChat.keep == 'gc' and db.roster.keep == 'r' and type(db.roster.altLinks) == 'table' and type(db.statics) == 'table')
+OldKrakenDB = {schemaVersion=5, roster={altLinks={keep="alt"}}}
+db = OldKraken.Database.Initialize()
+assert(db.schemaVersion == 6 and db.roster.altLinks.keep == 'alt' and type(db.statics) == 'table')
 OldKrakenDB = {schemaVersion=99, other='new'}
 db = OldKraken.Database.Initialize()
-assert(db.schemaVersion == 99 and db.other == 'new' and db.groupFinder == nil and db.workshop == nil and db.guildChat == nil)
+assert(db.schemaVersion == 99 and db.other == 'new' and db.groupFinder == nil and db.workshop == nil and db.guildChat == nil and db.statics == nil)
 ''')
 print('Database migration checks passed')

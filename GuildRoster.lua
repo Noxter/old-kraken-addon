@@ -1935,6 +1935,9 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     elseif command == 'events' or command == 'calendar' then
         if OldKraken.GuildEvents then OldKraken.GuildEvents:Show() end
         return
+    elseif command == 'statics' or command == 'static' then
+        if OldKraken.GuildStatics then OldKraken.GuildStatics:Show() end
+        return
     elseif command == 'alerts group' or command == 'alerts request' or command == 'alerts event' or command == 'alerts workshop' then
         if OldKraken.GroupFinder and OldKraken.GroupFinder.PreviewAlert then
             OldKraken.GroupFinder:PreviewAlert(command == 'alerts group' and 'group' or (command == 'alerts event' and 'event' or (command == 'alerts workshop' and 'workshop' or 'request')))

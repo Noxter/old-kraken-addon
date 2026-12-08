@@ -1,0 +1,317 @@
+from pathlib import Path
+from lupa.lua51 import LuaRuntime
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def make_env(player_name='Noxter', server_time=1700000000):
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(f'''
+        local now = {server_time}
+        local sentChat = {{}}
+        local sentAddon = {{}}
+        local rosterOnline = {{ ['Noxter'] = true, ['Лидер'] = true, ['Гравець'] = true }}
+        function GetTime() return now end
+        function GetServerTime() return now end
+        function AdvanceTime(sec) now = now + sec end
+        function GetRealmName() return 'Forever' end
+        function GetGuildInfo(unit) return 'Old Kraken' end
+        function IsInGuild() return true end
+        function UnitName(unit) return {player_name!r}, nil end
+        function GetNormalizedRealmName() return 'Forever' end
+        function GetCVar() return 'Forever' end
+        function SendChatMessage(msg, ch) sentChat[#sentChat + 1] = {{ msg = msg, ch = ch }} end
+        function GetSentChat() return sentChat end
+        function strsplit(sep, str)
+            local out = {{}}
+            local pos = 1
+            while true do
+                local s, e = str:find(sep, pos, true)
+                if not s then out[#out + 1] = str:sub(pos); break end
+                out[#out + 1] = str:sub(pos, s - 1)
+                pos = e + 1
+            end
+            return unpack(out)
+        end
+        function CreateFrame()
+            local f = {{ scripts = {{}} }}
+            function f:RegisterEvent() end
+            function f:SetScript(ev, fn) self.scripts[ev] = fn end
+            function f:Show() end
+            function f:Hide() end
+            return f
+        end
+        C_ChatInfo = {{
+            RegisterAddonMessagePrefix = function() return true end,
+            SendAddonMessage = function(prefix, msg, ch, target)
+                sentAddon[#sentAddon + 1] = {{ prefix = prefix, msg = msg, ch = ch, target = target }}
+                return true
+            end
+        }}
+        function GetSentAddon() return sentAddon end
+        function ClearSentAddon() sentAddon = {{}} end
+        OldKraken = {{
+            version = '0.5.13-alpha.1',
+            name = 'OldKraken',
+            _events = {{}},
+            On = function(self, name, fn)
+                self._events[name] = self._events[name] or {{}}
+                table.insert(self._events[name], fn)
+            end,
+            Fire = function(self, name, ...)
+                for _, fn in ipairs(self._events[name] or {{}}) do fn(...) end
+            end,
+            Print = function() end,
+            PrintError = function() end,
+            Roster = {{
+                members = {{
+                    {{ name = 'Noxter', online = true }},
+                    {{ name = 'Лидер', online = true }},
+                    {{ name = 'Гравець', online = true }},
+                    {{ name = 'Офлайн', online = false }},
+                }}
+            }},
+        }}
+    ''')
+    for fname in ('Database.lua', 'Locale.lua', 'Communication.lua', 'GroupFinder.lua', 'GroupFinderChat.lua', 'GuildStatics.lua'):
+        lua.execute((ROOT / fname).read_text(encoding='utf-8'))
+    lua.execute('''
+        OldKraken.Database.Initialize()
+        OldKraken.Communication.ready = true
+        OldKraken.Communication.presenceGuild = 'Old Kraken'
+        OldKraken.Communication.rosterPresence['Лидер-Forever'] = true
+        OldKraken.Communication.rosterVersions['Лидер-Forever'] = '0.5.13-alpha.1'
+        OldKraken.Communication.rosterPresence['Гравець-Forever'] = true
+        OldKraken.Communication.rosterVersions['Гравець-Forever'] = '0.5.13-alpha.1'
+        OldKraken:Fire('INITIALIZED')
+    ''')
+    return lua
+
+
+def test_armory_slug_and_utf8_lower():
+    lua = make_env()
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local u1 = S:BuildArmoryUrl('Noxter Moon')
+        assert(u1 == 'https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/noxter-moon', u1)
+        local u2 = S:BuildArmoryUrl('Попеляста казка')
+        assert(u2 == 'https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/%D0%BF%D0%BE%D0%BF%D0%B5%D0%BB%D1%8F%D1%81%D1%82%D0%B0-%D0%BA%D0%B0%D0%B7%D0%BA%D0%B0', u2)
+    ''')
+
+
+def test_worst_case_40_member_serialization():
+    lua = make_env()
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local roster = {}
+        for i = 1, 40 do
+            roster[i] = { name = 'ПерсонажІм' .. string.format('%02d', i), classFile = 'DEATHKNIGHT', role = 'D' }
+        end
+        local s = {
+            id = 'st1234567890',
+            name = string.rep('А', 30), -- 60 bytes UTF-8
+            rl = 'Лидер Рейду Довге Імя',
+            size = 40,
+            style = 'hardcore',
+            loot = 'SR + MS>OS Loot Council',
+            days = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' },
+            timeStart = '20:00',
+            timeEnd = '23:30',
+            open = true,
+            needs = { T = 2, H = 6, D = 12 },
+            desc = string.rep('Б', 90), -- 180 bytes UTF-8
+            roster = roster,
+            rev = 99,
+            updatedAt = 1700000123,
+        }
+        local payload = S._encodeStatic(s)
+        assert(payload ~= nil, '40-member static should encode')
+        assert(#payload <= 2560, 'Payload exceeds 2560 B: ' .. tostring(#payload))
+        local decoded = S._decodeStatic(payload)
+        assert(decoded ~= nil and #decoded.roster == 40 and decoded.roster[40].classFile == 'DEATHKNIGHT')
+    ''')
+
+
+def test_whisper_fail_closed_and_self_app_local():
+    lua = make_env(player_name='Noxter')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+
+        -- 1. Self-application must NEVER call SendProtocol / queue addon messages
+        local own, err = S:SaveStatic({
+            name = 'Мій Статик', size = 20, style = 'progress', loot = 'MS > OS',
+            days = { 'Ср', 'Нд' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 1, H = 2, D = 5 }, desc = 'Опис'
+        })
+        assert(own ~= nil, err)
+        comm.queue = {}
+        local ok, appId = S:SubmitApplication(own.id, {
+            applicant = 'МійАльт', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'Твінк'
+        })
+        assert(ok == true and #comm.queue == 0, 'Self-app must be local-only')
+        assert(S:GetPendingInboxCount(own.id) == 1)
+
+        -- 2. STAPP / STRESP cannot be sent if WHISPER is unavailable (unknown version / offline)
+        local okFail, reason = comm:SendProtocol('STAPP', 'payload', 'Невідомий')
+        assert(okFail == false and reason == 'whisper unavailable', tostring(reason))
+
+        -- 3. STAPP / STRESP over GUILD channel must be rejected on receive
+        local called = false
+        local origHandler = comm.handlers['STAPP']
+        comm.handlers['STAPP'] = function() called = true end
+        local hex = ('a'):gsub('.', function(c) return string.format('%02X', c:byte()) end)
+        comm:OnAddonMessage('OLDKRKN', 'GF2^STAPP^1-1^1^1^' .. hex, 'GUILD', 'Гравець')
+        assert(called == false, 'STAPP on GUILD must be rejected')
+        comm.handlers['STAPP'] = origHandler
+
+        -- 4. Offline RL blocks SubmitApplication
+        local remote = S._decodeStatic(S._encodeStatic({
+            id = 'stremote1', name = 'Чужий', rl = 'Офлайн', size = 10, style = 'casual',
+            loot = 'MS > OS', days = { 'Пт' }, timeStart = '21:00', timeEnd = '23:00',
+            open = true, needs = { T = 1, H = 1, D = 2 }, desc = '', roster = {}, rev = 1, updatedAt = 1700000000
+        }))
+        OldKraken.DB.statics.guilds['Forever\001Old Kraken'].items['stremote1'] = remote
+        local okOff, errOff = S:SubmitApplication('stremote1', {
+            applicant = 'Noxter', classFile = 'WARRIOR', level = 60, role = 'T', attendance = 'full', note = ''
+        })
+        assert(okOff == false and errOff == 'rl_offline', tostring(errOff))
+    ''')
+
+
+def test_sentby_applicant_and_whisper_dropped():
+    rl_lua = make_env(player_name='Лидер')
+    pl_lua = make_env(player_name='Гравець')
+
+    # RL creates static and syncs to player
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local s = S:SaveStatic({
+            name = 'Рейд Понеділок', size = 10, style = 'progress', loot = 'MS > OS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 1, H = 0, D = 0 }, desc = 'Тест'
+        })
+        assert(s ~= nil)
+        _G.TEST_STATIC_ID = s.id
+        _G.TEST_STATIC_PAYLOAD = S._encodeStatic(s)
+    ''')
+    static_id = rl_lua.eval('_G.TEST_STATIC_ID')
+    static_payload = rl_lua.eval('_G.TEST_STATIC_PAYLOAD')
+
+    # Player receives static via STNEW and applies with alt 'МійАльт'
+    pl_lua.globals()._IN_PAYLOAD = static_payload
+    pl_lua.execute('''
+        local comm = OldKraken.Communication
+        comm.handlers['STNEW']('Лидер', '1-1', _IN_PAYLOAD)
+        local S = OldKraken.GuildStatics
+        local ok, appId = S:SubmitApplication(_G.TEST_STATIC_ID or S:ListStatics()[1].id, {
+            applicant = 'МійАльт', classFile = 'PRIEST', level = 60, role = 'T', attendance = 'full', note = 'Готовий'
+        })
+        assert(ok == true, tostring(appId))
+        local msgs = {}
+        for _, job in ipairs(comm.queue) do
+            assert(job.channel == 'WHISPER' and job.target == 'Лидер')
+            msgs[#msgs + 1] = job.message
+        end
+        assert(#msgs >= 1)
+        _G.APP_FRAMES = msgs
+    ''')
+    app_frames = list(pl_lua.eval('_G.APP_FRAMES').values())
+
+    # RL receives STAPP frames over WHISPER and accepts it
+    for frame in app_frames:
+        rl_lua.globals()._FRAME = frame
+        rl_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _FRAME, 'WHISPER', 'Гравець')")
+
+    rl_lua.execute('''
+        local comm = OldKraken.Communication
+        comm.queue = {}
+        local S = OldKraken.GuildStatics
+        local inbox = S:GetInboxForStatic(_G.TEST_STATIC_ID)
+        assert(#inbox == 1 and inbox[1].applicant == 'МійАльт' and inbox[1].sentBy == 'Гравець')
+        local ok = S:DecideApplication(inbox[1].id, 'accepted')
+        assert(ok == true)
+        local s = S:GetStatic(_G.TEST_STATIC_ID)
+        assert(#s.roster == 1 and s.roster[1].name == 'МійАльт' and s.needs.T == 0)
+        -- STRESP queued to sentBy ('Гравець')
+        local respFrames = {}
+        for _, q in ipairs(comm.queue) do
+            if q.job and q.job.kind == 'STRESP' then
+                assert(q.channel == 'WHISPER' and q.target == 'Гравець')
+                respFrames[#respFrames + 1] = q.message
+            end
+        end
+        assert(#respFrames >= 1)
+        _G.RESP_FRAMES = respFrames
+    ''')
+    resp_frames = list(rl_lua.eval('_G.RESP_FRAMES').values())
+
+    # Player receives STRESP frames over WHISPER and sees status accepted
+    for frame in resp_frames:
+        pl_lua.globals()._FRAME = frame
+        pl_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _FRAME, 'WHISPER', 'Лидер')")
+
+    pl_lua.execute(f'''
+        local app = OldKraken.GuildStatics:GetMyAppFor({static_id!r}, 'МійАльт')
+        assert(app ~= nil and app.status == 'accepted')
+    ''')
+
+    # Test COMM_WHISPER_DROPPED clears pending app
+    pl_lua.execute(f'''
+        local S = OldKraken.GuildStatics
+        local ok, appId = S:SubmitApplication({static_id!r}, {{
+            applicant = 'ДругийАльт', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = ''
+        }})
+        assert(ok == true)
+        assert(S:GetMyAppFor({static_id!r}, 'ДругийАльт') ~= nil)
+        OldKraken:Fire('COMM_WHISPER_DROPPED', 'STAPP', 'Лидер', 'targetOffline', nil)
+        assert(S:GetMyAppFor({static_id!r}, 'ДругийАльт') == nil, 'Dropped WHISPER must clear pending app')
+    ''')
+
+
+def test_tombstone_and_owner_auth_and_announce():
+    lua = make_env(player_name='Noxter')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local s = S:SaveStatic({
+            name = 'Онікс', size = 20, style = 'casual', loot = 'MS > OS',
+            days = { 'Сб' }, timeStart = '19:00', timeEnd = '21:00',
+            open = true, needs = { T = 1, H = 1, D = 3 }, desc = 'Чіл'
+        })
+        assert(s ~= nil and s.rev == 1)
+
+        -- Announce & 10-min cooldown
+        assert(S:AnnounceStatic(s.id) == true)
+        assert(S:GetAnnounceCooldownRemaining(s.id) == 600)
+        local okCd, errCd = S:AnnounceStatic(s.id)
+        assert(okCd == false and errCd == 'cooldown')
+        local chat = GetSentChat()
+        assert(#chat == 1 and chat[1].ch == 'GUILD')
+        local formatted = OldKraken.GroupFinderChat:FormatAnnouncement(chat[1].msg)
+        assert(formatted ~= nil and formatted:find('|Holdkraken:static:' .. s.id .. '|h', 1, true) ~= nil, tostring(formatted))
+
+        -- Advance 600s -> cooldown expired
+        AdvanceTime(600)
+        assert(S:GetAnnounceCooldownRemaining(s.id) == 0)
+
+        -- Non-owner STDEL / STUPD rejected
+        local stalePayload = S._encodeStatic(s)
+        comm.handlers['STUPD']('Інший', '9-1', stalePayload)
+        assert(S:GetStatic(s.id).rev == 1)
+
+        -- Delete creates tombstone; stale STSYNC does not resurrect
+        assert(S:DeleteStatic(s.id) == true)
+        assert(S:GetStatic(s.id) == nil)
+        comm.handlers['STSYNC']('Noxter', '9-2', stalePayload)
+        assert(S:GetStatic(s.id) == nil, 'Tombstone must block stale STSYNC resurrection')
+    ''')
+
+
+if __name__ == '__main__':
+    test_armory_slug_and_utf8_lower()
+    test_worst_case_40_member_serialization()
+    test_whisper_fail_closed_and_self_app_local()
+    test_sentby_applicant_and_whisper_dropped()
+    test_tombstone_and_owner_auth_and_announce()
+    print('Guild Statics checks passed')

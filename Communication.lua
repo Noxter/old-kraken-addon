@@ -29,9 +29,12 @@ Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
 local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1}
+    STAPP=0,STRESP=0,STDEL=0,
+    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
+    STNEW=1,STUPD=1,STSYNC=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
-local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true }
+local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STRESP = true }
+local WHISPER_ONLY_KINDS = { STAPP = true, STRESP = true }
 local PART_BYTES = 80
 local MAX_PARTS = 32
 local MAX_ASSEMBLIES = 1024
@@ -117,7 +120,8 @@ local VALID_TYPES = { ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = tr
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
     WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
-    GRALT = true, GRALTQ = true }
+    GRALT = true, GRALTQ = true,
+    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STQ = true, STAPP = true, STRESP = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
@@ -232,7 +236,7 @@ function Communication:SendProtocol(kind, payload, target)
     if type(guild)~='string' or guild=='' then return false,'transport unavailable' end
     if #self.queue==0 then self.pendingTransmissions={} end
     local channel, dest = resolveChannel(self, kind, target)
-    if kind == 'GRALT' and type(target) == 'string' and target ~= '' and channel ~= 'WHISPER' then
+    if (WHISPER_ONLY_KINDS[kind] or (kind == 'GRALT' and type(target) == 'string' and target ~= '')) and channel ~= 'WHISPER' then
         recordTxDrop(self, kind, 'whisper_unavailable')
         return false, 'whisper unavailable'
     end
@@ -1591,6 +1595,9 @@ function Communication:OnAddonMessage(prefix, message, channel, sender)
         if not UNICAST_KINDS[kind] then return end
         if type(sender) ~= "string" or sender == "" or #sender > 128 then return end
         if not self:HasRosterAddon(sender) or self.presenceGuild == '' then return end
+    elseif message:sub(1, 4) == "GF2^" then
+        local kind = message:match("^GF2%^([A-Z]+)%^")
+        if WHISPER_ONLY_KINDS[kind] then return end
     end
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     receiveAddonMessage(self, message, sender)

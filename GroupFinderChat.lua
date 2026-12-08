@@ -76,6 +76,34 @@ local function formatEventAnnouncement(message)
     return table.concat(out) .. ' ' .. link
 end
 
+local STATIC_PREFIXES = {
+    '[Old Kraken] Статик: ',
+    '[Old Kraken] Static: ',
+}
+
+local function formatStaticAnnouncement(message)
+    local body
+    for _, prefix in ipairs(STATIC_PREFIXES) do
+        if message:sub(1, #prefix) == prefix then
+            body = message:sub(#prefix + 1)
+            break
+        end
+    end
+    if not body or body == '' then return nil end
+    body = body:gsub(' — /okr%.?$', '')
+    local staticId = body:match('%s+#([%w%-_]+)$')
+    if not staticId then return nil end
+    body = body:gsub('%s+#[%w%-_]+$', '')
+    if body == '' then return nil end
+    local parts = splitMiddleDot(body)
+    local out = { TEAL .. '[Old Kraken] ' .. MUTED .. T('Статик:') .. ' |r' .. GOLD .. parts[1] .. '|r' }
+    for i = 2, #parts do
+        out[#out + 1] = MUTED .. ' · |r' .. CREAM .. parts[i] .. '|r'
+    end
+    local link = TEAL .. '|Holdkraken:static:' .. staticId .. '|h' .. T('[Відкрити статик]') .. '|h|r'
+    return table.concat(out) .. ' ' .. link
+end
+
 local function formatAnnouncement(message)
     local link = TEAL .. '|Holdkraken:groups|h' .. T('[Відкрити групи]') .. '|h|r'
     if message:find('LFG ', 1, true) then
@@ -96,7 +124,27 @@ local function formatAnnouncement(message)
     if message:sub(1, #ukrainian) == ukrainian or message:sub(1, #english) == english then
         return GOLD .. message .. '|r ' .. link
     end
-    return formatEventAnnouncement(message)
+    return formatEventAnnouncement(message) or formatStaticAnnouncement(message)
+end
+
+function OldKraken.GroupFinderChat:HandleLink(link)
+    if type(link) ~= 'string' then return false end
+    if link == 'oldkraken:groups' and OldKraken and OldKraken.GroupFinder
+        and type(OldKraken.GroupFinder.Show) == 'function' then
+        OldKraken.GroupFinder:Show('all')
+        return true
+    elseif link == 'oldkraken:events' and OldKraken and OldKraken.GuildEvents
+        and type(OldKraken.GuildEvents.Show) == 'function' then
+        OldKraken.GuildEvents:Show()
+        return true
+    end
+    local staticId = link:match('^oldkraken:static:([%w%-_]+)$')
+    if staticId and OldKraken and OldKraken.GuildStatics
+        and type(OldKraken.GuildStatics.Show) == 'function' then
+        OldKraken.GuildStatics:Show(staticId)
+        return true
+    end
+    return false
 end
 
 function OldKraken.GroupFinderChat:FormatAnnouncement(message)
@@ -119,13 +167,7 @@ local function registerLinkHook()
     if linkHooked then return end
     if type(hooksecurefunc) == 'function' and type(SetItemRef) == 'function' then
         linkHooked = pcall(hooksecurefunc, 'SetItemRef', function(link)
-            if link == 'oldkraken:groups' and OldKraken and OldKraken.GroupFinder
-                and type(OldKraken.GroupFinder.Show) == 'function' then
-                OldKraken.GroupFinder:Show('all')
-            elseif link == 'oldkraken:events' and OldKraken and OldKraken.GuildEvents
-                and type(OldKraken.GuildEvents.Show) == 'function' then
-                OldKraken.GuildEvents:Show()
-            end
+            OldKraken.GroupFinderChat:HandleLink(link)
         end)
     end
 end
