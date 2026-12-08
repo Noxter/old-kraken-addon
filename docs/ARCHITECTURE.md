@@ -76,6 +76,7 @@
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
 
 - **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
+- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — заявка учасника, `STRESP` — рішення РЛ. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
 
 ### Кодек
 
@@ -246,20 +247,21 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 
 ## 12. Внутрішня шина подій
 
-`OldKraken:On` / `OldKraken:Fire`. 22 імена + `INITIALIZED`:
+`OldKraken:On` / `OldKraken:Fire`. Події, які використовуються зараз:
 
 ```
 GROUP_FINDER_CHANGED            GROUP_FINDER_NEW              GROUP_FINDER_NEW_REQUEST
 GROUP_FINDER_APPLICATION_STATUS GROUP_FINDER_ALERT_SETTING    GROUP_FINDER_OFFLINE_CHANGED
 GUILD_EVENTS_CHANGED            GUILD_EVENTS_NEW              GUILD_EVENTS_NEW_SIGNUP
-GUILD_EVENTS_CANCELLED          GUILD_EVENTS_ALERT_SETTING    ROSTER_ADDON_CHANGED
+GUILD_EVENTS_CANCELLED          GUILD_EVENTS_ALERT_SETTING    GUILD_STATICS_CHANGED
+GUILD_STATICS_NEW_APP            ROSTER_ADDON_CHANGED
 WORKSHOP_INDEX_CHANGED        WORKSHOP_ITEM_DATA_CHANGED    WORKSHOP_ORDER_NOTICE
 WORKSHOP_PROFESSIONS_CHANGED    WORKSHOP_RECIPES_CHANGED      WORKSHOP_ALERT_SETTING
 VERSION_STATUS_CHANGED          VERSION_SETTING_CHANGED       COMPATIBILITY_GATE_CHANGED
 MINIMAP_BUTTON_SETTING          COMMUNICATION_SEND_FAILED     INITIALIZED
 ```
 
-Додаючи нову подію — використовуй наявний префікс модуля (`WORKSHOP_*`, `GUILD_EVENTS_*`, `GROUP_FINDER_*`) і, якщо подія змінює персистентний стан, стріляй її **після** запису в БД.
+Додаючи нову подію — використовуй наявний префікс модуля (`WORKSHOP_*`, `GUILD_EVENTS_*`, `GUILD_STATICS_*`, `GROUP_FINDER_*`) і, якщо подія змінює персистентний стан, стріляй її **після** запису в БД.
 
 ---
 
