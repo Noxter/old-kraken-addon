@@ -36,6 +36,7 @@ local findMastersCache = { rev = -1, entries = {} }
 local masterRecipeCountCache = { rev = -1, counts = {} }
 local indexedRevision=-1
 local indexJob,searchJob
+local indexDebouncePending=false
 local resultSetRevision,resultSetDirty=-1,false
 local ownItems,ownItemsRevision={},-1
 local scanStatus
@@ -92,7 +93,9 @@ local changedPending=false
 local renderDataRevision,mastersDataRevision=0,0
 local recipesCache,mastersCache=nil,nil
 local function changed(reason)
-    renderDataRevision=renderDataRevision+1
+    if reason~='roster' or mastersOnline then
+        renderDataRevision=renderDataRevision+1
+    end
     if reason~='itemData' and reason~='typeScan' and reason~='addCached' and reason~='search' then
         mastersDataRevision=mastersDataRevision+1
     end
@@ -144,7 +147,7 @@ local function connect()
         if Recipes.CancelPicker then Recipes:CancelPicker() end
         active,identity,profile,scope,people=false,nil,nil,nil,{}; activeQuery=nil; sendQueue={}; pendingLearned,learnAttempts,learnWarned={},{},{}
         tabStates={}
-        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil
+        indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil; indexDebouncePending=false
         findMastersCache={rev=-1,entries={}}; globalTypeCache={rev=-1,itemRev=-1,all=nil,order=nil}
         resultSetRevision,resultSetDirty=-1,false
         if frame then frame:Hide() end; return
@@ -153,7 +156,7 @@ local function connect()
     if active and identity==name and profile==k then return end
     if Recipes.CancelPicker then Recipes:CancelPicker() end
     tabStates={}
-    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil
+    indexRevision=indexRevision+1; indexedRevision=-1; summaryCache,itemIndex,itemProfessionIndex,professionIndex,recipeProfessionIndex={},{},{},{},{}; indexJob,searchJob=nil,nil; indexDebouncePending=false
     findMastersCache={rev=-1,entries={}}; globalTypeCache={rev=-1,itemRev=-1,all=nil,order=nil}
     resultSetRevision,resultSetDirty=-1,false
     local db=OldKraken.DB; if type(db.workshop)~='table' then db.workshop={} end
@@ -183,21 +186,30 @@ local function connect()
     changed('connect')
 end
 local function storeRecipe(owner,r,relayed,authoritative)
-    if type(people[owner])~='table' then if count(people)>=1000 then return nil end; people[owner]={} end
+    if type(people[owner])~='table' then if count(people)>=1000 then return nil,false,false end; people[owner]={} end
     if type(scope.recipeSources[owner])~='table' then scope.recipeSources[owner]={} end
     if type(scope.recipeTombstones[owner])~='table' then scope.recipeTombstones[owner]={} end
     local records,sources=people[owner],scope.recipeSources[owner]
     local tomb=scope.recipeTombstones[owner][r.recipe]
-    if relayed and sources[r.recipe]~=true and (validRecord(records[r.recipe]) or validRecord(tomb)) then return records[r.recipe] end
-    if validRecord(tomb) then
-        if tomb.seen>=r.seen and not (authoritative and not relayed and sources[r.recipe]==true) then return nil end
+    if relayed and sources[r.recipe]~=true and (validRecord(records[r.recipe]) or validRecord(tomb)) then return records[r.recipe],false,false end
+    local hadTomb=validRecord(tomb)
+    if hadTomb then
+        if tomb.seen>=r.seen and not (authoritative and not relayed and sources[r.recipe]==true) then return nil,false,false end
         scope.recipeTombstones[owner][r.recipe]=nil
     end
     local old=records[r.recipe]
-    if not validRecord(old) or (authoritative and not relayed and sources[r.recipe]==true) or old.seen<=r.seen then
-        records[r.recipe]=r; sources[r.recipe]=relayed and true or false
+    local newRelayed=relayed and true or false
+    local directOverride=authoritative and not relayed and sources[r.recipe]==true
+    if not validRecord(old) or directOverride or old.seen<r.seen
+        or old.item~=r.item or old.profession~=r.profession or old.name~=r.name or old.product~=r.product then
+        local staleBoundary=validRecord(old) and (GetServerTime()-old.seen>604800)~=(GetServerTime()-r.seen>604800)
+        local indexDirty=not validRecord(old) or hadTomb or old.item~=r.item or old.profession~=r.profession
+            or old.name~=r.name or old.product~=r.product or staleBoundary
+        records[r.recipe]=r; sources[r.recipe]=newRelayed
+        return records[r.recipe],true,indexDirty
     end
-    return records[r.recipe]
+    if sources[r.recipe]~=newRelayed then sources[r.recipe]=newRelayed end
+    return records[r.recipe],false,false
 end
 local function storeTombstone(owner,r,relayed,authoritative)
     if type(people[owner])~='table' then if count(people)>=1000 then return false end; people[owner]={} end
@@ -578,7 +590,7 @@ ensureRecipeIndex=function()
                 owners[name]=math.max(owners[name] or 0,r.seen)
                 local byItemProf=itemProfs[r.item] or {}; itemProfs[r.item]=byItemProf
                 local profOwners=byItemProf[r.profession] or {}; byItemProf[r.profession]=profOwners
-                profOwners[name]=math.max(profOwners[r.profession] or 0,r.seen)
+                profOwners[name]=math.max(profOwners[name] or 0,r.seen)
             end
             local kProf=name..'\001'..r.profession
             local kAll=name..'\0010'
@@ -608,7 +620,19 @@ ensureRecipeIndex=function()
         end
         globalTypeCache={rev=job.revision,itemRev=job.itemRev,all=globalPresent,order=orders and orderPresent or nil}
         OldKraken:Fire('WORKSHOP_INDEX_CHANGED')
-        if indexedRevision~=indexRevision then ensureRecipeIndex() end
+        if indexedRevision~=indexRevision then
+            if indexedRevision>0 and C_Timer and type(C_Timer.After)=='function' then
+                if not indexDebouncePending then
+                    indexDebouncePending=true
+                    C_Timer.After(0.5,function()
+                        indexDebouncePending=false
+                        if active and indexedRevision~=indexRevision and not indexJob then ensureRecipeIndex() end
+                    end)
+                end
+            else
+                ensureRecipeIndex()
+            end
+        end
     end,function() return indexJob==job end)
 end
 local function addCached(query,filter,professionFilter)
@@ -787,21 +811,23 @@ comm:RegisterHandler('WRBATCH',function(sender,_,payload)
     local f=codec._unpackFields(payload,98)
     if not f or #f<8 or (#f-2)%6~=0 or #f>98 or f[1]~=identity or f[2]~=activeQuery.token or not activeQuery.query:match('^prof:%d+$') then return end
     if type(people[sender])~='table' then if count(people)>=1000 then return end; people[sender]={} end
-    local updated=false; local cachedCount=count(people[sender]); local resultCount=count(resultSet)
+    local updated,indexUpdated=false,false; local cachedCount=count(people[sender]); local resultCount=count(resultSet)
     for i=3,#f,6 do
         local r={recipe=tonumber(f[i]),item=tonumber(f[i+1]),profession=tonumber(f[i+2]),seen=tonumber(f[i+3]),name=f[i+4],product=f[i+5]}
         if matches(r,activeQuery.query) and (people[sender][r.recipe] or cachedCount<5000) then
             local old=people[sender][r.recipe]
             if not old then cachedCount=cachedCount+1 end
-            local stored=storeRecipe(sender,r,false,true)
+            local stored,recChanged,idxChanged=storeRecipe(sender,r,false,true)
             if stored then
                 local k=sender..'\001'..r.recipe
                 if resultSet[k] or resultCount<5000 then if not resultSet[k] then resultCount=resultCount+1 end; resultSet[k]={owner=sender,record=stored} end
-                updated=true
+                if recChanged then updated=true end
+                if idxChanged then indexUpdated=true end
             end
         end
     end
-    if updated then changed('net'); indexRevision=indexRevision+1; recipeChanged=true end
+    if indexUpdated then indexRevision=indexRevision+1; recipeChanged=true end
+    if updated then changed('net') end
 end)
 comm:RegisterHandler('WRRESULT',function(sender,_,payload)
     if not active or not activeQuery or GetTime()>activeQuery.untilTime or not safeText(sender,1,128) then return end
@@ -811,10 +837,11 @@ comm:RegisterHandler('WRRESULT',function(sender,_,payload)
     if not matches(r,activeQuery.query) then return end
     if type(people[sender])~='table' then if count(people)>=1000 then return end; people[sender]={} end
     if not people[sender][r.recipe] and count(people[sender])>=5000 then return end
-    local stored=storeRecipe(sender,r,false,true); if not stored then return end
+    local stored,recChanged,idxChanged=storeRecipe(sender,r,false,true); if not stored then return end
     local k=sender..'\001'..r.recipe
     if resultSet[k] or count(resultSet)<500 then resultSet[k]={owner=sender,record=stored} end
-    changed('net'); indexRevision=indexRevision+1; recipeChanged=true
+    if idxChanged then indexRevision=indexRevision+1; recipeChanged=true end
+    if recChanged then changed('net') end
 end)
 comm:RegisterHandler('WRLEARN',function(sender,_,payload)
     if not active or not safeText(sender,1,128) or sender==identity then return end
@@ -826,13 +853,14 @@ comm:RegisterHandler('WRLEARN',function(sender,_,payload)
     local old=people[sender][r.recipe]
     local sources=scope.recipeSources[sender]
     if validRecord(old) and old.seen>=r.seen and not (type(sources)=='table' and sources[r.recipe]) then return end
-    local stored=storeRecipe(sender,r,false,true); if not stored then return end
+    local stored,recChanged,idxChanged=storeRecipe(sender,r,false,true); if not stored then return end
     if activeQuery and GetTime()<=activeQuery.untilTime then
         local k=sender..'\001'..r.recipe
         if matches(stored,activeQuery.query) and (resultSet[k] or count(resultSet)<500) then resultSet[k]={owner=sender,record=stored}
         elseif resultSet[k] then resultSet[k]=nil end
     end
-    changed('net'); indexRevision=indexRevision+1; recipeChanged=true
+    if idxChanged then indexRevision=indexRevision+1; recipeChanged=true end
+    if recChanged then changed('net') end
 end)
 comm:RegisterHandler('WRFORGET',function(sender,_,payload)
     if not active or not safeText(sender,1,128) or sender==identity then return end
@@ -848,7 +876,7 @@ events:SetScript('OnEvent',function(_,event,recipeID)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     if event=='PLAYER_LOGIN' or event=='PLAYER_GUILD_UPDATE' or event=='GUILD_ROSTER_UPDATE' then
         if event=='GUILD_ROSTER_UPDATE' then
-            renderDataRevision=renderDataRevision+1
+            if mastersOnline then renderDataRevision=renderDataRevision+1 end
             mastersDataRevision=mastersDataRevision+1
         end
         connect()
@@ -1687,6 +1715,7 @@ local function renderBody()
         ensureRecipeIndex()
         indexReady=indexedRevision==indexRevision
     end
+    local hasIndex=indexedRevision>0
     if resultSetDirty then
         if (indexedRevision>0 and (resultQuery=='' or (type(resultQuery)=='string' and resultQuery:match('^prof:%d+$')~=nil))) or (not searchJob) then
             if isRecipesViewVisible() then
@@ -1770,7 +1799,7 @@ local function renderBody()
             local r=entry.record; row.entry=entry
             row.icon:SetTexture(recipeIcon(r))
             row.name:SetText(displayRecipeName(r))
-            local needIndex=byRecipe and (r.item or 0)>0 and not indexReady
+            local needIndex=byRecipe and (r.item or 0)>0 and not hasIndex
             local rawMasters=(byRecipe and not needIndex) and Recipes:FindMasters(r.item,r.recipe,r.profession) or nil
             local rowMasters=rawMasters
             if selectRecipe and rawMasters then
@@ -1813,7 +1842,7 @@ local function renderBody()
     if r then
         frame.detailIcon:SetTexture(recipeIcon(r))
         frame.detailTitle:SetText(displayRecipeName(r))
-        local detailNeedIndex=(r.item or 0)>0 and not indexReady
+        local detailNeedIndex=(r.item or 0)>0 and not hasIndex
         local masters=not detailNeedIndex and Recipes:FindMasters(r.item,r.recipe,r.profession) or {}
         if not selectRecipe and not viewOwner and mastersOnline then
             local onlineMasters={}
@@ -2609,22 +2638,28 @@ local function importSnapshotBody(owner,records,relayed,allowOverride)
     local current=people[owner]
     if type(scope.recipeTombstones[owner])~='table' then scope.recipeTombstones[owner]={} end
     local total=count(current)+count(scope.recipeTombstones[owner])
+    local anyChanged,anyIndexChanged=false,false
     for _,r in ipairs(records) do
         local old=current[r.recipe] or scope.recipeTombstones[owner][r.recipe]
         if old or total<5000 then
             if not old then total=total+1 end
             local authoritative=not relayed and allowOverride~=false
-            if r.deleted then storeTombstone(owner,r,relayed,authoritative)
+            if r.deleted then
+                if storeTombstone(owner,r,relayed,authoritative) then anyChanged=true; anyIndexChanged=true end
             else
-            local stored=storeRecipe(owner,r,relayed,authoritative)
-            if stored and activeQuery and matches(stored,activeQuery.query) then
-                local k=owner..'\001'..r.recipe
-                if resultSet[k] or count(resultSet)<5000 then resultSet[k]={owner=owner,record=stored} end
-            end
+                local stored,recChanged,idxChanged=storeRecipe(owner,r,relayed,authoritative)
+                if recChanged then anyChanged=true end
+                if idxChanged then anyIndexChanged=true end
+                if stored and activeQuery and matches(stored,activeQuery.query) then
+                    local k=owner..'\001'..r.recipe
+                    if resultSet[k] or count(resultSet)<5000 then resultSet[k]={owner=owner,record=stored} end
+                end
             end
         end
     end
-    indexRevision=indexRevision+1; recipeChanged=true; changed('import'); return true
+    if anyIndexChanged then indexRevision=indexRevision+1; recipeChanged=true end
+    if anyChanged then changed('import') end
+    return true
 end
 function Recipes:ImportSnapshot(owner,records,relayed,allowOverride)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil

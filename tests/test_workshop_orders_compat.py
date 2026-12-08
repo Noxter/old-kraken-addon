@@ -86,13 +86,14 @@ def client(name, ref=None):
             local p = prof or 171
             local rid = recipeId or 9001
             local iid = itemId or 0
-            local scope = OldKraken.DB.workshop.guilds['Realm\\001Guild']
-            scope.recipes['Helper Crafter'] = scope.recipes['Helper Crafter'] or {}
-            scope.recipes['Helper Crafter'][rid] = {recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}
-            OldKraken:Fire('INITIALIZED', OldKraken.DB)
-            if OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes.ImportSnapshot then
-                OldKraken.WorkshopRecipes:ImportSnapshot('Helper Crafter', {{recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}})
+            local imported = OldKraken.WorkshopRecipes and OldKraken.WorkshopRecipes.ImportSnapshot
+                and OldKraken.WorkshopRecipes:ImportSnapshot('Helper Crafter', {{recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}})
+            if not imported then
+                local scope = OldKraken.DB.workshop.guilds['Realm\\001Guild']
+                scope.recipes['Helper Crafter'] = scope.recipes['Helper Crafter'] or {}
+                scope.recipes['Helper Crafter'][rid] = {recipe=rid, item=iid, profession=p, seen=now, name=name, product=name}
             end
+            OldKraken:Fire('INITIALIZED', OldKraken.DB)
             form.item.scripts.OnClick(form.item)
             for _, row in ipairs(frames) do
                 if type(row.entry)=='table' and type(row.entry.record)=='table' and row.entry.record.recipe==rid and row.scripts.OnClick then

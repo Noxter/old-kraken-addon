@@ -1247,8 +1247,7 @@ def test_workshop_recipes_first_open_perf_labels():
         store['Alice Mon'] = store['Alice Mon'] or {}
         store['Bob Mon'] = store['Bob Mon'] or {}
         store['Carol Mon'] = store['Carol Mon'] or {}
-        store['Bob Mon'][9991] = { recipe = 9991, item = 77771, profession = 171, seen = 1700000000, name = 'Uncached', product = '' }
-        OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {store['Bob Mon'][9991]})
+        OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {{ recipe = 9991, item = 77771, profession = 171, seen = 1700000000, name = 'Uncached', product = '' }})
         OldKraken.WorkshopRecipes:Show(true)
         while #afterQueue > 0 do
             local q = afterQueue; afterQueue = {}
@@ -1362,10 +1361,8 @@ def test_workshop_recipes_render_name_cache_and_sort_keys():
             if id == 5011 or id == 5012 then return 'AAA Tie Spell', nil, 134400 end
             return origSpell(id)
         end
-        store['Crafter20 Mon'][5011] = { recipe = 5011, item = 0, profession = 171, seen = 1700000001, name = 'T1', product = '' }
-        store['Crafter01 Mon'][5012] = { recipe = 5012, item = 0, profession = 171, seen = 1700000001, name = 'T2', product = '' }
-        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter20 Mon', {store['Crafter20 Mon'][5011]})
-        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter01 Mon', {store['Crafter01 Mon'][5012]})
+        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter20 Mon', {{ recipe = 5011, item = 0, profession = 171, seen = 1700000001, name = 'T1', product = '' }})
+        OldKraken.WorkshopRecipes:ImportSnapshot('Crafter01 Mon', {{ recipe = 5012, item = 0, profession = 171, seen = 1700000001, name = 'T2', product = '' }})
         -- Force non-grouped view via owner filter or check grouped tie-break when only one owner per recipe
         for ownerIdx = 1, 19 do store[string.format('Crafter%02d Mon', ownerIdx)][5011] = nil end
         for ownerIdx = 2, 20 do store[string.format('Crafter%02d Mon', ownerIdx)][5012] = nil end
@@ -1599,7 +1596,7 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
             return nil
         end
 
-        -- 1. Open UI, select row, then reset index (scope migration) -> UI must NOT trigger FindMasters fallback scans while rebuilding
+        -- 1. Open UI, select row, then trigger rebuild -> UI keeps previous masters without fallback scan
         OldKraken.WorkshopRecipes:Show()
         flushTimers()
         local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
@@ -1612,10 +1609,9 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         }, false, true)
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:RefreshPanel()
-        assert(OldKraken.perfStats['wk.recipes.findMasters.stale'] == nil, 'UI render during rebuild must not call stale FindMasters')
         assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'UI render during rebuild must not run fallback scan')
-        assert(row.meta:GetText():find('Оновлення індексу майстрів', 1, true), 'row must show temporary updating state')
-        assert(rv.detailInfo:GetText():find('Майстри: оновлення індексу', 1, true), 'detail must show temporary updating state')
+        assert(row.meta:GetText():find('2 ', 1, true), 'row must keep previous masters while index rebuilds')
+        assert(rv.detailInfo:GetText():find('Майстри: 2', 1, true), 'detail must keep previous masters while index rebuilds')
 
         -- 2. Direct FindMasters() call while stale (with indexedRevision > 0) reuses previous index without synchronous fallback scan
         OldKraken.perfStats = {}
@@ -1653,15 +1649,15 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
         assert(bobDetailRow ~= nil, 'Bob Mon must appear in detailMasterRows')
         assert(rv.whisper:IsShown(), 'whisper button must be shown after selecting Bob Mon')
 
-        -- 4. Add & update via ImportSnapshot (Carol Mon): during rebuild UI shows temporary state, after flush shows 3 masters and preserves Bob Mon selection
+        -- 4. Add & update via ImportSnapshot (Carol Mon): during rebuild UI keeps previous 2 masters without fallback, after flush shows 3 masters and preserves Bob Mon selection
         assert(OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
             { recipe = 2001, item = 99001, profession = 164, seen = 1700000030, name = 'BS Sword', product = 'BS Sword' },
         }, true))
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:RefreshPanel()
         assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'UI must not fallback-scan after ImportSnapshot add')
-        assert(row.meta:GetText():find('Оновлення індексу майстрів', 1, true))
-        assert(not rv.whisper:IsShown(), 'whisper button must stay hidden while index is updating')
+        assert(row.meta:GetText():find('3 ', 1, true), 'row must show masters without updating flicker during rebuild')
+        assert(rv.whisper:IsShown(), 'whisper button must stay shown while keeping previous masters')
         flushTimers()
         assert(row.meta:GetText():find('3 ', 1, true), 'row must show 3 masters after add rebuild')
         assert(rv.detailInfo:GetText():find('Майстри: 3', 1, true))
@@ -1700,12 +1696,12 @@ def test_workshop_recipes_ui_skips_findmasters_fallback_during_rebuild():
 
         -- 6. Snapshot import / index reset -> UI must not fallback-scan while index rebuilds, then recovers
         OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
-            { recipe = 2002, item = 99002, profession = 164, seen = 1700000030, name = 'BS Axe', product = 'BS Axe' }
+            { recipe = 2002, item = 99002, profession = 164, seen = 1700000040, name = 'BS Axe', product = 'BS Axe' }
         }, false, true)
         OldKraken.perfStats = {}
         OldKraken.WorkshopRecipes:RefreshPanel()
         assert(OldKraken.perfStats['wk.recipes.findMasters.fallback'] == nil, 'UI must not fallback-scan after scope migration index reset')
-        assert(row.meta:GetText():find('Оновлення індексу майстрів', 1, true))
+        assert(row.meta:GetText():find('2 ', 1, true))
         flushTimers()
         assert(rv.detailInfo:GetText():find('Майстри: 2', 1, true))
     ''')
@@ -3143,6 +3139,83 @@ def test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation():
     ''')
 
 
+def test_workshop_recipes_index_debounce_and_roster_cache():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    c = make_client('Alice', embedded=True)
+    c.execute('''
+        local timers = {}
+        C_Timer.After = function(delay, fn) timers[#timers + 1] = { delay = delay, fn = fn } end
+        OldKraken.perfEnabled = true
+        OldKraken.perfStats = {}
+        function OldKraken:PerfRecord(label, elapsedMs, itemCount)
+            local s = self.perfStats[label] or { calls = 0, total = 0, items = 0 }
+            s.calls = s.calls + 1
+            s.total = s.total + (elapsedMs or 0)
+            s.items = s.items + (itemCount or 0)
+            self.perfStats[label] = s
+        end
+        debugprofilestop = function() return 10 end
+
+        local function flushTimers()
+            while #timers > 0 do
+                local batch = timers
+                timers = {}
+                for _, item in ipairs(batch) do item.fn() end
+            end
+        end
+
+        OldKraken.WorkshopRecipes:ImportSnapshot('Alice Mon', {
+            { recipe = 3001, item = 99301, profession = 171, seen = 1700000000, name = 'Alch Flask', product = 'Alch Flask' },
+        }, false, true)
+        OldKraken.WorkshopRecipes:Show()
+        flushTimers()
+
+        -- 1. Duplicate ImportSnapshot or seen-only timestamp update within 7 days must not rescan index
+        OldKraken.perfStats = {}
+        OldKraken.WorkshopRecipes:ImportSnapshot('Alice Mon', {
+            { recipe = 3001, item = 99301, profession = 171, seen = 1700000000, name = 'Alch Flask', product = 'Alch Flask' },
+        }, false, true)
+        OldKraken.WorkshopRecipes:ImportSnapshot('Alice Mon', {
+            { recipe = 3001, item = 99301, profession = 171, seen = 1700000100, name = 'Alch Flask', product = 'Alch Flask' },
+        }, false, true)
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.scan'] == nil, 'duplicate or fresh seen-only update must not trigger index rescan')
+
+        -- 2. GUILD_ROSTER_UPDATE when mastersOnline is false must not invalidate recipesCache (render.filter)
+        OldKraken.perfStats = {}
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GUILD_ROSTER_UPDATE and f.scripts and f.scripts.OnEvent then
+                f.scripts.OnEvent(f, 'GUILD_ROSTER_UPDATE')
+            end
+        end
+        flushTimers()
+        assert(OldKraken.perfStats['wk.recipes.render.filter'] == nil, 'GUILD_ROSTER_UPDATE with mastersOnline=false must not refilter recipesCache')
+
+        -- 3. New recipe during active scan when indexedRevision > 0 schedules a 0.5s debounced rebuild
+        OldKraken.WorkshopRecipes:ImportSnapshot('Bob Mon', {
+            { recipe = 3002, item = 99302, profession = 171, seen = 1700000200, name = 'Alch Potion', product = 'Alch Potion' },
+        }, false, true)
+        OldKraken.WorkshopRecipes:RefreshPanel()
+        -- First timer is the active scan step; trigger a second change mid-scan
+        assert(#timers >= 1)
+        OldKraken.WorkshopRecipes:ImportSnapshot('Carol Mon', {
+            { recipe = 3003, item = 99303, profession = 171, seen = 1700000300, name = 'Alch Elixir', product = 'Alch Elixir' },
+        }, false, true)
+        -- Step the initial scan to completion -> must schedule 0.5s debounce timer
+        local sawDebounce = false
+        for _ = 1, 20 do
+            if #timers == 0 then break end
+            local batch = timers; timers = {}
+            for _, item in ipairs(batch) do
+                if item.delay == 0.5 then sawDebounce = true end
+                item.fn()
+            end
+        end
+        assert(sawDebounce, 'mid-scan revision bump with indexedRevision > 0 must schedule 0.5s debounce timer')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -3165,4 +3238,5 @@ if __name__ == '__main__':
     test_workshop_recipes_profession_index_fast_path_and_guards()
     test_perf_boot_once_and_startup_spans()
     test_workshop_recipes_master_count_cache_scope_and_dirty_invalidation()
+    test_workshop_recipes_index_debounce_and_roster_cache()
     print('Perf diagnostics and codec/cache checks passed')
