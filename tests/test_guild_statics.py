@@ -695,6 +695,241 @@ def test_delete_static_clears_my_apps_and_dismiss_non_pending():
     ''')
 
 
+def make_invite_env(player_name='Лидер'):
+    lua = make_env(player_name=player_name)
+    lua.execute('''
+        local frames = {}
+        local origCreateFrame = CreateFrame
+        function CreateFrame(...)
+            local f = origCreateFrame(...)
+            f.shown = false
+            f.events = {}
+            function f:RegisterEvent(ev) self.events[ev] = true end
+            function f:Show() self.shown = true end
+            function f:Hide() self.shown = false end
+            frames[#frames + 1] = f
+            return f
+        end
+        _G._GetCreatedFrames = function() return frames end
+    ''')
+    # Reload GuildStatics.lua so its hidden inviteFrame uses the instrumented CreateFrame
+    lua.execute((ROOT / 'GuildStatics.lua').read_text(encoding='utf-8'))
+    lua.execute('''
+        _G._INVITES = {}
+        _G._CONVERTS = 0
+        _G._IN_RAID = false
+        _G._GROUP_COUNT = 0
+        _G._IS_LEADER = true
+        _G._IS_ASSISTANT = false
+        _G._IN_COMBAT = false
+        _G._IN_PARTY_SET = {}
+        _G._IN_RAID_SET = {}
+        _G._CHAT_ERRORS = {}
+
+        OldKraken.PrintError = function(_, msg)
+            _G._CHAT_ERRORS[#_G._CHAT_ERRORS + 1] = msg
+        end
+
+        function UnitInRaid(name) return _G._IN_RAID_SET[name] and 1 or nil end
+        function UnitInParty(name) return _G._IN_PARTY_SET[name] and true or nil end
+        function IsInRaid() return _G._IN_RAID end
+        function GetNumGroupMembers() return _G._GROUP_COUNT end
+        function UnitIsGroupLeader() return _G._IS_LEADER end
+        function UnitIsGroupAssistant() return _G._IS_ASSISTANT end
+        function InCombatLockdown() return _G._IN_COMBAT end
+
+        C_PartyInfo = {
+            InviteUnit = function(name)
+                _G._INVITES[#_G._INVITES + 1] = name
+                return true
+            end,
+            ConvertToRaid = function()
+                _G._CONVERTS = _G._CONVERTS + 1
+                _G._IN_RAID = true
+                return true
+            end,
+        }
+
+        -- Populate guild roster with 7 online members + 1 offline + RL
+        OldKraken.Roster.members = {
+            { name = 'Лидер', online = true },
+            { name = 'Гравець1', online = true },
+            { name = 'Гравець2', online = true },
+            { name = 'Гравець3', online = true },
+            { name = 'Гравець4', online = true },
+            { name = 'Гравець5', online = true },
+            { name = 'Гравець6', online = true },
+            { name = 'Угрупі', online = true },
+            { name = 'Офлайн', online = false },
+        }
+        _G._IN_PARTY_SET['Угрупі'] = true
+
+        local S = OldKraken.GuildStatics
+        local s, err = S:SaveStatic({
+            name = 'Мас Інвайт Статик',
+            size = 20,
+            style = 'progress',
+            loot = 'MS > OS',
+            days = { 'Ср' },
+            timeStart = '20:00',
+            timeEnd = '23:00',
+            open = true,
+            needs = { T = 1, H = 1, D = 5 },
+            roster = {
+                { name = 'Лидер', classFile = 'WARRIOR', role = 'T' },
+                { name = 'Офлайн', classFile = 'MAGE', role = 'D' },
+                { name = 'Угрупі', classFile = 'PRIEST', role = 'H' },
+                { name = 'Гравець1', classFile = 'ROGUE', role = 'D' },
+                { name = 'Гравець2', classFile = 'HUNTER', role = 'D' },
+                { name = 'Гравець3', classFile = 'DRUID', role = 'H' },
+                { name = 'Гравець4', classFile = 'WARLOCK', role = 'D' },
+                { name = 'Гравець5', classFile = 'SHAMAN', role = 'H' },
+                { name = 'Гравець6', classFile = 'PALADIN', role = 'T' },
+            },
+        })
+        assert(s ~= nil, err)
+        _G._SID = s.id
+    ''')
+    return lua
+
+
+def test_mass_invite_rl_guard_and_filtering():
+    lua = make_invite_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        assert(S:HasInvitableMembers(_G._SID) == true)
+        local list = S:GetInvitableMembers(_G._SID)
+        assert(#list == 6, 'Expected 6 eligible members, got ' .. #list)
+        assert(list[1] == 'Гравець1' and list[6] == 'Гравець6')
+
+        -- Non-RL cannot invite even if static is present locally
+        function UnitName() return 'Гравець1', nil end
+        assert(S:HasInvitableMembers(_G._SID) == false)
+        assert(#S:GetInvitableMembers(_G._SID) == 0)
+        assert(S:InviteAll(_G._SID) == false)
+    ''')
+
+
+def test_mass_invite_solo_cap_conversion_and_raid_continuation():
+    lua = make_invite_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local frames = _G._GetCreatedFrames()
+        local pumpFrame = frames[#frames]
+        assert(pumpFrame.events['GROUP_ROSTER_UPDATE'] == true)
+        assert(pumpFrame.shown == false)
+
+        -- Start InviteAll while solo: sends 1st invite immediately, shows pump frame
+        assert(S:InviteAll(_G._SID) == true)
+        assert(#_G._INVITES == 1 and _G._INVITES[1] == 'Гравець1')
+        assert(pumpFrame.shown == true)
+
+        -- Pump 3 more solo invites (0.8s each) up to solo cap 4
+        for i = 2, 4 do
+            pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+            assert(#_G._INVITES == i, 'Expected ' .. i .. ' solo invites')
+        end
+
+        -- 5th solo tick must NOT invite because sentSolo == 4 and not in raid yet
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 4, 'Solo cap 4 must hold before party->raid conversion')
+
+        -- Гравець1 accepts -> group count becomes 2, GROUP_ROSTER_UPDATE fires
+        _G._GROUP_COUNT = 2
+        _G._IN_PARTY_SET['Гравець1'] = true
+        pumpFrame.scripts.OnEvent(pumpFrame, 'GROUP_ROSTER_UPDATE')
+        assert(_G._CONVERTS == 1, 'Must convert party to raid')
+        assert(_G._IN_RAID == true)
+        assert(#_G._INVITES == 4, 'Convert tick returns before next invite')
+
+        -- Now in raid: remaining 2 members (Гравець5, Гравець6) are invited on 0.8s ticks
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 5 and _G._INVITES[5] == 'Гравець5')
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 6 and _G._INVITES[6] == 'Гравець6')
+
+        -- Next tick sees queue exhausted while inRaid -> clears job and hides frame
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(pumpFrame.shown == false)
+    ''')
+
+
+def test_mass_invite_convert_cooldown_combat_and_permissions():
+    lua = make_invite_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local frames = _G._GetCreatedFrames()
+        local pumpFrame = frames[#frames]
+
+        -- Simulate ConvertToRaid not immediately flipping IsInRaid; test 5s retry cooldown
+        C_PartyInfo.ConvertToRaid = function()
+            _G._CONVERTS = _G._CONVERTS + 1
+            return true
+        end
+        _G._GROUP_COUNT = 2
+        assert(S:InviteAll(_G._SID) == true)
+        assert(_G._CONVERTS == 1)
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(_G._CONVERTS == 1, '5s convert retry cooldown must prevent spam')
+        AdvanceTime(5)
+        -- Flip IsInRaid on this retry
+        C_PartyInfo.ConvertToRaid = function()
+            _G._CONVERTS = _G._CONVERTS + 1
+            _G._IN_RAID = true
+            return true
+        end
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(_G._CONVERTS == 2)
+
+        -- Combat pause & resume
+        _G._IN_COMBAT = true
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 0, 'Must pause during combat')
+        assert(pumpFrame.shown == true, 'Frame stays active during combat pause')
+        _G._IN_COMBAT = false
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 1 and _G._INVITES[1] == 'Гравець1', 'Must resume after combat')
+
+        -- Assistant is allowed
+        _G._IS_LEADER = false
+        _G._IS_ASSISTANT = true
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 2 and _G._INVITES[2] == 'Гравець2', 'Assistant must be allowed')
+
+        -- Losing both leader and assistant stops queue with error
+        _G._IS_ASSISTANT = false
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 2)
+        assert(#_G._CHAT_ERRORS == 1)
+        assert(pumpFrame.shown == false)
+    ''')
+
+
+def test_mass_invite_raid_cap_40_and_expiry():
+    lua = make_invite_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local frames = _G._GetCreatedFrames()
+        local pumpFrame = frames[#frames]
+
+        _G._IN_RAID = true
+        _G._GROUP_COUNT = 40
+        assert(S:InviteAll(_G._SID) == true)
+        assert(#_G._INVITES == 0, 'Raid cap 40 must stop invites')
+        assert(pumpFrame.shown == false)
+
+        -- Expiry after 300s
+        _G._IN_RAID = false
+        _G._GROUP_COUNT = 0
+        assert(S:InviteAll(_G._SID) == true)
+        assert(#_G._INVITES == 1)
+        AdvanceTime(301)
+        pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        assert(#_G._INVITES == 1, 'Expired job must not invite')
+        assert(pumpFrame.shown == false)
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -705,4 +940,8 @@ if __name__ == '__main__':
     test_remove_roster_member_clears_inbox_and_marks_removed()
     test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed()
     test_delete_static_clears_my_apps_and_dismiss_non_pending()
+    test_mass_invite_rl_guard_and_filtering()
+    test_mass_invite_solo_cap_conversion_and_raid_continuation()
+    test_mass_invite_convert_cooldown_combat_and_permissions()
+    test_mass_invite_raid_cap_40_and_expiry()
     print('Guild Statics checks passed')
