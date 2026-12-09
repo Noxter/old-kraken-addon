@@ -158,8 +158,8 @@ def setup_env(lang='ukUA'):
             local macro = btn:GetAttribute('macrotext')
             if actType == 'macro' and type(macro) == 'string' then
                 macroExecutions[#macroExecutions + 1] = macro
-                if macro:sub(1, 7) == '/gkick ' then
-                    GuildUninvite(macro:sub(8))
+                if macro:sub(1, 9) == '/gremove ' then
+                    GuildUninvite(macro:sub(10))
                 end
             end
             if btn.scripts.PostClick then
@@ -565,15 +565,15 @@ def test_secure_button_two_word_names_and_guards():
         assert(dlg.altChecks[1]:IsShown() and dlg.altChecks[1].altName == 'Test Alt')
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
 
-        -- Confirm #1: full two-word primary name preserved in /gkick macrotext
+        -- Confirm #1: full two-word primary name preserved in /gremove macrotext
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 1 and macroExecutions[1] == '/gkick Hok Mon')
+        assert(#macroExecutions == 1 and macroExecutions[1] == '/gremove Hok Mon')
         assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Hok Mon')
         assert(dlg:IsShown() and dlg.promptText.text:find('Test Alt', 1, true))
 
-        -- Confirm #2: full two-word alt name preserved in /gkick macrotext
+        -- Confirm #2: full two-word alt name preserved in /gremove macrotext
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 2 and macroExecutions[2] == '/gkick Test Alt')
+        assert(#macroExecutions == 2 and macroExecutions[2] == '/gremove Test Alt')
         assert(#uninviteCalls == 2 and uninviteCalls[2] == 'Test Alt')
         assert(not dlg:IsShown())
 
