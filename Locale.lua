@@ -1205,6 +1205,13 @@ local english = {
     ["Статик «%s» видалено."] = "Static «%s» deleted.",
     ["Заявку у власний статик «%s» (%s) подано."] = "Application submitted to your own static «%s» (%s).",
     ["Заявку у статик «%s» (%s) надіслано РЛу %s."] = "Application for static «%s» (%s) sent to RL %s.",
+    ["Вигнати з гільдії"] = "Remove from guild",
+    ["Вигнання з гільдії"] = "Remove from Guild",
+    ["Вигнати %s з гільдії?"] = "Remove %s from the guild?",
+    ["Синхронізовані альти (необов'язково):"] = "Synced alts (optional):",
+    ["Кожен обраний альт потребуватиме окремого підтвердження."] = "Each selected alt will require separate confirmation.",
+    ["Підтвердити вигнання альта %s з гільдії?"] = "Confirm removing alt %s from the guild?",
+    ["Підтвердити"] = "Confirm",
 }
 
 local language = 'ukUA'

@@ -143,6 +143,53 @@ local function isSelfMember(memberName)
     return memberName == first and not memberName:find('-', 1, true)
 end
 
+local function isValidRankIndex(rank)
+    return type(rank) == 'number' and rank >= 0 and rank <= 7 and math.floor(rank) == rank
+end
+
+local function hasNativeGuildRemove()
+    return type(CanGuildRemove) == 'function' and CanGuildRemove() == true
+end
+
+local function getMyRankIndex()
+    for i = 1, #rosterData do
+        local m = rosterData[i]
+        if m and isSelfMember(m.name) then
+            if isValidRankIndex(m.rankIndex) then
+                return m.rankIndex
+            end
+            return nil
+        end
+    end
+    return nil
+end
+
+local function findRosterMemberByName(name)
+    if type(name) ~= 'string' or name == '' then return nil end
+    for i = 1, #rosterData do
+        local m = rosterData[i]
+        if m and m.name == name then
+            return m
+        end
+    end
+    return nil
+end
+
+local function CanKickMember(member)
+    if not hasNativeGuildRemove() then return false end
+    if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
+    if isSelfMember(member.name) then return false end
+    local targetRank = member.rankIndex
+    if not isValidRankIndex(targetRank) or targetRank == 0 then return false end
+    local myRank = getMyRankIndex()
+    if not isValidRankIndex(myRank) or myRank > 2 then return false end
+    return targetRank > myRank
+end
+
+function Roster:CanKickMember(member)
+    return CanKickMember(member)
+end
+
 local function isWorkshopAvailable()
     local ws = OldKraken.Workshop
     if not ws or type(ws.GetMemberProfessions) ~= 'function' or not OldKraken.DB then
@@ -191,6 +238,297 @@ local function CopyName(name)
     end
 end
 
+local kickDialog, kickState
+
+local function resetKickState()
+    kickState = nil
+end
+
+local function collectKickableAlts(primaryMember)
+    local result = {}
+    if type(primaryMember) ~= 'table' or type(primaryMember.name) ~= 'string' or primaryMember.name == '' then
+        return result
+    end
+    local altsMod = OldKraken.GuildRosterAlts
+    if not altsMod or type(altsMod.GetMemberGroup) ~= 'function' then
+        return result
+    end
+    local rosterLookup = {}
+    for i = 1, #rosterData do
+        local rm = rosterData[i]
+        if rm and type(rm.name) == 'string' and rm.name ~= '' then
+            local short = rm.name:match('^([^%-]+)') or rm.name
+            rosterLookup[short] = rm
+        end
+    end
+    local altGroup = altsMod:GetMemberGroup(primaryMember.name, rosterLookup)
+    if type(altGroup) ~= 'table' or type(altGroup.members) ~= 'table' then
+        return result
+    end
+    for i = 1, #altGroup.members do
+        local altShort = altGroup.members[i]
+        local rm = rosterLookup[altShort]
+        if rm and rm.name ~= primaryMember.name and CanKickMember(rm) then
+            result[#result + 1] = rm
+        end
+    end
+    return result
+end
+
+local function renderKickDialog()
+    if not kickDialog or not kickState then return end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    if kickDialog.altChecks then
+        for i = 1, #kickDialog.altChecks do
+            local cb = kickDialog.altChecks[i]
+            cb:SetChecked(false)
+            cb.altName = nil
+            cb:Hide()
+        end
+    end
+
+    local height = 138
+    if kickState.step == 'primary' then
+        kickDialog.promptText:SetText(string.format(T('Вигнати %s з гільдії?'), kickState.primaryName or ''))
+        local altNames = kickState.altNames or {}
+        if #altNames > 0 then
+            kickDialog.altsHeader:Show()
+            kickDialog.altsHint:Show()
+            for i = 1, #altNames do
+                local cb = kickDialog.altChecks[i]
+                if not cb then
+                    cb = CreateFrame('Button', nil, kickDialog)
+                    cb:SetSize(360, 22)
+                    local box = CreateFrame('Frame', nil, cb)
+                    box:SetSize(16, 16)
+                    box:SetPoint('LEFT', cb, 'LEFT', 0, 0)
+                    if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
+                        OldKraken.UIStyle.Panel(box, 0, 0, 16, 16)
+                    end
+                    local tick = box:CreateTexture(nil, 'OVERLAY')
+                    tick:SetSize(14, 14)
+                    tick:SetPoint('CENTER', box, 'CENTER', 0, 0)
+                    tick:SetTexture('Interface\\Buttons\\UI-CheckBox-Check')
+                    if tick.SetVertexColor and colors.brandGold then
+                        tick:SetVertexColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3], 1)
+                    end
+                    tick:Hide()
+                    local lbl = cb:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                    lbl:SetPoint('LEFT', box, 'RIGHT', 8, 0)
+                    lbl:SetJustifyH('LEFT')
+                    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+                        OldKraken.UIStyle.Font(lbl, 12)
+                    end
+                    cb.box = box
+                    cb.tick = tick
+                    cb.label = lbl
+                    cb.checked = false
+                    function cb:SetChecked(v)
+                        self.checked = v == true
+                        if self.tick then self.tick:SetShown(self.checked) end
+                    end
+                    function cb:GetChecked()
+                        return self.checked == true
+                    end
+                    cb:SetScript('OnClick', function(self)
+                        self:SetChecked(not self:GetChecked())
+                    end)
+                    kickDialog.altChecks[i] = cb
+                end
+                cb.altName = altNames[i]
+                cb.label:SetText(altNames[i])
+                cb:SetChecked(false)
+                cb:ClearAllPoints()
+                cb:SetPoint('TOPLEFT', kickDialog, 'TOPLEFT', 24, -84 - (i - 1) * 24)
+                cb:Show()
+            end
+            height = 148 + #altNames * 24
+        else
+            kickDialog.altsHeader:Hide()
+            kickDialog.altsHint:Hide()
+        end
+    elseif kickState.step == 'alt' then
+        kickDialog.promptText:SetText(string.format(T('Підтвердити вигнання альта %s з гільдії?'), kickState.currentAltName or ''))
+        kickDialog.altsHeader:Hide()
+        kickDialog.altsHint:Hide()
+    end
+
+    kickDialog:SetSize(420, height)
+end
+
+local function ensureKickDialog()
+    if kickDialog then return kickDialog end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    kickDialog = CreateFrame('Frame', 'OldKrakenKickMemberFrame', UIParent, 'BasicFrameTemplateWithInset')
+    kickDialog:SetSize(420, 138)
+    kickDialog:SetPoint('CENTER')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Window then
+        OldKraken.UIStyle.Window(kickDialog)
+    end
+    kickDialog:SetFrameStrata('FULLSCREEN_DIALOG')
+    kickDialog:SetFrameLevel(120)
+    kickDialog:EnableMouse(true)
+    table.insert(UISpecialFrames, 'OldKrakenKickMemberFrame')
+    if kickDialog.TitleText then
+        kickDialog.TitleText:SetText(T('Вигнання з гільдії'))
+    end
+
+    local promptText = kickDialog:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    promptText:SetPoint('TOPLEFT', kickDialog, 'TOPLEFT', 22, -38)
+    promptText:SetWidth(376)
+    promptText:SetJustifyH('LEFT')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+        OldKraken.UIStyle.Font(promptText, 13, true)
+    end
+    kickDialog.promptText = promptText
+
+    local altsHeader = kickDialog:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    altsHeader:SetPoint('TOPLEFT', kickDialog, 'TOPLEFT', 22, -64)
+    altsHeader:SetWidth(376)
+    altsHeader:SetJustifyH('LEFT')
+    altsHeader:SetText(T("Синхронізовані альти (необов'язково):"))
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+        OldKraken.UIStyle.Font(altsHeader, 12, true)
+    end
+    if colors.brandGold then
+        altsHeader:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3])
+    end
+    altsHeader:Hide()
+    kickDialog.altsHeader = altsHeader
+
+    local altsHint = kickDialog:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    altsHint:SetPoint('BOTTOMLEFT', kickDialog, 'BOTTOMLEFT', 22, 46)
+    altsHint:SetWidth(376)
+    altsHint:SetJustifyH('LEFT')
+    altsHint:SetText(T('Кожен обраний альт потребуватиме окремого підтвердження.'))
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+        OldKraken.UIStyle.Font(altsHint, 11)
+    end
+    if colors.mutedText then
+        altsHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3])
+    end
+    altsHint:Hide()
+    kickDialog.altsHint = altsHint
+
+    kickDialog.altChecks = {}
+
+    local confirmButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Button then
+        OldKraken.UIStyle.Button(confirmButton, 'danger', {rounded = true})
+    end
+    confirmButton:SetSize(130, 28)
+    confirmButton:SetPoint('BOTTOMRIGHT', kickDialog, 'BOTTOMRIGHT', -154, 12)
+    confirmButton:SetText(T('Підтвердити'))
+    kickDialog.confirmButton = confirmButton
+
+    local cancelButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Button then
+        OldKraken.UIStyle.Button(cancelButton, nil, {rounded = true})
+    end
+    cancelButton:SetSize(130, 28)
+    cancelButton:SetPoint('BOTTOMRIGHT', kickDialog, 'BOTTOMRIGHT', -18, 12)
+    cancelButton:SetText(T('Скасувати'))
+    kickDialog.cancelButton = cancelButton
+
+    confirmButton:SetScript('OnClick', function()
+        local state = kickState
+        if not state then
+            kickDialog:Hide()
+            return
+        end
+
+        if state.step == 'primary' then
+            local selectedAlts = {}
+            if kickDialog.altChecks then
+                for i = 1, #(state.altNames or {}) do
+                    local cb = kickDialog.altChecks[i]
+                    if cb and cb:IsShown() and cb:GetChecked() and type(cb.altName) == 'string' and cb.altName ~= '' then
+                        selectedAlts[#selectedAlts + 1] = cb.altName
+                    end
+                end
+            end
+
+            local currentPrimary = findRosterMemberByName(state.primaryName)
+            if not currentPrimary or not CanKickMember(currentPrimary) or type(GuildUninvite) ~= 'function' then
+                resetKickState()
+                kickDialog:Hide()
+                return
+            end
+
+            GuildUninvite(currentPrimary.name)
+
+            if #selectedAlts > 0 then
+                local nextAlt = table.remove(selectedAlts, 1)
+                kickState = {
+                    step = 'alt',
+                    currentAltName = nextAlt,
+                    pendingAlts = selectedAlts,
+                }
+                renderKickDialog()
+            else
+                resetKickState()
+                kickDialog:Hide()
+            end
+        elseif state.step == 'alt' then
+            local altName = state.currentAltName
+            local remaining = state.pendingAlts or {}
+            local currentAlt = findRosterMemberByName(altName)
+            if not currentAlt or not CanKickMember(currentAlt) or type(GuildUninvite) ~= 'function' then
+                resetKickState()
+                kickDialog:Hide()
+                return
+            end
+
+            GuildUninvite(currentAlt.name)
+
+            if #remaining > 0 then
+                local nextAlt = table.remove(remaining, 1)
+                kickState = {
+                    step = 'alt',
+                    currentAltName = nextAlt,
+                    pendingAlts = remaining,
+                }
+                renderKickDialog()
+            else
+                resetKickState()
+                kickDialog:Hide()
+            end
+        else
+            resetKickState()
+            kickDialog:Hide()
+        end
+    end)
+
+    cancelButton:SetScript('OnClick', function()
+        resetKickState()
+        kickDialog:Hide()
+    end)
+
+    kickDialog:SetScript('OnHide', function()
+        resetKickState()
+    end)
+
+    return kickDialog
+end
+
+local function OpenKickDialog(member)
+    if not CanKickMember(member) then return end
+    local alts = collectKickableAlts(member)
+    local altNames = {}
+    for i = 1, #alts do
+        altNames[#altNames + 1] = alts[i].name
+    end
+    kickState = {
+        step = 'primary',
+        primaryName = member.name,
+        altNames = altNames,
+        pendingAlts = {},
+    }
+    ensureKickDialog()
+    renderKickDialog()
+    kickDialog:Show()
+end
+
 local function ShowMemberMenu(row)
     local member = row.member
     if not member then return end
@@ -210,6 +548,9 @@ local function ShowMemberMenu(row)
         Action(T('Запросити в групу'), function() OldKraken:InvitePlayer(member.name) end, not member.isOnline)
         Action(T('Шепнути'), function() ChatFrame_SendTell(member.name) end, not member.isOnline)
         Action(T("Скопіювати ім'я"), function() CopyName(member.name) end)
+        if CanKickMember(member) then
+            Action(T('Вигнати з гільдії'), function() OpenKickDialog(member) end)
+        end
     end, 'MENU')
     ToggleDropDownMenu(1, nil, memberMenu, 'cursor', 0, 0)
     local list = _G and _G.DropDownList1
@@ -979,6 +1320,15 @@ local function CreateRosterWindow(parent)
             end
         end)
         panel.makeMainButton:Hide()
+        panel.kickButton = makeActionBtn(T('Вигнати з гільдії'), 32, 180, 'danger', function()
+            if panel.member and CanKickMember(panel.member) then
+                OpenKickDialog(panel.member)
+            end
+        end)
+        panel.kickButton:SetSize(180, 26)
+        panel.kickButton:ClearAllPoints()
+        panel.kickButton:SetPoint('TOPLEFT', panel, 'TOPLEFT', 32, -382)
+        panel.kickButton:Hide()
 
         local altsPanel = CreateFrame('Frame', nil, panel)
         altsPanel:SetPoint('TOPLEFT', panel, 'TOPLEFT', 14, -412)
@@ -1273,6 +1623,13 @@ RenderMemberProfile = function(member)
         local showMakeMain = selfMember and altGroup and altGroup.main ~= memberShort
         if type(panel.makeMainButton.SetShown) == 'function' then
             panel.makeMainButton:SetShown(showMakeMain and true or false)
+        end
+    end
+    if panel.kickButton then
+        local canKick = CanKickMember(member)
+        setButtonEnabled(panel.kickButton, canKick)
+        if type(panel.kickButton.SetShown) == 'function' then
+            panel.kickButton:SetShown(canKick)
         end
     end
 
@@ -1819,11 +2176,15 @@ function Roster:Load()
                     if valid then lastOnline = {years = values[2], months = values[3], days = values[4], hours = values[5]} end
                 end
             end
+            local parsedRank = tonumber(rankIndex)
+            if parsedRank ~= nil and not isValidRankIndex(parsedRank) then
+                parsedRank = nil
+            end
             rosterData[#rosterData + 1] = {
                 name = name,
                 nameLower = string.lower(name),
                 rank = rankName,
-                rankIndex = tonumber(rankIndex) or 0,
+                rankIndex = parsedRank,
                 level = tonumber(level) or 0,
                 class = className or classFileName,
                 classFile = classFileName,
