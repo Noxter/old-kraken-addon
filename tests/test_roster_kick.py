@@ -16,7 +16,6 @@ def setup_env(lang='ukUA'):
         removedGuids = {}
         canGuildRemoveVal = true
         inCombatLockdown = false
-        useGuildUninvite = true
         function InCombatLockdown() return inCombatLockdown end
         rosterMembers = {
             { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
@@ -49,9 +48,6 @@ def setup_env(lang='ukUA'):
         function GetGuildRosterLastOnline() return 0, 0, 1, 2 end
         function GetServerTime() return 1700000000 end
         function CanGuildRemove() return canGuildRemoveVal end
-        function GuildUninvite(name)
-            removedGuids[#uninviteCalls + 1] = name
-        end
         C_Club = {
             GetGuildClubId = function() return 77 end,
             GetClubMembers = function()
@@ -220,7 +216,7 @@ def test_rank_matrix_and_native_gate():
         -- Rank 0 (GM): can kick 1..7, not self, not rank 0
         setMyRank(0)
         assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 0, guid = 'test-guid' }))
-        assert(not R:CanKickMember({ name = 'Other GM', rankIndex = 0 }))
+        assert(not R:CanKickMember({ name = 'Other GM', rankIndex = 0, guid = 'test-guid' }))
         for r = 1, 7 do
             assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r, guid = 'test-guid' }), 'GM should kick rank ' .. r)
         end
@@ -229,9 +225,9 @@ def test_rank_matrix_and_native_gate():
         setMyRank(1)
         assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 1, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'GM', rankIndex = 0 }))
-        assert(not R:CanKickMember({ name = 'Peer', rankIndex = 1 }))
+        assert(not R:CanKickMember({ name = 'Peer', rankIndex = 1, guid = 'test-guid' }))
         for r = 2, 7 do
-            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r }), 'Rank 1 should kick rank ' .. r)
+            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r, guid = 'test-guid' }), 'Rank 1 should kick rank ' .. r)
         end
 
         -- Rank 2: can kick 3..7, not 0, 1, 2, self
@@ -267,7 +263,7 @@ def test_rank_matrix_and_native_gate():
         -- Invalid member objects
         assert(not R:CanKickMember(nil))
         assert(not R:CanKickMember({}))
-        assert(not R:CanKickMember({ name = '', rankIndex = 3 }))
+        assert(not R:CanKickMember({ name = '', rankIndex = 3, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'Member Three', rankIndex = nil, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'Member Three', rankIndex = -1, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 8, guid = 'test-guid' }))
@@ -387,19 +383,19 @@ def test_sequential_alt_confirmation_and_cancel():
         -- Confirm #1: kicks ONLY Member Three, opens separate dialog for SyncAlt A
         assert(dlg.confirmButton.template == 'UIPanelButtonTemplate')
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Member Three')
+        assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Member Three')
         assert(dlg.confirmButton.scripts.OnClick ~= nil)
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- Confirm #2: kicks ONLY SyncAlt A, opens separate dialog for SyncAlt B
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 2 and uninviteCalls[2] == 'SyncAlt A')
-        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
+        assert(#removedGuids == 2 and removedGuids[2] == 'GUID:SyncAlt A')
+        assert(dlg.confirmButton.scripts.OnClick ~= nil)
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt B', 1, true))
 
         -- Cancel on SyncAlt B: does NOT kick SyncAlt B and closes dialog
         dlg.cancelButton.scripts.OnClick(dlg.cancelButton)
-        assert(#uninviteCalls == 2)
+        assert(#removedGuids == 2)
         assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
         assert(not dlg:IsShown())
     ''')
@@ -423,7 +419,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
         table.remove(rosterMembers, 2)
         R:Load()
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 0, 'missing target from rosterData must deny GuildUninvite')
+        assert(#removedGuids == 0, 'missing target from rosterData must deny GuildUninvite')
         assert(not dlg:IsShown())
 
         -- Empty rosterData -> Confirm must NOT call GuildUninvite
@@ -442,7 +438,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
         rosterMembers = {}
         R:Load()
         clickSecureButton(OldKrakenKickMemberFrame.confirmButton)
-        assert(#uninviteCalls == 0, 'empty rosterData must deny GuildUninvite')
+        assert(#removedGuids == 0, 'empty rosterData must deny GuildUninvite')
         assert(not OldKrakenKickMemberFrame:IsShown())
     ''')
 
@@ -463,7 +459,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = false
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 0, 'must not call GuildUninvite when CanGuildRemove becomes false')
+        assert(#removedGuids == 0, 'must not call GuildUninvite when CanGuildRemove becomes false')
         assert(not dlg:IsShown(), 'must close dialog and not open alt dialog')
     ''')
 
@@ -482,7 +478,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = nil
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 0)
+        assert(#removedGuids == 0)
         assert(not dlg:IsShown())
     ''')
 
@@ -502,7 +498,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         table.remove(rosterMembers, 4) -- remove Member Three
         R:Load()
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 0)
+        assert(#removedGuids == 0)
         assert(not dlg:IsShown())
     ''')
 
@@ -523,14 +519,14 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
 
         -- Confirm primary
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Member Three')
+        assert(#removedGuids == 1 and removedGuids[1] == 'Member Three')
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- SyncAlt A promoted to rank 0 -> loses permission
         rosterMembers[6][3] = 0
         R:Load()
         clickSecureButton(dlg.confirmButton)
-        assert(#uninviteCalls == 1, 'must not call GuildUninvite for alt that lost permission')
+        assert(#removedGuids == 1, 'must not call GuildUninvite for alt that lost permission')
         assert(not dlg:IsShown(), 'must close dialog without advancing to SyncAlt B')
     ''')
 
@@ -570,13 +566,13 @@ def test_native_remove_api_two_word_names_and_guards():
         -- Confirm #1: full two-word primary name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
         assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Hok Mon')
-        assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Hok Mon')
+        assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Hok Mon')
         assert(dlg:IsShown() and dlg.promptText.text:find('Test Alt', 1, true))
 
         -- Confirm #2: full two-word alt name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
         assert(#removedGuids == 2 and removedGuids[2] == 'GUID:Test Alt')
-        assert(#uninviteCalls == 2 and uninviteCalls[2] == 'Test Alt')
+        assert(#removedGuids == 2 and removedGuids[2] == 'GUID:Test Alt')
         assert(not dlg:IsShown())
 
         -- Long names are passed as GUIDs; macro length is no longer relevant.
@@ -595,7 +591,7 @@ def test_native_remove_api_two_word_names_and_guards():
         dropdownItems[#dropdownItems].func()
         assert(dlg:IsShown())
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 2)
+        assert(#removedGuids == 3 and removedGuids[3] == 'GUID:' .. longName)
         assert(not dlg:IsShown())
     ''')
 
