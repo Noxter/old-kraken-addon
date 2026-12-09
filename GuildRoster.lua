@@ -262,7 +262,7 @@ end
 local function buildKickMacroText(targetName)
     if type(targetName) ~= 'string' or targetName == '' then return nil end
     if targetName:find('[\r\n]') then return nil end
-    local macro = '/gkick ' .. targetName
+    local macro = '/gremove ' .. targetName
     if #macro > MAX_SECURE_MACRO_BYTES then return nil end
     return macro
 end
