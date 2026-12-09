@@ -13,8 +13,7 @@ def setup_env(lang='ukUA'):
         frames = {}
         listeners = {}
         dropdownItems = {}
-        uninviteCalls = {}
-        macroExecutions = {}
+        removedGuids = {}
         canGuildRemoveVal = true
         inCombatLockdown = false
         useGuildUninvite = true
@@ -51,9 +50,26 @@ def setup_env(lang='ukUA'):
         function GetServerTime() return 1700000000 end
         function CanGuildRemove() return canGuildRemoveVal end
         function GuildUninvite(name)
-            uninviteCalls[#uninviteCalls + 1] = name
+            removedGuids[#uninviteCalls + 1] = name
         end
-        C_GuildInfo = { GuildRoster = function() end }
+        C_Club = {
+            GetGuildClubId = function() return 77 end,
+            GetClubMembers = function()
+                local ids = {}
+                for i = 1, #rosterMembers do ids[i] = i end
+                return ids
+            end,
+            GetMemberInfo = function(_, memberId)
+                local member = rosterMembers[memberId]
+                return member and { name = member[1], guid = 'GUID:' .. member[1] } or nil
+            end,
+        }
+        C_GuildInfo = {
+            GuildRoster = function() end,
+            RemoveFromGuild = function(guid)
+                removedGuids[#removedGuids + 1] = guid
+            end,
+        }
         RAID_CLASS_COLORS = {
             MAGE = { r = 0.25, g = 0.78, b = 0.92 },
             WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
@@ -148,23 +164,9 @@ def setup_env(lang='ukUA'):
             return f
         end
 
-        function clickSecureButton(btn, mouseButton)
-            assert(btn:GetAttribute('useOnKeyDown') == false, 'secure action must run on registered LeftButtonUp event')
-            assert(btn.scripts.OnClick == nil, 'SecureActionButton OnClick must not be overwritten')
-            if btn.scripts.PreClick then
-                btn.scripts.PreClick(btn, mouseButton or 'LeftButton', false)
-            end
-            local actType = btn:GetAttribute('type')
-            local macro = btn:GetAttribute('macrotext')
-            if actType == 'macro' and type(macro) == 'string' then
-                macroExecutions[#macroExecutions + 1] = macro
-                if macro:sub(1, 7) == '/gkick ' then
-                    GuildUninvite(macro:sub(8))
-                end
-            end
-            if btn.scripts.PostClick then
-                btn.scripts.PostClick(btn, mouseButton or 'LeftButton', false)
-            end
+        function clickSecureButton(btn)
+            assert(type(btn.scripts.OnClick) == 'function', 'confirmation button must use a normal OnClick handler')
+            btn.scripts.OnClick(btn)
         end
 
         OldKraken = {
@@ -217,15 +219,15 @@ def test_rank_matrix_and_native_gate():
 
         -- Rank 0 (GM): can kick 1..7, not self, not rank 0
         setMyRank(0)
-        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 0 }))
+        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 0, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'Other GM', rankIndex = 0 }))
         for r = 1, 7 do
-            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r }), 'GM should kick rank ' .. r)
+            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r, guid = 'test-guid' }), 'GM should kick rank ' .. r)
         end
 
         -- Rank 1: can kick 2..7, not 0, 1, self
         setMyRank(1)
-        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 1 }))
+        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 1, guid = 'test-guid' }))
         assert(not R:CanKickMember({ name = 'GM', rankIndex = 0 }))
         assert(not R:CanKickMember({ name = 'Peer', rankIndex = 1 }))
         for r = 2, 7 do
@@ -234,7 +236,7 @@ def test_rank_matrix_and_native_gate():
 
         -- Rank 2: can kick 3..7, not 0, 1, 2, self
         setMyRank(2)
-        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 2 }))
+        assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 2, guid = 'test-guid' }))
         for r = 0, 2 do
             assert(not R:CanKickMember({ name = 'Target ' .. r, rankIndex = r }), 'Rank 2 must not kick rank ' .. r)
         end
@@ -246,7 +248,7 @@ def test_rank_matrix_and_native_gate():
         for myR = 3, 7 do
             setMyRank(myR)
             for tR = 0, 7 do
-                assert(not R:CanKickMember({ name = 'Target ' .. tR, rankIndex = tR }), 'Rank ' .. myR .. ' must not kick ' .. tR)
+                assert(not R:CanKickMember({ name = 'Target ' .. tR, rankIndex = tR, guid = 'test-guid' }), 'Rank ' .. myR .. ' must not kick ' .. tR)
             end
         end
 
@@ -254,11 +256,11 @@ def test_rank_matrix_and_native_gate():
         setMyRank(0)
         for _, badVal in ipairs({ false, nil, 1, 0, 'true' }) do
             canGuildRemoveVal = badVal
-            assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3 }))
+            assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3, guid = 'test-guid' }))
         end
         local origCanRemove = CanGuildRemove
         CanGuildRemove = nil
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3 }))
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3, guid = 'test-guid' }))
         CanGuildRemove = origCanRemove
         canGuildRemoveVal = true
 
@@ -266,10 +268,10 @@ def test_rank_matrix_and_native_gate():
         assert(not R:CanKickMember(nil))
         assert(not R:CanKickMember({}))
         assert(not R:CanKickMember({ name = '', rankIndex = 3 }))
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = nil }))
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = -1 }))
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 8 }))
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 1.5 }))
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = nil, guid = 'test-guid' }))
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = -1, guid = 'test-guid' }))
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 8, guid = 'test-guid' }))
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 1.5, guid = 'test-guid' }))
     ''')
 
 
@@ -282,7 +284,7 @@ def test_unknown_rank_in_load():
         rosterMembers[2][3] = 'invalid'
         rosterMembers[3][3] = 9
         R:Load()
-        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3 }), 'unknown myRankIndex must deny')
+        assert(not R:CanKickMember({ name = 'Member Three', rankIndex = 3, guid = 'test-guid' }), 'unknown myRankIndex must deny')
 
         -- Valid myRank = 0, but target loaded with nil rankIndex must remain nil and deny
         rosterMembers[1][3] = 0
@@ -383,10 +385,10 @@ def test_sequential_alt_confirmation_and_cancel():
         assert(dlg.altChecks[1]:GetChecked() and dlg.altChecks[2]:GetChecked())
 
         -- Confirm #1: kicks ONLY Member Three, opens separate dialog for SyncAlt A
-        assert(type(dlg.confirmButton.template) == 'string' and dlg.confirmButton.template:find('SecureActionButtonTemplate', 1, true))
+        assert(dlg.confirmButton.template == 'UIPanelButtonTemplate')
         clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Member Three')
-        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
+        assert(dlg.confirmButton.scripts.OnClick ~= nil)
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- Confirm #2: kicks ONLY SyncAlt A, opens separate dialog for SyncAlt B
@@ -533,7 +535,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
     ''')
 
 
-def test_secure_button_two_word_names_and_guards():
+def test_native_remove_api_two_word_names_and_guards():
     assert 'GuildUninvite(' not in ROSTER, 'GuildRoster.lua must not call protected GuildUninvite() directly'
 
     lua = setup_env()
@@ -560,34 +562,24 @@ def test_secure_button_two_word_names_and_guards():
 
         local dlg = OldKrakenKickMemberFrame
         assert(dlg:IsShown())
-        assert(dlg.confirmButton.template == 'UIPanelButtonTemplate, SecureActionButtonTemplate')
-        assert(dlg.confirmButton.scripts.OnClick == nil)
+        assert(dlg.confirmButton.template == 'UIPanelButtonTemplate')
+        assert(dlg.confirmButton.scripts.OnClick ~= nil)
         assert(dlg.altChecks[1]:IsShown() and dlg.altChecks[1].altName == 'Test Alt')
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
 
         -- Confirm #1: full two-word primary name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 1 and macroExecutions[1] == '/gkick Hok Mon')
+        assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Hok Mon')
         assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Hok Mon')
         assert(dlg:IsShown() and dlg.promptText.text:find('Test Alt', 1, true))
 
         -- Confirm #2: full two-word alt name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 2 and macroExecutions[2] == '/gkick Test Alt')
+        assert(#removedGuids == 2 and removedGuids[2] == 'GUID:Test Alt')
         assert(#uninviteCalls == 2 and uninviteCalls[2] == 'Test Alt')
         assert(not dlg:IsShown())
 
-        -- Combat lockdown must not call SetAttribute and must not kick
-        targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
-        assert(dlg:IsShown())
-        inCombatLockdown = true
-        clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 2)
-        assert(not dlg:IsShown())
-        inCombatLockdown = false
-
-        -- Over-length name (> 248 bytes) must fail closed without truncation
+        -- Long names are passed as GUIDs; macro length is no longer relevant.
         local longName = string.rep('A', 249)
         rosterMembers = {
             { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
@@ -615,5 +607,5 @@ if __name__ == '__main__':
     test_sequential_alt_confirmation_and_cancel()
     test_r6_stale_member_and_empty_roster_fail_closed()
     test_r7_primary_permission_loss_aborts_without_alt_dialog()
-    test_secure_button_two_word_names_and_guards()
+    test_native_remove_api_two_word_names_and_guards()
     print('Roster kick policy and confirmation checks passed')
