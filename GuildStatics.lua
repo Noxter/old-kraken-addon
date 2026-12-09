@@ -50,8 +50,10 @@ end
 
 local active, scopeKey, storage, identity = false, nil, nil, nil
 local seq = 0
-local lastSyncQueryAt = 0
-local lastSyncReplyAt = 0
+local lastSyncQueryAt = -SYNC_THROTTLE
+local lastSyncReplyAt = -10
+local pendingStaticRelays = {}
+local nextApplicationAttempt = {}
 
 local function nowTime()
     return type(GetServerTime) == 'function' and GetServerTime() or os.time()
@@ -175,6 +177,7 @@ local function ensureStorage()
     if type(bucket.tombstones) ~= 'table' then bucket.tombstones = {} end
     if type(bucket.myApps) ~= 'table' then bucket.myApps = {} end
     if type(bucket.inboxApps) ~= 'table' then bucket.inboxApps = {} end
+    if type(bucket.appDecisions) ~= 'table' then bucket.appDecisions = {} end
     if type(bucket.announceCooldowns) ~= 'table' then bucket.announceCooldowns = {} end
     active = true
     scopeKey = key
@@ -365,6 +368,29 @@ end
 local function isMemberOnline(name)
     if type(name) ~= 'string' or name == '' then return false end
     if identity and name == identity then return true end
+    if type(GetNumGuildMembers)=='function' and type(GetGuildRosterInfo)=='function' then
+        local ok,total=pcall(GetNumGuildMembers)
+        if ok and type(total)=='number' and total>0 then
+            local wantedName,wantedRealm=name:match('^([^%s%-]+)[%s%-](.+)$')
+            wantedName=wantedName or name
+            if wantedRealm then wantedRealm=wantedRealm:gsub('%-',' ') end
+            local matches,online=0,false
+            for i=1,total do
+                local success,member,_,_,_,_,_,_,_,isOnline=pcall(GetGuildRosterInfo,i)
+                if success and not isSecret(member) and type(member)=='string' then
+                    local memberName,memberRealm=member:match('^([^%s%-]+)[%s%-](.+)$')
+                    memberName=memberName or member
+                    if memberRealm then memberRealm=memberRealm:gsub('%-',' ') end
+                    if memberName==wantedName and (not wantedRealm or not memberRealm or wantedRealm==memberRealm) then
+                        matches=matches+1
+                        online=not isSecret(isOnline) and isOnline==true
+                    end
+                end
+            end
+            if matches==1 then return online end
+            return false
+        end
+    end
     if OldKraken.Roster and type(OldKraken.Roster.members) == 'table' then
         for _, m in ipairs(OldKraken.Roster.members) do
             if m.name == name then return m.online == true end
@@ -423,18 +449,19 @@ local function applyIncomingStatic(sender, payload)
     local tomb = storage.tombstones[s.id]
     if tomb and s.rev <= (tomb.rev or 0) then return end
     local existing = storage.items[s.id]
-    if existing then
+    pendingStaticRelays[s.id] = nil
+    if existing and not existing.relayed then
         if existing.rl ~= sender then return end
         if s.rev < existing.rev then return end
         if s.rev == existing.rev and s.updatedAt <= (existing.updatedAt or 0) then return end
-    elseif countItems(storage.items) >= MAX_STATICS then
+    elseif not existing and countItems(storage.items) >= MAX_STATICS then
         return
     end
     if tomb and s.rev > (tomb.rev or 0) then
         storage.tombstones[s.id] = nil
     end
     local wasInRoster = {}
-    if existing and type(existing.roster) == 'table' then
+    if existing and not existing.relayed and type(existing.roster) == 'table' then
         for _, m in ipairs(existing.roster) do
             if m.name then wasInRoster[m.name] = true end
         end
@@ -448,6 +475,23 @@ local function applyIncomingStatic(sender, payload)
             end
         end
     end
+    fireChanged()
+end
+
+local function applyRelayedStatic(sender, payload)
+    if not ensureStorage() then return end
+    local s = decodeStatic(payload)
+    if not s or sender == s.rl or s.rl == identity then return end
+    pendingStaticRelays[s.id] = nil
+    if storage.tombstones[s.id] then return end
+    local existing = storage.items[s.id]
+    if existing then
+        if not existing.relayed then return end
+        if existing.rl ~= s.rl or s.rev < existing.rev then return end
+        if s.rev == existing.rev and s.updatedAt <= (existing.updatedAt or 0) then return end
+    elseif countItems(storage.items) >= MAX_STATICS then return end
+    s.relayed = true
+    storage.items[s.id] = s
     fireChanged()
 end
 
@@ -496,6 +540,22 @@ local function applyIncomingQuery()
         if s.rl == identity then
             local p = encodeStatic(s)
             if p then comm:SendProtocol('STSYNC', p) end
+        elseif not s.relayed and C_Timer and type(C_Timer.After) == 'function' and not pendingStaticRelays[s.id] then
+            local id, rev, currentScope = s.id, s.rev, scopeKey
+            pendingStaticRelays[id] = rev
+            local attempts = 0
+            local function relay()
+                if pendingStaticRelays[id] ~= rev then return end
+                if not ensureStorage() or scopeKey ~= currentScope then pendingStaticRelays[id] = nil; return end
+                local current = storage.items[id]
+                if not current or current.relayed or current.rev ~= rev or storage.tombstones[id] then pendingStaticRelays[id] = nil; return end
+                local p = encodeStatic(current)
+                if not p then pendingStaticRelays[id] = nil; return end
+                if #(comm.queue or {}) <= 8 and comm:SendProtocol('STRELAY', p) then pendingStaticRelays[id] = nil; return end
+                attempts = attempts + 1
+                if attempts < 6 then C_Timer.After(3, relay) else pendingStaticRelays[id] = nil end
+            end
+            C_Timer.After(math.random(2, 15), relay)
         end
     end
     local serverNow = nowTime()
@@ -531,7 +591,19 @@ local function applyIncomingApplication(sender, payload)
     if not createdAt or createdAt < 0 then return end
 
     local s = storage.items[staticId]
-    if not s or s.rl ~= identity or not s.open then return end
+    if not s or s.rl ~= identity then return end
+
+    local decision = storage.appDecisions[appId]
+    if type(decision) == 'table' and decision.sentBy == sender and decision.staticId == staticId and decision.applicant == applicant then
+        if comm and comm.ready then
+            comm:SendProtocol('STRESP',codec._pack({appId,staticId,applicant,decision.status,tostring(decision.updatedAt)}),sender)
+        end
+        return
+    end
+    if not s.open then return end
+
+    local prior = storage.inboxApps[appId]
+    if prior and prior.sentBy == sender and prior.staticId == staticId and prior.applicant == applicant then return end
 
     local existingId = findInboxApp(staticId, applicant)
     if existingId then
@@ -573,6 +645,8 @@ local function applyIncomingResponse(sender, payload)
     local myApp = storage.myApps[appKey]
     if myApp and myApp.id == appId then
         myApp.status = decision
+        myApp.delivery = 'delivered'
+        nextApplicationAttempt[appId] = nil
         myApp.updatedAt = updatedAt
         local label = decision == 'accepted' and T('Прийнято') or T('Відхилено')
         chatInfo(string.format(T('Заявка у статик «%s» (%s): %s.'), s.name, applicant, label))
@@ -584,6 +658,7 @@ if comm and type(comm.RegisterHandler) == 'function' then
     comm:RegisterHandler('STNEW', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
     comm:RegisterHandler('STUPD', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
     comm:RegisterHandler('STSYNC', function(sender, _, payload) applyIncomingStatic(sender, payload) end)
+    comm:RegisterHandler('STRELAY', function(sender, _, payload) applyRelayedStatic(sender, payload) end)
     comm:RegisterHandler('STDEL', function(sender, _, payload) applyIncomingDelete(sender, payload) end)
     comm:RegisterHandler('STQ', function() applyIncomingQuery() end)
     comm:RegisterHandler('STAPP', function(sender, _, payload) applyIncomingApplication(sender, payload) end)
@@ -595,13 +670,16 @@ if type(OldKraken.On) == 'function' then
         if kind ~= 'STAPP' or not ensureStorage() then return end
         local changed = false
         for key, app in pairs(storage.myApps) do
-            if app.status == 'pending' and ((dropID and app.commId == dropID) or (target and app.rl == target)) then
-                storage.myApps[key] = nil
+            if app.status == 'pending' and ((dropID and app.commId == dropID) or (not dropID and target and app.rl == target)) then
+                app.delivery = 'waiting'
+                app.queuedOffline = true
+                app.origin = app.origin or identity
+                app.commId = nil
+                nextApplicationAttempt[app.id] = nowTime() + 30
                 changed = true
             end
         end
         if changed then
-            chatError(T('РЛ офлайн — не вдалося доставити заявку. Спробуйте пізніше.'))
             fireChanged()
         end
     end)
@@ -803,6 +881,36 @@ function Statics:RemoveRosterMember(staticId, memberName)
     return true
 end
 
+local function sendPendingApplication(app)
+    if not app or app.status ~= 'pending' or app.origin ~= identity or not comm or not comm.ready then return false end
+    local s = storage.items[app.staticId]
+    if not s or s.relayed or s.rl ~= app.rl or not isMemberOnline(s.rl) then return false end
+    local payload = codec._pack({app.id, app.staticId, app.applicant, app.classFile,
+        tostring(app.level), app.role, app.attendance, app.note or '', tostring(app.createdAt)})
+    local ok, commId = comm:SendProtocol('STAPP', payload, s.rl)
+    if ok then app.commId = commId; app.delivery = 'sent' end
+    return ok
+end
+
+local function retryPendingApplications()
+    if not ensureStorage() then return end
+    local now, needsSync = nowTime(), false
+    for _, app in pairs(storage.myApps) do
+        if app.status == 'pending' and app.queuedOffline and app.origin == identity then
+            needsSync = true
+            if now >= (nextApplicationAttempt[app.id] or 0) then
+                nextApplicationAttempt[app.id] = now + 60
+                if sendPendingApplication(app) then fireChanged() end
+            end
+        end
+    end
+    if needsSync and Statics.RequestSync then Statics:RequestSync(false) end
+end
+
+if C_Timer and type(C_Timer.NewTicker) == 'function' then
+    C_Timer.NewTicker(15, retryPendingApplications)
+end
+
 function Statics:SubmitApplication(staticId, params)
     if not ensureStorage() or not identity then return false, 'unavailable' end
     local s = storage.items[staticId]
@@ -868,24 +976,16 @@ function Statics:SubmitApplication(staticId, params)
         return true, appId
     end
 
-    if not isMemberOnline(s.rl) then
-        return false, 'rl_offline'
-    end
-    if not comm or not comm.ready then
-        return false, 'transport_unavailable'
-    end
-
-    local payload = codec._pack({
-        appId, staticId, applicant, classFile, tostring(level), role, attendance, note, tostring(now),
-    })
-    local ok, commIdOrErr = comm:SendProtocol('STAPP', payload, s.rl)
-    if not ok then
-        return false, commIdOrErr or 'whisper_unavailable'
-    end
-
-    myApp.commId = commIdOrErr
+    myApp.origin = identity
+    myApp.queuedOffline = true
+    myApp.delivery = 'waiting'
     storage.myApps[appKey] = myApp
-    chatInfo(string.format(T('Заявку у статик «%s» (%s) надіслано РЛу %s.'), s.name, applicant, s.rl))
+    nextApplicationAttempt[appId] = now + 60
+    if sendPendingApplication(myApp) then
+        chatInfo(string.format(T('Заявку у статик «%s» (%s) надіслано РЛу %s.'), s.name, applicant, s.rl))
+    else
+        chatInfo(T('Заявку збережено; зайдіть цим персонажем, коли РЛ буде онлайн.'))
+    end
     fireChanged()
     return true, appId
 end
@@ -924,6 +1024,18 @@ function Statics:DecideApplication(appId, decision)
     local now = nowTime()
     app.status = decision
     app.updatedAt = now
+
+    local decisions = storage.appDecisions
+    local count,oldest,oldestTime = 0,nil,nil
+    for k,prior in pairs(decisions) do
+        if type(prior)~='table' or type(prior.updatedAt)~='number' or now-prior.updatedAt>604800 then decisions[k]=nil
+        else
+            count=count+1
+            if not oldestTime or prior.updatedAt<oldestTime then oldest,oldestTime=k,prior.updatedAt end
+        end
+    end
+    if count>=1000 and oldest then decisions[oldest]=nil end
+    decisions[app.id]={sentBy=app.sentBy,staticId=app.staticId,applicant=app.applicant,status=decision,updatedAt=now}
 
     if decision == 'accepted' then
         local addedToRoster = false

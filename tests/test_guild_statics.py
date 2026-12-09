@@ -4,7 +4,7 @@ from lupa.lua51 import LuaRuntime
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_env(player_name='Noxter', server_time=1700000000):
+def make_env(player_name='Noxter', server_time=1700000000, enable_timers=False):
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.execute(f'''
         local now = {server_time}
@@ -73,6 +73,8 @@ def make_env(player_name='Noxter', server_time=1700000000):
             }},
         }}
     ''')
+    if enable_timers:
+        lua.execute("C_Timer={NewTicker=function(_,fn) applicationTimer=fn end,After=function(_,fn) end}")
     for fname in ('Database.lua', 'Locale.lua', 'Communication.lua', 'GroupFinder.lua', 'GroupFinderChat.lua', 'GuildStatics.lua'):
         lua.execute((ROOT / fname).read_text(encoding='utf-8'))
     lua.execute('''
@@ -165,7 +167,7 @@ def test_whisper_fail_closed_and_self_app_local():
         assert(called == false, 'STAPP on GUILD must be rejected')
         comm.handlers['STAPP'] = origHandler
 
-        -- 4. Offline RL blocks SubmitApplication
+        -- 4. Offline RL leaves a locally queued application.
         local remote = S._decodeStatic(S._encodeStatic({
             id = 'stremote1', name = 'Чужий', rl = 'Офлайн', size = 10, style = 'casual',
             loot = 'MS > OS', days = { 'Пт' }, timeStart = '21:00', timeEnd = '23:00',
@@ -175,7 +177,7 @@ def test_whisper_fail_closed_and_self_app_local():
         local okOff, errOff = S:SubmitApplication('stremote1', {
             applicant = 'Noxter', classFile = 'WARRIOR', level = 60, role = 'T', attendance = 'full', note = ''
         })
-        assert(okOff == false and errOff == 'rl_offline', tostring(errOff))
+        assert(okOff == true and S:GetMyAppFor('stremote1','Noxter').delivery=='waiting', tostring(errOff))
     ''')
 
 
@@ -266,7 +268,7 @@ def test_sentby_applicant_and_whisper_dropped():
         assert(ok == true)
         assert(S:GetMyAppFor({static_id!r}, 'ДругийАльт') ~= nil)
         OldKraken:Fire('COMM_WHISPER_DROPPED', 'STAPP', 'Лидер', 'targetOffline', nil)
-        assert(S:GetMyAppFor({static_id!r}, 'ДругийАльт') == nil, 'Dropped WHISPER must clear pending app')
+        assert(S:GetMyAppFor({static_id!r}, 'ДругийАльт').delivery == 'waiting', 'Dropped WHISPER must keep the application queued')
     ''')
 
 

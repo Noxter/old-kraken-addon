@@ -54,6 +54,7 @@ local CARD_H = 276
 local CARD_GAP = 14
 
 local pageFrame, scrollChild, refreshUI
+local pageSyncTicker
 local currentView = 'browse' -- 'browse' | 'author' | 'details'
 local selectedStaticId = nil
 local pendingDeepLinkId = nil
@@ -397,7 +398,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local size = tonumber(s.size) or 20
     local rlText = makeLabel(card, 12, false, c.mutedText)
     rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
-    rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size))
+    rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size) .. (s.relayed and (' · ' .. T('неперевірена копія')) or ''))
 
     -- Structured metadata panel (Schedule / Loot / Roster)
     local metaPanel = UIStyle.PanelFrame(card, 'panelEdge')
@@ -1874,9 +1875,6 @@ local function renderDetails()
 
     updateSubmitState = function()
         if not submitBtn then return end
-        local me = Statics:GetPlayerIdentity()
-        local isSelf = (s.rl == me)
-        local rlOnline = isSelf or Statics:IsPlayerOnline(s.rl)
         local inRoster = Statics:IsInRoster(s.id, selectedChar.name)
         local existingApp = Statics:GetMyAppFor(s.id, selectedChar.name)
         local isPending = existingApp and existingApp.status == 'pending'
@@ -1895,7 +1893,7 @@ local function renderDetails()
             noteBox:SetText(noteText)
             noteCounter:SetText(string.format('%d / 150 B', #noteText))
             setFormReadOnly(true)
-            statusHint:SetText(T('Заявку надіслано · очікує розгляду РЛа'))
+            statusHint:SetText(existingApp.delivery == 'waiting' and T('Заявку збережено · зайдіть цим персонажем, коли РЛ онлайн') or T('Заявку надіслано · очікує розгляду РЛа'))
             statusHint:Show()
             submitBtn:Hide()
             withdrawBtn:Show()
@@ -1918,9 +1916,6 @@ local function renderDetails()
             setBtnEnabled(submitBtn, false)
         elseif inRoster then
             submitBtn:SetText(T('Ви вже в складі'))
-            setBtnEnabled(submitBtn, false)
-        elseif not rlOnline then
-            submitBtn:SetText(T('РЛ офлайн — спробуйте пізніше'))
             setBtnEnabled(submitBtn, false)
         elseif filled >= s.size then
             submitBtn:SetText(T('Подати заявку в резерв'))
@@ -2023,6 +2018,11 @@ local function createPage(parent)
 
     pageFrame:SetScript('OnShow', function()
         Statics:RequestSync(false)
+        if not pageSyncTicker and C_Timer and type(C_Timer.NewTicker) == 'function' then
+            pageSyncTicker = C_Timer.NewTicker(30, function()
+                if pageFrame and pageFrame:IsShown() then Statics:RequestSync(false) end
+            end)
+        end
         if pendingDeepLinkId and Statics:GetStatic(pendingDeepLinkId) then
             selectedStaticId = pendingDeepLinkId
             currentView = 'details'
@@ -2032,6 +2032,8 @@ local function createPage(parent)
     end)
 
     pageFrame:SetScript('OnHide', function()
+        if pageSyncTicker and type(pageSyncTicker.Cancel) == 'function' then pageSyncTicker:Cancel() end
+        pageSyncTicker = nil
         stopCooldownTimer()
         if not pendingDeepLinkId then
             currentView = 'browse'

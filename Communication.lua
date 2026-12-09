@@ -121,7 +121,7 @@ local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
     WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
     GRALT = true, GRALTQ = true,
-    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STQ = true, STAPP = true, STRESP = true }
+    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STRESP = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
