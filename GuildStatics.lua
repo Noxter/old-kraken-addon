@@ -481,10 +481,16 @@ end
 local function applyRelayedStatic(sender, payload)
     if not ensureStorage() then return end
     local s = decodeStatic(payload)
-    if not s or sender == s.rl or s.rl == identity then return end
+    if not s or type(sender) ~= 'string' or sender == '' or sender == s.rl then return end
     pendingStaticRelays[s.id] = nil
     if storage.tombstones[s.id] then return end
     local existing = storage.items[s.id]
+    if identity and s.rl == identity then
+        if existing or countItems(storage.items) >= MAX_STATICS then return end
+        storage.items[s.id] = s
+        fireChanged()
+        return
+    end
     if existing then
         if not existing.relayed then return end
         if existing.rl ~= s.rl or s.rev < existing.rev then return end
