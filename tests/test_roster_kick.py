@@ -149,6 +149,7 @@ def setup_env(lang='ukUA'):
         end
 
         function clickSecureButton(btn, mouseButton)
+            assert(btn:GetAttribute('useOnKeyDown') == false, 'secure action must run on registered LeftButtonUp event')
             assert(btn.scripts.OnClick == nil, 'SecureActionButton OnClick must not be overwritten')
             if btn.scripts.PreClick then
                 btn.scripts.PreClick(btn, mouseButton or 'LeftButton', false)
