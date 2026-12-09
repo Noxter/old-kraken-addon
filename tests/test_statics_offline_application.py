@@ -77,7 +77,7 @@ def test_online_status_uses_actual_roster():
 
 
 def test_relayed_static_application_waits_for_direct_sync_and_delivers():
-    owner=make_env('Лідер',enable_timers=True)
+    owner=make_env('Лидер',enable_timers=True)
     peer=make_env('Помічник',enable_timers=True)
     viewer=make_env('Гравець',enable_timers=True)
     owner.execute('''
@@ -93,7 +93,7 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
         local C=OldKraken.Communication
         local pending
         C_Timer.After=function(_,fn) pending=fn end
-        C.handlers.STNEW('Лідер',nil,payload)
+        C.handlers.STNEW('Лидер',nil,payload)
         C.queue={}
         C.handlers.STQ('Гравець',nil,'')
         assert(pending); pending()
@@ -107,7 +107,7 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
     viewer.execute('''
         local S=OldKraken.GuildStatics; local C=OldKraken.Communication
         assert(S:GetStatic(staticId).relayed)
-        OldKraken.Roster.members={{name='Лідер',online=false}}
+        OldKraken.Roster.members={{name='Лидер',online=false}}
         C.queue={}; C.pendingTransmissions={}; C.reservedReplaySlots=0
         local ok=S:SubmitApplication(staticId,{applicant='Гравець',classFile='MAGE',level=60,role='D',attendance='full',note='from-relay'})
         assert(ok and #C.queue==0)
@@ -118,7 +118,7 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
     viewer.execute(source)
     viewer.execute('''
         local S=OldKraken.GuildStatics; local C=OldKraken.Communication
-        OldKraken.Roster.members={{name='Лідер',online=true}}
+        OldKraken.Roster.members={{name='Лидер',online=true}}
         AdvanceTime(31)
         applicationTimer()
         stqFrames={}
@@ -137,7 +137,7 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
     ''')
     for frame in owner.globals().syncFrames.values():
         viewer.globals().frame=frame
-        viewer.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'GUILD','Лідер')")
+        viewer.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'GUILD','Лидер')")
     viewer.execute('''
         local S=OldKraken.GuildStatics; local C=OldKraken.Communication
         assert(not S:GetStatic(staticId).relayed,'direct sync must clear relayed flag')
@@ -145,7 +145,7 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
         assert(S:GetMyAppFor(staticId,'Гравець').delivery=='sent')
         appFrames={}
         for _,q in ipairs(C.queue) do if q.job.kind=='STAPP' then
-            assert(q.channel=='WHISPER' and q.target=='Лідер'); appFrames[#appFrames+1]=q.message
+            assert(q.channel=='WHISPER' and q.target=='Лидер'); appFrames[#appFrames+1]=q.message
         end end
         assert(#appFrames>0)
     ''')
