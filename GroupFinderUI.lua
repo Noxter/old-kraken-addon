@@ -2020,12 +2020,15 @@ local function createWindow(parent)
                 card:SetPoint('TOPLEFT',picker.content,'TOPLEFT',((count-1)%3)*270,-math.floor((count-1)/3)*70)
                 card.fill=card:CreateTexture(nil,'BACKGROUND'); card.fill:SetAllPoints(card)
                 card.edges={}
+                local edgeSize=1.5
                 for _,side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'}) do
                     local edge=card:CreateTexture(nil,'OVERLAY')
+                    if type(edge.SetSnapToPixelGrid)=='function' then edge:SetSnapToPixelGrid(false) end
+                    if type(edge.SetTexelSnappingBias)=='function' then edge:SetTexelSnappingBias(0) end
                     if side=='TOP' or side=='BOTTOM' then
-                        edge:SetPoint(side..'LEFT',card,side..'LEFT',0,0); edge:SetPoint(side..'RIGHT',card,side..'RIGHT',0,0); edge:SetHeight(1)
+                        edge:SetPoint(side..'LEFT',card,side..'LEFT',0,0); edge:SetPoint(side..'RIGHT',card,side..'RIGHT',0,0); edge:SetHeight(edgeSize)
                     else
-                        edge:SetPoint('TOP'..side,card,'TOP'..side,0,0); edge:SetPoint('BOTTOM'..side,card,'BOTTOM'..side,0,0); edge:SetWidth(1)
+                        edge:SetPoint('TOP'..side,card,'TOP'..side,0,0); edge:SetPoint('BOTTOM'..side,card,'BOTTOM'..side,0,0); edge:SetWidth(edgeSize)
                     end
                     card.edges[#card.edges+1]=edge
                 end

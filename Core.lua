@@ -69,48 +69,50 @@ function OldKraken.UIStyle.EmblemPath()
 end
 
 local function addOutline(frame, color)
-    local top = frame:CreateTexture(nil, 'BORDER')
-    top.isOldKrakenEdge = true
-    top:SetPoint('TOPLEFT', frame, 'TOPLEFT', 0, 0)
-    top:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', 0, 0)
-    top:SetHeight(1)
-    top:SetColorTexture(unpack(color))
-
-    local bottom = frame:CreateTexture(nil, 'BORDER')
-    bottom.isOldKrakenEdge = true
-    bottom:SetPoint('BOTTOMLEFT', frame, 'BOTTOMLEFT', 0, 0)
-    bottom:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', 0, 0)
-    bottom:SetHeight(1)
-    bottom:SetColorTexture(unpack(color))
-
-    local left = frame:CreateTexture(nil, 'BORDER')
-    left.isOldKrakenEdge = true
-    left:SetPoint('TOPLEFT', frame, 'TOPLEFT', 0, 0)
-    left:SetPoint('BOTTOMLEFT', frame, 'BOTTOMLEFT', 0, 0)
-    left:SetWidth(1)
-    left:SetColorTexture(unpack(color))
-
-    local right = frame:CreateTexture(nil, 'BORDER')
-    right.isOldKrakenEdge = true
-    right:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', 0, 0)
-    right:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', 0, 0)
-    right:SetWidth(1)
-    right:SetColorTexture(unpack(color))
-
-    return {top, bottom, left, right}
+    local edgeSize = 1.5
+    local edges = {}
+    for i, side in ipairs({'TOP', 'BOTTOM', 'LEFT', 'RIGHT'}) do
+        local edge = frame:CreateTexture(nil, 'BORDER')
+        edge.isOldKrakenEdge = true
+        if type(edge.SetSnapToPixelGrid) == 'function' then
+            edge:SetSnapToPixelGrid(false)
+        end
+        if type(edge.SetTexelSnappingBias) == 'function' then
+            edge:SetTexelSnappingBias(0)
+        end
+        if side == 'TOP' or side == 'BOTTOM' then
+            edge:SetPoint(side .. 'LEFT', frame, side .. 'LEFT', 0, 0)
+            edge:SetPoint(side .. 'RIGHT', frame, side .. 'RIGHT', 0, 0)
+            edge:SetHeight(edgeSize)
+        else
+            edge:SetPoint('TOP' .. side, frame, 'TOP' .. side, 0, 0)
+            edge:SetPoint('BOTTOM' .. side, frame, 'BOTTOM' .. side, 0, 0)
+            edge:SetWidth(edgeSize)
+        end
+        edge:SetColorTexture(unpack(color))
+        edges[i] = edge
+    end
+    return edges
 end
 
 local function addPanelOutline(frame, x, y, width, height, color)
+    local edgeSize = 1.5
     local function edge(point, offsetX, offsetY, edgeWidth, edgeHeight)
         local texture = frame:CreateTexture(nil, 'BORDER')
+        if type(texture.SetSnapToPixelGrid) == 'function' then
+            texture:SetSnapToPixelGrid(false)
+        end
+        if type(texture.SetTexelSnappingBias) == 'function' then
+            texture:SetTexelSnappingBias(0)
+        end
         texture:SetPoint(point, frame, 'TOPLEFT', offsetX, offsetY)
         texture:SetSize(edgeWidth, edgeHeight)
         texture:SetColorTexture(unpack(color))
     end
-    edge('TOPLEFT', x, y, width, 1)
-    edge('BOTTOMLEFT', x, y - height + 1, width, 1)
-    edge('TOPLEFT', x, y, 1, height)
-    edge('TOPRIGHT', x + width - 1, y, 1, height)
+    edge('TOPLEFT', x, y, width, edgeSize)
+    edge('BOTTOMLEFT', x, y - height, width, edgeSize)
+    edge('TOPLEFT', x, y, edgeSize, height)
+    edge('TOPRIGHT', x + width, y, edgeSize, height)
 end
 
 local function slicePill(parent, layer, sublayer, capWidth, insets)
@@ -170,10 +172,12 @@ function OldKraken.UIStyle.Window(frame)
     header:SetHeight(30)
     header:SetColorTexture(unpack(colors.header))
     local accent = frame:CreateTexture(nil, 'ARTWORK')
+    if type(accent.SetSnapToPixelGrid) == 'function' then accent:SetSnapToPixelGrid(false) end
+    if type(accent.SetTexelSnappingBias) == 'function' then accent:SetTexelSnappingBias(0) end
     accent:SetColorTexture(unpack(colors.brandGold))
     accent:SetPoint('TOPLEFT', frame, 'TOPLEFT', 0, -30)
     accent:SetPoint('TOPRIGHT', frame, 'TOPRIGHT', 0, -30)
-    accent:SetHeight(1)
+    accent:SetHeight(1.5)
     addOutline(frame, colors.panelEdge)
     if frame.TitleText then
         frame.TitleText:SetTextColor(unpack(colors.text))
@@ -559,27 +563,25 @@ function OldKraken.UIStyle.StyleDropDownList(list, predicate)
         fill:SetPoint('TOPLEFT', list, 'TOPLEFT', 6, -6)
         fill:SetPoint('BOTTOMRIGHT', list, 'BOTTOMRIGHT', -6, 6)
         fill:SetColorTexture(colors.panel[1], colors.panel[2], colors.panel[3], 0.98)
-        local top = list:CreateTexture(nil, 'BORDER', nil, -6)
-        top:SetPoint('TOPLEFT', fill, 'TOPLEFT', 0, 0)
-        top:SetPoint('TOPRIGHT', fill, 'TOPRIGHT', 0, 0)
-        top:SetHeight(1)
-        top:SetColorTexture(unpack(colors.buttonEdge))
-        local bottom = list:CreateTexture(nil, 'BORDER', nil, -6)
-        bottom:SetPoint('BOTTOMLEFT', fill, 'BOTTOMLEFT', 0, 0)
-        bottom:SetPoint('BOTTOMRIGHT', fill, 'BOTTOMRIGHT', 0, 0)
-        bottom:SetHeight(1)
-        bottom:SetColorTexture(unpack(colors.buttonEdge))
-        local left = list:CreateTexture(nil, 'BORDER', nil, -6)
-        left:SetPoint('TOPLEFT', fill, 'TOPLEFT', 0, 0)
-        left:SetPoint('BOTTOMLEFT', fill, 'BOTTOMLEFT', 0, 0)
-        left:SetWidth(1)
-        left:SetColorTexture(unpack(colors.buttonEdge))
-        local right = list:CreateTexture(nil, 'BORDER', nil, -6)
-        right:SetPoint('TOPRIGHT', fill, 'TOPRIGHT', 0, 0)
-        right:SetPoint('BOTTOMRIGHT', fill, 'BOTTOMRIGHT', 0, 0)
-        right:SetWidth(1)
-        right:SetColorTexture(unpack(colors.buttonEdge))
-        list.oldKrakenSkinTextures = {fill, top, bottom, left, right}
+        local edgeSize = 1.5
+        local skinTextures = {fill}
+        for _, side in ipairs({'TOP', 'BOTTOM', 'LEFT', 'RIGHT'}) do
+            local edge = list:CreateTexture(nil, 'BORDER', nil, -6)
+            if type(edge.SetSnapToPixelGrid) == 'function' then edge:SetSnapToPixelGrid(false) end
+            if type(edge.SetTexelSnappingBias) == 'function' then edge:SetTexelSnappingBias(0) end
+            if side == 'TOP' or side == 'BOTTOM' then
+                edge:SetPoint(side .. 'LEFT', fill, side .. 'LEFT', 0, 0)
+                edge:SetPoint(side .. 'RIGHT', fill, side .. 'RIGHT', 0, 0)
+                edge:SetHeight(edgeSize)
+            else
+                edge:SetPoint('TOP' .. side, fill, 'TOP' .. side, 0, 0)
+                edge:SetPoint('BOTTOM' .. side, fill, 'BOTTOM' .. side, 0, 0)
+                edge:SetWidth(edgeSize)
+            end
+            edge:SetColorTexture(unpack(colors.buttonEdge))
+            skinTextures[#skinTextures + 1] = edge
+        end
+        list.oldKrakenSkinTextures = skinTextures
     end
     for _, tex in ipairs(list.oldKrakenSkinTextures) do
         if tex and tex.Show then tex:Show() end
@@ -663,18 +665,21 @@ function OldKraken.UIStyle.Dropdown(frame, options)
             fill:SetColorTexture(unpack(colors.button))
             frame.oldKrakenFill = fill
 
+            local edgeSize = 1.5
             local edges = {}
             for i, side in ipairs({'TOP', 'BOTTOM', 'LEFT', 'RIGHT'}) do
                 local edge = frame:CreateTexture(nil, 'BORDER', nil, -6)
                 edge.isOldKrakenEdge = true
+                if type(edge.SetSnapToPixelGrid) == 'function' then edge:SetSnapToPixelGrid(false) end
+                if type(edge.SetTexelSnappingBias) == 'function' then edge:SetTexelSnappingBias(0) end
                 if side == 'TOP' or side == 'BOTTOM' then
                     edge:SetPoint(side .. 'LEFT', fill, side .. 'LEFT', 0, 0)
                     edge:SetPoint(side .. 'RIGHT', fill, side .. 'RIGHT', 0, 0)
-                    edge:SetHeight(1)
+                    edge:SetHeight(edgeSize)
                 else
                     edge:SetPoint('TOP' .. side, fill, 'TOP' .. side, 0, 0)
                     edge:SetPoint('BOTTOM' .. side, fill, 'BOTTOM' .. side, 0, 0)
-                    edge:SetWidth(1)
+                    edge:SetWidth(edgeSize)
                 end
                 edge:SetColorTexture(unpack(colors.buttonEdge))
                 edges[i] = edge
@@ -863,7 +868,7 @@ end
 function OldKraken.UIStyle.Divider(parent)
     local colors = OldKraken.UIStyle.Colors
     local line = solid(parent, 'ARTWORK', colors.divider)
-    line:SetHeight(1)
+    line:SetHeight(1.5)
     return line
 end
 

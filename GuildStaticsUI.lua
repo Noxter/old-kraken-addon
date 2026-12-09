@@ -167,7 +167,6 @@ end
 local function makeSelectButton(parent, w, h)
     local btn = makeButton(parent, nil)
     btn:SetSize(w, h)
-    tintBorder(btn, UIStyle.Colors.brandGold, 0.35)
     attachGoldChevron(btn)
     return btn
 end
