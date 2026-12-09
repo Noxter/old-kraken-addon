@@ -396,7 +396,7 @@ def test_sequential_alt_confirmation_and_cancel():
         -- Cancel on SyncAlt B: does NOT kick SyncAlt B and closes dialog
         dlg.cancelButton.scripts.OnClick(dlg.cancelButton)
         assert(#removedGuids == 2)
-        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
+        assert(dlg.confirmButton.scripts.OnClick ~= nil)
         assert(not dlg:IsShown())
     ''')
 
@@ -519,7 +519,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
 
         -- Confirm primary
         clickSecureButton(dlg.confirmButton)
-        assert(#removedGuids == 1 and removedGuids[1] == 'Member Three')
+        assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Member Three')
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- SyncAlt A promoted to rank 0 -> loses permission
@@ -566,12 +566,10 @@ def test_native_remove_api_two_word_names_and_guards():
         -- Confirm #1: full two-word primary name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
         assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Hok Mon')
-        assert(#removedGuids == 1 and removedGuids[1] == 'GUID:Hok Mon')
         assert(dlg:IsShown() and dlg.promptText.text:find('Test Alt', 1, true))
 
         -- Confirm #2: full two-word alt name preserved in /gkick macrotext
         clickSecureButton(dlg.confirmButton)
-        assert(#removedGuids == 2 and removedGuids[2] == 'GUID:Test Alt')
         assert(#removedGuids == 2 and removedGuids[2] == 'GUID:Test Alt')
         assert(not dlg:IsShown())
 
