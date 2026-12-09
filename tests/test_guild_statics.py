@@ -83,6 +83,8 @@ def make_env(player_name='Noxter', server_time=1700000000, enable_timers=False):
         OldKraken.Communication.presenceGuild = 'Old Kraken'
         OldKraken.Communication.rosterPresence['Лидер-Forever'] = true
         OldKraken.Communication.rosterVersions['Лидер-Forever'] = '0.5.13-alpha.1'
+        OldKraken.Communication.rosterPresence['Лідер-Forever'] = true
+        OldKraken.Communication.rosterVersions['Лідер-Forever'] = '0.5.13-alpha.1'
         OldKraken.Communication.rosterPresence['Гравець-Forever'] = true
         OldKraken.Communication.rosterVersions['Гравець-Forever'] = '0.5.13-alpha.1'
         OldKraken:Fire('INITIALIZED')
