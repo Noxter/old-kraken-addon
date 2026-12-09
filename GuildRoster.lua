@@ -445,6 +445,9 @@ local function ensureKickDialog()
     if type(confirmButton.RegisterForClicks) == 'function' then
         confirmButton:RegisterForClicks('LeftButtonUp')
     end
+    -- SecureActionButton defaults to the user's ActionButtonUseKeyDown CVar.
+    -- This button only registers LeftButtonUp, so force the secure action to run on release.
+    confirmButton:SetAttribute('useOnKeyDown', false)
     clearKickConfirmAttributes(confirmButton)
     kickDialog.confirmButton = confirmButton
 
