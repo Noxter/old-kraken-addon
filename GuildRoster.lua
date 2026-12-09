@@ -1393,7 +1393,7 @@ local function CreateRosterWindow(parent)
         end)
         panel.kickButton:SetSize(180, 26)
         panel.kickButton:ClearAllPoints()
-        panel.kickButton:SetPoint('TOPLEFT', panel, 'TOPLEFT', 32, -382)
+        panel.kickButton:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -32, -118)
         panel.kickButton:Hide()
 
         local altsPanel = CreateFrame('Frame', nil, panel)
