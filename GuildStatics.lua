@@ -522,9 +522,10 @@ local function applyIncomingDelete(sender, payload)
     if tomb and rev <= (tomb.rev or 0) then return end
     local existing = storage.items[id]
     if existing then
-        if existing.rl ~= sender or rev < existing.rev then return end
+        if existing.rl ~= sender or (not existing.relayed and rev < existing.rev) then return end
         storage.items[id] = nil
     end
+    pendingStaticRelays[id] = nil
     storage.tombstones[id] = { rev = rev, deletedAt = deletedAt, rl = rl }
     clearStaticApps(id, true)
     fireChanged()

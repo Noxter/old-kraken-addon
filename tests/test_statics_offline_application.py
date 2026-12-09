@@ -75,7 +75,90 @@ def test_online_status_uses_actual_roster():
     ''')
 
 
+
+def test_relayed_static_application_waits_for_direct_sync_and_delivers():
+    owner=make_env('Лідер',enable_timers=True)
+    peer=make_env('Помічник',enable_timers=True)
+    viewer=make_env('Гравець',enable_timers=True)
+    owner.execute('''
+        local S=OldKraken.GuildStatics
+        local s=S:SaveStatic({name='Raid',size=10,style='progress',loot='MS',days={'Пн'},
+            timeStart='20:00',timeEnd='23:00',open=true,needs={T=1,H=1,D=5},desc='',roster={}})
+        staticId=s.id; payload=S._encodeStatic(s)
+    ''')
+    for client in (peer,viewer):
+        client.globals().staticId=owner.globals().staticId
+        client.globals().payload=owner.globals().payload
+    peer.execute('''
+        local C=OldKraken.Communication
+        local pending
+        C_Timer.After=function(_,fn) pending=fn end
+        C.handlers.STNEW('Лідер',nil,payload)
+        C.queue={}
+        C.handlers.STQ('Гравець',nil,'')
+        assert(pending); pending()
+        relayFrames={}
+        for _,q in ipairs(C.queue) do if q.job.kind=='STRELAY' then relayFrames[#relayFrames+1]=q.message end end
+        assert(#relayFrames>0)
+    ''')
+    for frame in peer.globals().relayFrames.values():
+        viewer.globals().frame=frame
+        viewer.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'GUILD','Помічник')")
+    viewer.execute('''
+        local S=OldKraken.GuildStatics; local C=OldKraken.Communication
+        assert(S:GetStatic(staticId).relayed)
+        OldKraken.Roster.members={{name='Лідер',online=false}}
+        C.queue={}; C.pendingTransmissions={}; C.reservedReplaySlots=0
+        local ok=S:SubmitApplication(staticId,{applicant='Гравець',classFile='MAGE',level=60,role='D',attendance='full',note='from-relay'})
+        assert(ok and #C.queue==0)
+        assert(S:GetMyAppFor(staticId,'Гравець').delivery=='waiting')
+        C.handlers={}; OldKraken._events={}
+    ''')
+    source=(Path(__file__).resolve().parents[1]/'GuildStatics.lua').read_text(encoding='utf-8')
+    viewer.execute(source)
+    viewer.execute('''
+        local S=OldKraken.GuildStatics; local C=OldKraken.Communication
+        OldKraken.Roster.members={{name='Лідер',online=true}}
+        AdvanceTime(31)
+        applicationTimer()
+        stqFrames={}
+        for _,q in ipairs(C.queue) do if q.job.kind=='STQ' then stqFrames[#stqFrames+1]=q.message end end
+        assert(#stqFrames>0,'pending application must request direct sync')
+        C.queue={}; C.pendingTransmissions={}; C.reservedReplaySlots=0
+    ''')
+    owner.execute("OldKraken.Communication.queue={}; OldKraken.Communication.pendingTransmissions={}; OldKraken.Communication.reservedReplaySlots=0")
+    for frame in viewer.globals().stqFrames.values():
+        owner.globals().frame=frame
+        owner.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'GUILD','Гравець')")
+    owner.execute('''
+        syncFrames={}
+        for _,q in ipairs(OldKraken.Communication.queue) do if q.job.kind=='STSYNC' then syncFrames[#syncFrames+1]=q.message end end
+        assert(#syncFrames>0)
+    ''')
+    for frame in owner.globals().syncFrames.values():
+        viewer.globals().frame=frame
+        viewer.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'GUILD','Лідер')")
+    viewer.execute('''
+        local S=OldKraken.GuildStatics; local C=OldKraken.Communication
+        assert(not S:GetStatic(staticId).relayed,'direct sync must clear relayed flag')
+        AdvanceTime(61); applicationTimer()
+        assert(S:GetMyAppFor(staticId,'Гравець').delivery=='sent')
+        appFrames={}
+        for _,q in ipairs(C.queue) do if q.job.kind=='STAPP' then
+            assert(q.channel=='WHISPER' and q.target=='Лідер'); appFrames[#appFrames+1]=q.message
+        end end
+        assert(#appFrames>0)
+    ''')
+    for frame in viewer.globals().appFrames.values():
+        owner.globals().frame=frame
+        owner.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN',frame,'WHISPER','Гравець')")
+    owner.execute("assert(#OldKraken.GuildStatics:GetInboxForStatic(staticId)==1)")
+
+
+
+
 if __name__=='__main__':
     test_offline_queue_survives_reload_and_sends_privately()
     test_online_status_uses_actual_roster()
+    test_relayed_static_application_waits_for_direct_sync_and_delivers()
     print('Offline application queue checks passed')

@@ -78,7 +78,37 @@ def test_relay_respects_tombstones_and_busy_transport():
     ''')
 
 
+
+def test_owner_delete_overrides_spoofed_relay_and_blocks_second_hop():
+    owner=make_env('Лідер')
+    viewer=make_env('Інший')
+    owner.execute('''
+        local S=OldKraken.GuildStatics
+        local s=S:SaveStatic({name='Raid',size=10,style='progress',loot='MS',days={'Пн'},
+            timeStart='20:00',timeEnd='23:00',open=true,needs={T=1,H=1,D=5},desc='',roster={}})
+        staticId=s.id
+        s.rev=999; spoofedPayload=S._encodeStatic(s); s.rev=1
+    ''')
+    viewer.globals().staticId=owner.globals().staticId
+    viewer.globals().spoofedPayload=owner.globals().spoofedPayload
+    viewer.execute('''
+        local C=OldKraken.Communication
+        local scheduled=0
+        C_Timer={After=function() scheduled=scheduled+1 end}
+        C.handlers.STRELAY('Гравець',nil,spoofedPayload)
+        local s=OldKraken.GuildStatics:GetStatic(staticId)
+        assert(s and s.relayed and s.rev==999)
+        C.handlers.STQ('Інший2',nil,'')
+        assert(scheduled==0,'relayed copy must not be re-relayed')
+        C.handlers.STDEL('Лідер',nil,OldKraken.GroupFinder._pack({staticId,'Лідер','2','1700000000'}))
+        assert(not OldKraken.GuildStatics:GetStatic(staticId),'owner delete must override spoofed relay rev')
+    ''')
+
+
+
+
 if __name__=='__main__':
     test_cached_static_relay_and_owner_authority()
     test_relay_respects_tombstones_and_busy_transport()
+    test_owner_delete_overrides_spoofed_relay_and_blocks_second_hop()
     print('Offline static relay checks passed')
