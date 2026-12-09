@@ -207,6 +207,12 @@ local function releaseReplayReservation(self,job)
     job.replayReserved=0
 end
 
+local function isWhisperCompatible(self, name)
+    local ver = self.GetRosterVersion and self:GetRosterVersion(name)
+    local cmp = type(ver) == 'string' and ver ~= '' and self.CompareVersions and self:CompareVersions(ver, WHISPER_MIN_VERSION)
+    return cmp and cmp >= 0
+end
+
 local function resolveChannel(self, kind, target)
     if not UNICAST_KINDS[kind] or type(target) ~= 'string' or target == '' or #target > 128 or target:find('[%z\1-\31\127]') then
         return 'GUILD', nil
@@ -217,9 +223,7 @@ local function resolveChannel(self, kind, target)
     end
     local me = (type(a) == 'string' and a ~= '') and ((type(b) == 'string' and b ~= '') and (a .. ' ' .. b) or a) or nil
     if me and target == me then return 'GUILD', nil end
-    local ver = self.GetRosterVersion and self:GetRosterVersion(target)
-    local cmp = type(ver) == 'string' and ver ~= '' and self.CompareVersions and self:CompareVersions(ver, WHISPER_MIN_VERSION)
-    if cmp and cmp >= 0 then
+    if isWhisperCompatible(self, target) then
         return 'WHISPER', target
     end
     return 'GUILD', nil
@@ -1595,8 +1599,19 @@ function Communication:OnAddonMessage(prefix, message, channel, sender)
         if not UNICAST_KINDS[kind] then return end
         if type(sender) ~= "string" or sender == "" or #sender > 128 then return end
         if not self:HasRosterAddon(sender) or self.presenceGuild == '' then return end
+        if kind == 'GRALT' and not isWhisperCompatible(self, sender) then return end
     elseif message:sub(1, 4) == "GF2^" then
         local kind = message:match("^GF2%^([A-Z]+)%^")
+        if not kind or not VALID_TYPES[kind] then
+            if type(sender) == "string" and sender ~= "" and #sender <= 128 then
+                local tb = trafficBucket(self, 'INVALID')
+                tb.rxFrags = tb.rxFrags + 1
+                tb.rxBytes = tb.rxBytes + #message
+                self.stats.invalid = self.stats.invalid + 1
+                recordTraffic(self, 'INVALID', 'rxDropped', 1)
+            end
+            return
+        end
         if WHISPER_ONLY_KINDS[kind] then return end
     end
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
