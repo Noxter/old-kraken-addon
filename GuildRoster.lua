@@ -240,8 +240,32 @@ end
 
 local kickDialog, kickState
 
+local MAX_SECURE_MACRO_BYTES = 255
+
+
+local function isInCombatLockdown()
+    return type(InCombatLockdown) == 'function' and InCombatLockdown() == true
+end
+
+local function clearKickConfirmAttributes(btn)
+    if not btn or isInCombatLockdown() then return end
+    if type(btn.SetAttribute) == 'function' then
+        btn:SetAttribute('type', nil)
+        btn:SetAttribute('macrotext', nil)
+    end
+end
+
+local function buildKickMacroText(targetName)
+    if type(targetName) ~= 'string' or targetName == '' then return nil end
+    if targetName:find('[\r\n]') then return nil end
+    local macro = '/gremove ' .. targetName
+    if #macro > MAX_SECURE_MACRO_BYTES then return nil end
+    return macro
+end
+
 local function resetKickState()
     kickState = nil
+    clearKickConfirmAttributes(kickDialog and kickDialog.confirmButton)
 end
 
 local function collectKickableAlts(primaryMember)
@@ -412,13 +436,20 @@ local function ensureKickDialog()
 
     kickDialog.altChecks = {}
 
-    local confirmButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
+    local confirmButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate, SecureActionButtonTemplate')
     if OldKraken.UIStyle and OldKraken.UIStyle.Button then
         OldKraken.UIStyle.Button(confirmButton, 'danger', {rounded = true})
     end
     confirmButton:SetSize(130, 28)
     confirmButton:SetPoint('BOTTOMRIGHT', kickDialog, 'BOTTOMRIGHT', -154, 12)
     confirmButton:SetText(T('Підтвердити'))
+    if type(confirmButton.RegisterForClicks) == 'function' then
+        confirmButton:RegisterForClicks('LeftButtonUp')
+    end
+    -- SecureActionButton defaults to the user's ActionButtonUseKeyDown CVar.
+    -- This button only registers LeftButtonUp, so force the secure action to run on release.
+    confirmButton:SetAttribute('useOnKeyDown', false)
+    clearKickConfirmAttributes(confirmButton)
     kickDialog.confirmButton = confirmButton
 
     local cancelButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
@@ -430,15 +461,23 @@ local function ensureKickDialog()
     cancelButton:SetText(T('Скасувати'))
     kickDialog.cancelButton = cancelButton
 
-    confirmButton:SetScript('OnClick', function()
+    confirmButton:SetScript('PreClick', function(self)
         local state = kickState
         if not state then
+            clearKickConfirmAttributes(self)
             kickDialog:Hide()
             return
         end
+        state.armed = false
+        state.armedAlts = nil
+        if isInCombatLockdown() then
+            return
+        end
 
+        local targetName
+        local selectedAlts
         if state.step == 'primary' then
-            local selectedAlts = {}
+            selectedAlts = {}
             if kickDialog.altChecks then
                 for i = 1, #(state.altNames or {}) do
                     local cb = kickDialog.altChecks[i]
@@ -447,16 +486,53 @@ local function ensureKickDialog()
                     end
                 end
             end
+            targetName = state.primaryName
+        elseif state.step == 'alt' then
+            targetName = state.currentAltName
+        else
+            clearKickConfirmAttributes(self)
+            resetKickState()
+            kickDialog:Hide()
+            return
+        end
 
-            local currentPrimary = findRosterMemberByName(state.primaryName)
-            if not currentPrimary or not CanKickMember(currentPrimary) or type(GuildUninvite) ~= 'function' then
-                resetKickState()
-                kickDialog:Hide()
-                return
-            end
+        local currentTarget = findRosterMemberByName(targetName)
+        if not currentTarget or not CanKickMember(currentTarget) then
+            clearKickConfirmAttributes(self)
+            resetKickState()
+            kickDialog:Hide()
+            return
+        end
 
-            GuildUninvite(currentPrimary.name)
+        local macro = buildKickMacroText(currentTarget.name)
+        if not macro then
+            clearKickConfirmAttributes(self)
+            resetKickState()
+            kickDialog:Hide()
+            return
+        end
 
+        if type(self.SetAttribute) == 'function' then
+            self:SetAttribute('type', 'macro')
+            self:SetAttribute('macrotext', macro)
+        end
+        state.armed = true
+        state.armedAlts = selectedAlts
+    end)
+
+    confirmButton:SetScript('PostClick', function(self)
+        clearKickConfirmAttributes(self)
+        local state = kickState
+        if not state or not state.armed then
+            resetKickState()
+            kickDialog:Hide()
+            return
+        end
+        state.armed = false
+
+        if state.step == 'primary' then
+            local selectedAlts = state.armedAlts or {}
+            state.armedAlts = nil
             if #selectedAlts > 0 then
                 local nextAlt = table.remove(selectedAlts, 1)
                 kickState = {
@@ -470,17 +546,7 @@ local function ensureKickDialog()
                 kickDialog:Hide()
             end
         elseif state.step == 'alt' then
-            local altName = state.currentAltName
             local remaining = state.pendingAlts or {}
-            local currentAlt = findRosterMemberByName(altName)
-            if not currentAlt or not CanKickMember(currentAlt) or type(GuildUninvite) ~= 'function' then
-                resetKickState()
-                kickDialog:Hide()
-                return
-            end
-
-            GuildUninvite(currentAlt.name)
-
             if #remaining > 0 then
                 local nextAlt = table.remove(remaining, 1)
                 kickState = {
