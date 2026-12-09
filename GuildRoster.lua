@@ -175,9 +175,45 @@ local function findRosterMemberByName(name)
     return nil
 end
 
+local function refreshGuildMemberGuids()
+    for i = 1, #rosterData do
+        rosterData[i].guid = nil
+    end
+
+    if not C_Club or type(C_Club.GetGuildClubId) ~= 'function'
+        or type(C_Club.GetClubMembers) ~= 'function'
+        or type(C_Club.GetMemberInfo) ~= 'function' then
+        return false
+    end
+
+    local ok, clubId = pcall(C_Club.GetGuildClubId)
+    if not ok or not clubId then return false end
+
+    local membersOk, memberIds = pcall(C_Club.GetClubMembers, clubId)
+    if not membersOk or type(memberIds) ~= 'table' then return false end
+
+    local guidByName = {}
+    for i = 1, #memberIds do
+        local infoOk, info = pcall(C_Club.GetMemberInfo, clubId, memberIds[i])
+        if infoOk and type(info) == 'table'
+            and type(info.name) == 'string' and info.name ~= ''
+            and info.guid ~= nil then
+            guidByName[info.name] = info.guid
+        end
+    end
+
+    for i = 1, #rosterData do
+        local member = rosterData[i]
+        member.guid = guidByName[member.name]
+    end
+
+    return true
+end
+
 local function CanKickMember(member)
     if not hasNativeGuildRemove() then return false end
-    if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
+    if not C_GuildInfo or type(C_GuildInfo.RemoveFromGuild) ~= 'function' then return false end
+    if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' or member.guid == nil then return false end
     if isSelfMember(member.name) then return false end
     local targetRank = member.rankIndex
     if not isValidRankIndex(targetRank) or targetRank == 0 then return false end
@@ -240,36 +276,8 @@ end
 
 local kickDialog, kickState
 
-local MAX_SECURE_MACRO_BYTES = 255
-
--- Temporary diagnostics for the secure guild-kick button.
-local function kickDebug(message)
-    chatInfo('|cffffcc00[KickDebug]|r ' .. tostring(message))
-end
-
-local function isInCombatLockdown()
-    return type(InCombatLockdown) == 'function' and InCombatLockdown() == true
-end
-
-local function clearKickConfirmAttributes(btn)
-    if not btn or isInCombatLockdown() then return end
-    if type(btn.SetAttribute) == 'function' then
-        btn:SetAttribute('type', nil)
-        btn:SetAttribute('macrotext', nil)
-    end
-end
-
-local function buildKickMacroText(targetName)
-    if type(targetName) ~= 'string' or targetName == '' then return nil end
-    if targetName:find('[\r\n]') then return nil end
-    local macro = '/gkick ' .. targetName
-    if #macro > MAX_SECURE_MACRO_BYTES then return nil end
-    return macro
-end
-
 local function resetKickState()
     kickState = nil
-    clearKickConfirmAttributes(kickDialog and kickDialog.confirmButton)
 end
 
 local function collectKickableAlts(primaryMember)
@@ -440,20 +448,13 @@ local function ensureKickDialog()
 
     kickDialog.altChecks = {}
 
-    local confirmButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate, SecureActionButtonTemplate')
+    local confirmButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
     if OldKraken.UIStyle and OldKraken.UIStyle.Button then
         OldKraken.UIStyle.Button(confirmButton, 'danger', {rounded = true})
     end
     confirmButton:SetSize(130, 28)
     confirmButton:SetPoint('BOTTOMRIGHT', kickDialog, 'BOTTOMRIGHT', -154, 12)
     confirmButton:SetText(T('Підтвердити'))
-    if type(confirmButton.RegisterForClicks) == 'function' then
-        confirmButton:RegisterForClicks('LeftButtonUp')
-    end
-    -- SecureActionButton defaults to the user's ActionButtonUseKeyDown CVar.
-    -- This button only registers LeftButtonUp, so force the secure action to run on release.
-    confirmButton:SetAttribute('useOnKeyDown', false)
-    clearKickConfirmAttributes(confirmButton)
     kickDialog.confirmButton = confirmButton
 
     local cancelButton = CreateFrame('Button', nil, kickDialog, 'UIPanelButtonTemplate')
@@ -465,20 +466,10 @@ local function ensureKickDialog()
     cancelButton:SetText(T('Скасувати'))
     kickDialog.cancelButton = cancelButton
 
-    confirmButton:SetScript('PreClick', function(self)
+    confirmButton:SetScript('OnClick', function()
         local state = kickState
-        kickDebug('PreClick; state=' .. tostring(state and state.step or 'nil')
-            .. '; combat=' .. tostring(isInCombatLockdown())
-            .. '; target=' .. tostring(state and (state.step == 'primary' and state.primaryName or state.currentAltName) or 'nil'))
         if not state then
-            clearKickConfirmAttributes(self)
             kickDialog:Hide()
-            return
-        end
-        state.armed = false
-        state.armedAlts = nil
-        if isInCombatLockdown() then
-            kickDebug('ABORT: combat lockdown')
             return
         end
 
@@ -489,7 +480,8 @@ local function ensureKickDialog()
             if kickDialog.altChecks then
                 for i = 1, #(state.altNames or {}) do
                     local cb = kickDialog.altChecks[i]
-                    if cb and cb:IsShown() and cb:GetChecked() and type(cb.altName) == 'string' and cb.altName ~= '' then
+                    if cb and cb:IsShown() and cb:GetChecked()
+                        and type(cb.altName) == 'string' and cb.altName ~= '' then
                         selectedAlts[#selectedAlts + 1] = cb.altName
                     end
                 end
@@ -498,7 +490,6 @@ local function ensureKickDialog()
         elseif state.step == 'alt' then
             targetName = state.currentAltName
         else
-            clearKickConfirmAttributes(self)
             resetKickState()
             kickDialog:Hide()
             return
@@ -506,49 +497,21 @@ local function ensureKickDialog()
 
         local currentTarget = findRosterMemberByName(targetName)
         if not currentTarget or not CanKickMember(currentTarget) then
-            kickDebug('ABORT: target missing from roster or CanKickMember=false; target=' .. tostring(targetName))
-            clearKickConfirmAttributes(self)
+            chatError(T('Не вдалося вигнати учасника: немає актуальних даних або недостатньо прав.'))
             resetKickState()
             kickDialog:Hide()
             return
         end
 
-        local macro = buildKickMacroText(currentTarget.name)
-        if not macro then
-            kickDebug('ABORT: macro could not be built; target=' .. tostring(currentTarget.name))
-            clearKickConfirmAttributes(self)
+        local ok, err = pcall(C_GuildInfo.RemoveFromGuild, currentTarget.guid)
+        if not ok then
+            chatError(T('Не вдалося виконати вигнання учасника: ') .. tostring(err))
             resetKickState()
             kickDialog:Hide()
             return
         end
-
-        if type(self.SetAttribute) == 'function' then
-            self:SetAttribute('type', 'macro')
-            self:SetAttribute('macrotext', macro)
-        end
-        state.armed = true
-        state.armedAlts = selectedAlts
-        kickDebug('ARMED: type=' .. tostring(self:GetAttribute('type'))
-            .. '; macrotext=' .. tostring(self:GetAttribute('macrotext'))
-            .. '; useOnKeyDown=' .. tostring(self:GetAttribute('useOnKeyDown')))
-    end)
-
-    confirmButton:SetScript('PostClick', function(self)
-        local stateBefore = kickState
-        kickDebug('PostClick; state=' .. tostring(stateBefore and stateBefore.step or 'nil')
-            .. '; armed=' .. tostring(stateBefore and stateBefore.armed or false))
-        clearKickConfirmAttributes(self)
-        local state = kickState
-        if not state or not state.armed then
-            resetKickState()
-            kickDialog:Hide()
-            return
-        end
-        state.armed = false
 
         if state.step == 'primary' then
-            local selectedAlts = state.armedAlts or {}
-            state.armedAlts = nil
             if #selectedAlts > 0 then
                 local nextAlt = table.remove(selectedAlts, 1)
                 kickState = {
@@ -561,7 +524,7 @@ local function ensureKickDialog()
                 resetKickState()
                 kickDialog:Hide()
             end
-        elseif state.step == 'alt' then
+        else
             local remaining = state.pendingAlts or {}
             if #remaining > 0 then
                 local nextAlt = table.remove(remaining, 1)
@@ -575,9 +538,6 @@ local function ensureKickDialog()
                 resetKickState()
                 kickDialog:Hide()
             end
-        else
-            resetKickState()
-            kickDialog:Hide()
         end
     end)
 
@@ -2279,6 +2239,8 @@ function Roster:Load()
             completeScan = false
         end
     end
+
+    refreshGuildMemberGuids()
 
     local comm = OldKraken.Communication
     if comm and type(comm.PruneRosterPresence) == 'function' and completeScan and #rosterData == total then
