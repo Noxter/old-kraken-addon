@@ -1161,6 +1161,7 @@ local english = {
     ["Анонс (%d:%02d)"] = "Announce (%d:%02d)",
     ["Створити й опублікувати"] = "Create & publish",
     ["Зберегти зміни"] = "Save changes",
+    ["Вигляд картки у вітрині"] = "Showcase card preview",
     ["Перевірте поля статика: "] = "Check static fields: ",
     ["Черга заявок (%d)"] = "Application queue (%d)",
     ["Поки немає вхідних заявок."] = "No incoming applications yet.",

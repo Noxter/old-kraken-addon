@@ -1293,10 +1293,13 @@ local function renderAuthor()
     -- Right column: Live Preview + Inbox
     previewCardHolder = track(CreateFrame('Frame', nil, scrollChild))
     previewCardHolder:SetSize(CARD_W, CARD_H)
-    previewCardHolder:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
+    previewCardHolder:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -26)
+    local previewHdr = makeLabel(previewCardHolder, 12, true, c.brandGold)
+    previewHdr:SetPoint('BOTTOMLEFT', previewCardHolder, 'TOPLEFT', 2, 4)
+    previewHdr:SetText(T('Вигляд картки у вітрині'))
     refreshPreview()
 
-    local rightY = -8 - CARD_H - 14
+    local rightY = -26 - CARD_H - 14
     local leftY = -466
     local rosterPanelH = 0
     local inboxPanelH = 0
