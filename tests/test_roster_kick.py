@@ -14,8 +14,11 @@ def setup_env(lang='ukUA'):
         listeners = {}
         dropdownItems = {}
         uninviteCalls = {}
+        macroExecutions = {}
         canGuildRemoveVal = true
+        inCombatLockdown = false
         useGuildUninvite = true
+        function InCombatLockdown() return inCombatLockdown end
         rosterMembers = {
             { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
             { 'Officer One', 'Officer', 1, 60, 'Воїн', 'Stormwind', '', '', true, nil, 'WARRIOR' },
@@ -75,12 +78,17 @@ def setup_env(lang='ukUA'):
         UISpecialFrames = {}
         SlashCmdList = {}
 
-        local function makeFrame(kind, name, parent)
+        local function makeFrame(kind, name, parent, template)
             local f = setmetatable({
-                kind = kind, name = name, parent = parent,
+                kind = kind, name = name, parent = parent, template = template,
                 shown = true, enabled = true, alpha = 1, level = 1,
-                scripts = {}, events = {}, children = {}, vscroll = 0,
+                scripts = {}, events = {}, children = {}, attributes = {}, vscroll = 0,
             }, { __index = function(_, k) if type(k) == 'string' and k:match('^%u') then return function() end end end })
+            function f:SetAttribute(k, v)
+                assert(not inCombatLockdown, 'SetAttribute must not be called during InCombatLockdown')
+                self.attributes[k] = v
+            end
+            function f:GetAttribute(k) return self.attributes[k] end
             function f:SetSize(w, h) self.w = w; self.h = h end
             function f:SetWidth(w) self.w = w end
             function f:SetHeight(h) self.h = h end
@@ -133,11 +141,29 @@ def setup_env(lang='ukUA'):
             return f
         end
 
-        function CreateFrame(kind, name, parent)
-            local f = makeFrame(kind, name, parent)
+        function CreateFrame(kind, name, parent, template)
+            local f = makeFrame(kind, name, parent, template)
             if name then _G[name] = f end
             frames[#frames + 1] = f
             return f
+        end
+
+        function clickSecureButton(btn, mouseButton)
+            assert(btn.scripts.OnClick == nil, 'SecureActionButton OnClick must not be overwritten')
+            if btn.scripts.PreClick then
+                btn.scripts.PreClick(btn, mouseButton or 'LeftButton', false)
+            end
+            local actType = btn:GetAttribute('type')
+            local macro = btn:GetAttribute('macrotext')
+            if actType == 'macro' and type(macro) == 'string' then
+                macroExecutions[#macroExecutions + 1] = macro
+                if macro:sub(1, 7) == '/gkick ' then
+                    GuildUninvite(macro:sub(8))
+                end
+            end
+            if btn.scripts.PostClick then
+                btn.scripts.PostClick(btn, mouseButton or 'LeftButton', false)
+            end
         end
 
         OldKraken = {
@@ -356,18 +382,22 @@ def test_sequential_alt_confirmation_and_cancel():
         assert(dlg.altChecks[1]:GetChecked() and dlg.altChecks[2]:GetChecked())
 
         -- Confirm #1: kicks ONLY Member Three, opens separate dialog for SyncAlt A
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        assert(type(dlg.confirmButton.template) == 'string' and dlg.confirmButton.template:find('SecureActionButtonTemplate', 1, true))
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Member Three')
+        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- Confirm #2: kicks ONLY SyncAlt A, opens separate dialog for SyncAlt B
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 2 and uninviteCalls[2] == 'SyncAlt A')
+        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt B', 1, true))
 
         -- Cancel on SyncAlt B: does NOT kick SyncAlt B and closes dialog
         dlg.cancelButton.scripts.OnClick(dlg.cancelButton)
         assert(#uninviteCalls == 2)
+        assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
         assert(not dlg:IsShown())
     ''')
 
@@ -389,7 +419,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
         -- Remove Officer One from rosterMembers and reload -> Confirm must NOT call GuildUninvite
         table.remove(rosterMembers, 2)
         R:Load()
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 0, 'missing target from rosterData must deny GuildUninvite')
         assert(not dlg:IsShown())
 
@@ -408,7 +438,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
         assert(OldKrakenKickMemberFrame:IsShown())
         rosterMembers = {}
         R:Load()
-        OldKrakenKickMemberFrame.confirmButton.scripts.OnClick(OldKrakenKickMemberFrame.confirmButton)
+        clickSecureButton(OldKrakenKickMemberFrame.confirmButton)
         assert(#uninviteCalls == 0, 'empty rosterData must deny GuildUninvite')
         assert(not OldKrakenKickMemberFrame:IsShown())
     ''')
@@ -429,7 +459,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = false
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 0, 'must not call GuildUninvite when CanGuildRemove becomes false')
         assert(not dlg:IsShown(), 'must close dialog and not open alt dialog')
     ''')
@@ -448,7 +478,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = nil
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 0)
         assert(not dlg:IsShown())
     ''')
@@ -468,7 +498,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         table.remove(rosterMembers, 4) -- remove Member Three
         R:Load()
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 0)
         assert(not dlg:IsShown())
     ''')
@@ -489,16 +519,91 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
         dlg.altChecks[2].scripts.OnClick(dlg.altChecks[2])
 
         -- Confirm primary
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Member Three')
         assert(dlg:IsShown() and dlg.promptText.text:find('SyncAlt A', 1, true))
 
         -- SyncAlt A promoted to rank 0 -> loses permission
         rosterMembers[6][3] = 0
         R:Load()
-        dlg.confirmButton.scripts.OnClick(dlg.confirmButton)
+        clickSecureButton(dlg.confirmButton)
         assert(#uninviteCalls == 1, 'must not call GuildUninvite for alt that lost permission')
         assert(not dlg:IsShown(), 'must close dialog without advancing to SyncAlt B')
+    ''')
+
+
+def test_secure_button_two_word_names_and_guards():
+    assert 'GuildUninvite(' not in ROSTER, 'GuildRoster.lua must not call protected GuildUninvite() directly'
+
+    lua = setup_env()
+    lua.execute('''
+        local R = OldKraken.GuildRoster
+        rosterMembers = {
+            { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
+            { 'Hok Mon', 'Member', 3, 60, 'Воїн', 'Stormwind', '', '', true, nil, 'WARRIOR' },
+            { 'Test Alt', 'Member', 4, 60, 'Маг', 'Dalaran', '', '', true, nil, 'MAGE' },
+        }
+        altGroups['Hok Mon'] = {
+            main = 'Hok Mon',
+            members = { 'Hok Mon', 'Test Alt' },
+        }
+        R:Show()
+
+        local targetRow
+        for _, f in ipairs(frames) do
+            if type(f.member) == 'table' and f.member.name == 'Hok Mon' then targetRow = f; break end
+        end
+        assert(targetRow ~= nil)
+        targetRow.scripts.OnClick(targetRow, 'RightButton')
+        dropdownItems[#dropdownItems].func()
+
+        local dlg = OldKrakenKickMemberFrame
+        assert(dlg:IsShown())
+        assert(dlg.confirmButton.template == 'UIPanelButtonTemplate, SecureActionButtonTemplate')
+        assert(dlg.confirmButton.scripts.OnClick == nil)
+        assert(dlg.altChecks[1]:IsShown() and dlg.altChecks[1].altName == 'Test Alt')
+        dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
+
+        -- Confirm #1: full two-word primary name preserved in /gkick macrotext
+        clickSecureButton(dlg.confirmButton)
+        assert(#macroExecutions == 1 and macroExecutions[1] == '/gkick Hok Mon')
+        assert(#uninviteCalls == 1 and uninviteCalls[1] == 'Hok Mon')
+        assert(dlg:IsShown() and dlg.promptText.text:find('Test Alt', 1, true))
+
+        -- Confirm #2: full two-word alt name preserved in /gkick macrotext
+        clickSecureButton(dlg.confirmButton)
+        assert(#macroExecutions == 2 and macroExecutions[2] == '/gkick Test Alt')
+        assert(#uninviteCalls == 2 and uninviteCalls[2] == 'Test Alt')
+        assert(not dlg:IsShown())
+
+        -- Combat lockdown must not call SetAttribute and must not kick
+        targetRow.scripts.OnClick(targetRow, 'RightButton')
+        dropdownItems[#dropdownItems].func()
+        assert(dlg:IsShown())
+        inCombatLockdown = true
+        clickSecureButton(dlg.confirmButton)
+        assert(#macroExecutions == 2)
+        assert(not dlg:IsShown())
+        inCombatLockdown = false
+
+        -- Over-length name (> 248 bytes) must fail closed without truncation
+        local longName = string.rep('A', 249)
+        rosterMembers = {
+            { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
+            { longName, 'Member', 3, 60, 'Воїн', 'Stormwind', '', '', true, nil, 'WARRIOR' },
+        }
+        R:Show()
+        local longRow
+        for _, f in ipairs(frames) do
+            if type(f.member) == 'table' and f.member.name == longName then longRow = f; break end
+        end
+        assert(longRow ~= nil)
+        longRow.scripts.OnClick(longRow, 'RightButton')
+        dropdownItems[#dropdownItems].func()
+        assert(dlg:IsShown())
+        clickSecureButton(dlg.confirmButton)
+        assert(#macroExecutions == 2)
+        assert(not dlg:IsShown())
     ''')
 
 
@@ -509,4 +614,5 @@ if __name__ == '__main__':
     test_sequential_alt_confirmation_and_cancel()
     test_r6_stale_member_and_empty_roster_fail_closed()
     test_r7_primary_permission_loss_aborts_without_alt_dialog()
+    test_secure_button_two_word_names_and_guards()
     print('Roster kick policy and confirmation checks passed')
