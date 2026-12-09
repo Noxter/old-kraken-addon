@@ -234,10 +234,10 @@ def test_rank_matrix_and_native_gate():
         setMyRank(2)
         assert(not R:CanKickMember({ name = 'Self Player', rankIndex = 2, guid = 'test-guid' }))
         for r = 0, 2 do
-            assert(not R:CanKickMember({ name = 'Target ' .. r, rankIndex = r }), 'Rank 2 must not kick rank ' .. r)
+            assert(not R:CanKickMember({ name = 'Target ' .. r, rankIndex = r, guid = 'test-guid' }), 'Rank 2 must not kick rank ' .. r)
         end
         for r = 3, 7 do
-            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r }), 'Rank 2 should kick rank ' .. r)
+            assert(R:CanKickMember({ name = 'Target ' .. r, rankIndex = r, guid = 'test-guid' }), 'Rank 2 should kick rank ' .. r)
         end
 
         -- Ranks 3..7: can kick nobody
