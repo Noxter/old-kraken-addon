@@ -242,6 +242,11 @@ local kickDialog, kickState
 
 local MAX_SECURE_MACRO_BYTES = 255
 
+-- Temporary diagnostics for the secure guild-kick button.
+local function kickDebug(message)
+    chatInfo('|cffffcc00[KickDebug]|r ' .. tostring(message))
+end
+
 local function isInCombatLockdown()
     return type(InCombatLockdown) == 'function' and InCombatLockdown() == true
 end
@@ -462,6 +467,9 @@ local function ensureKickDialog()
 
     confirmButton:SetScript('PreClick', function(self)
         local state = kickState
+        kickDebug('PreClick; state=' .. tostring(state and state.step or 'nil')
+            .. '; combat=' .. tostring(isInCombatLockdown())
+            .. '; target=' .. tostring(state and (state.step == 'primary' and state.primaryName or state.currentAltName) or 'nil'))
         if not state then
             clearKickConfirmAttributes(self)
             kickDialog:Hide()
@@ -470,6 +478,7 @@ local function ensureKickDialog()
         state.armed = false
         state.armedAlts = nil
         if isInCombatLockdown() then
+            kickDebug('ABORT: combat lockdown')
             return
         end
 
@@ -497,6 +506,7 @@ local function ensureKickDialog()
 
         local currentTarget = findRosterMemberByName(targetName)
         if not currentTarget or not CanKickMember(currentTarget) then
+            kickDebug('ABORT: target missing from roster or CanKickMember=false; target=' .. tostring(targetName))
             clearKickConfirmAttributes(self)
             resetKickState()
             kickDialog:Hide()
@@ -505,6 +515,7 @@ local function ensureKickDialog()
 
         local macro = buildKickMacroText(currentTarget.name)
         if not macro then
+            kickDebug('ABORT: macro could not be built; target=' .. tostring(currentTarget.name))
             clearKickConfirmAttributes(self)
             resetKickState()
             kickDialog:Hide()
@@ -517,9 +528,15 @@ local function ensureKickDialog()
         end
         state.armed = true
         state.armedAlts = selectedAlts
+        kickDebug('ARMED: type=' .. tostring(self:GetAttribute('type'))
+            .. '; macrotext=' .. tostring(self:GetAttribute('macrotext'))
+            .. '; useOnKeyDown=' .. tostring(self:GetAttribute('useOnKeyDown')))
     end)
 
     confirmButton:SetScript('PostClick', function(self)
+        local stateBefore = kickState
+        kickDebug('PostClick; state=' .. tostring(stateBefore and stateBefore.step or 'nil')
+            .. '; armed=' .. tostring(stateBefore and stateBefore.armed or false))
         clearKickConfirmAttributes(self)
         local state = kickState
         if not state or not state.armed then
