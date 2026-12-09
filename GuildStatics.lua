@@ -1010,3 +1010,215 @@ function Statics:Show(staticId)
         return frame
     end
 end
+
+local inviteJob
+local inviteFrame
+
+local function monotonicTime()
+    return type(GetTime) == 'function' and GetTime() or nowTime()
+end
+
+local function alreadyGrouped(name)
+    return (type(UnitInRaid) == 'function' and UnitInRaid(name))
+        or (type(UnitInParty) == 'function' and UnitInParty(name))
+end
+
+local function canLeadInvites()
+    local size = type(GetNumGroupMembers) == 'function' and GetNumGroupMembers() or 0
+    if not size or size == 0 then return true end
+    if type(UnitIsGroupLeader) ~= 'function' then return true end
+    return UnitIsGroupLeader('player') or (type(UnitIsGroupAssistant) == 'function' and UnitIsGroupAssistant('player'))
+end
+
+local function isInStaticRoster(s, name)
+    if not s or type(s.roster) ~= 'table' or type(name) ~= 'string' or name == '' then return false end
+    for _, m in ipairs(s.roster) do
+        if m.name == name then return true end
+    end
+    return false
+end
+
+local function isInvitableMember(s, name)
+    return isInStaticRoster(s, name)
+        and identity ~= nil
+        and name ~= identity
+        and isMemberOnline(name)
+        and not alreadyGrouped(name)
+end
+
+function Statics:HasInvitableMembers(staticId)
+    if not ensureStorage() or not identity or type(staticId) ~= 'string' then return false end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity or type(s.roster) ~= 'table' then return false end
+    for _, m in ipairs(s.roster) do
+        if m.name and m.name ~= identity and isMemberOnline(m.name) and not alreadyGrouped(m.name) then
+            return true
+        end
+    end
+    return false
+end
+
+function Statics:GetInvitableMembers(staticId)
+    local out = {}
+    if not ensureStorage() or not identity or type(staticId) ~= 'string' then return out end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity or type(s.roster) ~= 'table' then return out end
+    local seen = {}
+    for _, m in ipairs(s.roster) do
+        local name = m.name
+        if name and not seen[name] and name ~= identity and isMemberOnline(name) and not alreadyGrouped(name) then
+            seen[name] = true
+            out[#out + 1] = name
+        end
+    end
+    return out
+end
+
+local function hasRemainingInvitable(s, job)
+    for i = job.index, #job.names do
+        if isInvitableMember(s, job.names[i]) then
+            return true
+        end
+    end
+    return false
+end
+
+function Statics:PumpInvites()
+    local job = inviteJob
+    if not job then return end
+    if not ensureStorage() or not identity then
+        inviteJob = nil
+        return
+    end
+    local s = storage.items[job.staticId]
+    if not s or s.rl ~= identity or monotonicTime() > job.expires then
+        inviteJob = nil
+        return
+    end
+    if not hasRemainingInvitable(s, job) then
+        inviteJob = nil
+        return
+    end
+    if type(InCombatLockdown) == 'function' and InCombatLockdown() then
+        return
+    end
+    if not canLeadInvites() then
+        inviteJob = nil
+        chatError(T('Old Kraken: для запрошень потрібні права лідера або помічника рейду.'))
+        return
+    end
+    local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+    local count = type(GetNumGroupMembers) == 'function' and GetNumGroupMembers() or 0
+    if not inRaid and count and count > 0 then
+        local now = monotonicTime()
+        if not job.convertAt or now - job.convertAt >= 5 then
+            local convert = C_PartyInfo and C_PartyInfo.ConvertToRaid or ConvertToRaid
+            if type(convert) ~= 'function' then
+                inviteJob = nil
+                chatError(T('Old Kraken: перетворіть групу на рейд вручну.'))
+                return
+            end
+            local ok, result = pcall(convert)
+            job.convertAt = now
+            if not ok or result == false then
+                inviteJob = nil
+                chatError(T('Old Kraken: не вдалося перетворити групу на рейд.'))
+            end
+        end
+        return
+    end
+    if inRaid and count >= 40 then
+        inviteJob = nil
+        return
+    end
+    if not inRaid and job.sentSolo >= 4 then
+        return
+    end
+    while job.index <= #job.names do
+        local name = job.names[job.index]
+        job.index = job.index + 1
+        if isInvitableMember(s, name) then
+            local invite = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
+            if type(invite) ~= 'function' then
+                inviteJob = nil
+                chatError(T('Old Kraken: API запрошень недоступний.'))
+                return
+            end
+            local ok, result = pcall(invite, name)
+            if not ok or result == false then
+                inviteJob = nil
+                chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
+                return
+            end
+            if not inRaid then job.sentSolo = job.sentSolo + 1 end
+            if not hasRemainingInvitable(s, job) then
+                inviteJob = nil
+            end
+            return
+        end
+    end
+    inviteJob = nil
+end
+
+function Statics:InviteAll(staticId)
+    if not ensureStorage() or not identity or type(staticId) ~= 'string' then return false end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return false end
+    if not canLeadInvites() then
+        chatError(T('Old Kraken: для запрошень потрібні права лідера або помічника рейду.'))
+        return false
+    end
+    if inviteJob and monotonicTime() > inviteJob.expires then
+        inviteJob = nil
+    end
+    if inviteJob and inviteJob.staticId ~= staticId then
+        return false
+    end
+    if not inviteJob then
+        inviteJob = { staticId = staticId, names = {}, seen = {}, index = 1, sentSolo = 0, expires = monotonicTime() + 300 }
+    end
+    local added = 0
+    for _, m in ipairs(s.roster or {}) do
+        local name = m.name
+        if name and isInvitableMember(s, name) and not inviteJob.seen[name] then
+            inviteJob.names[#inviteJob.names + 1] = name
+            inviteJob.seen[name] = true
+            added = added + 1
+        end
+    end
+    if #inviteJob.names == 0 then
+        inviteJob = nil
+        return false
+    end
+    self:PumpInvites()
+    if inviteJob and inviteFrame and type(inviteFrame.Show) == 'function' then
+        inviteFrame:Show()
+    elseif not inviteJob and inviteFrame and type(inviteFrame.Hide) == 'function' then
+        inviteFrame:Hide()
+    end
+    return added > 0
+end
+
+if type(CreateFrame) == 'function' then
+    inviteFrame = CreateFrame('Frame')
+    inviteFrame:RegisterEvent('GROUP_ROSTER_UPDATE')
+    if type(inviteFrame.Hide) == 'function' then inviteFrame:Hide() end
+    inviteFrame:SetScript('OnEvent', function()
+        Statics:PumpInvites()
+        if not inviteJob and type(inviteFrame.Hide) == 'function' then inviteFrame:Hide() end
+    end)
+    local inviteElapsed = 0
+    inviteFrame:SetScript('OnUpdate', function(_, elapsed)
+        if not inviteJob then
+            inviteElapsed = 0
+            if type(inviteFrame.Hide) == 'function' then inviteFrame:Hide() end
+            return
+        end
+        inviteElapsed = inviteElapsed + (elapsed or 0)
+        if inviteElapsed >= 0.8 then
+            inviteElapsed = 0
+            Statics:PumpInvites()
+            if not inviteJob and type(inviteFrame.Hide) == 'function' then inviteFrame:Hide() end
+        end
+    end)
+end

@@ -1168,6 +1168,7 @@ local english = {
     ["Прийняти"] = "Accept",
     ["Відхилити"] = "Decline",
     ["Склад статика (%d/%d)"] = "Static roster (%d/%d)",
+    ["Запросити всіх"] = "Invite all",
     ["Деталі статика"] = "Static details",
     ["Склад (%d/%d)"] = "Roster (%d/%d)",
     ["Подача заявки"] = "Apply",

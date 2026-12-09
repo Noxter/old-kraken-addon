@@ -1437,6 +1437,20 @@ local function renderAuthor()
     rosterCnt:SetPoint('TOPRIGHT', rosterPanel, 'TOPRIGHT', -12, -11)
     rosterCntRef = rosterCnt
 
+    local inviteAllBtn = nil
+    if editing and editing.rl == me then
+        inviteAllBtn = makeButton(rosterPanel, 'primary', { rounded = true, height = 22 })
+        inviteAllBtn:SetSize(124, 22)
+        inviteAllBtn:SetPoint('RIGHT', rosterCnt, 'LEFT', -10, 0)
+        inviteAllBtn:SetText(T('Запросити всіх'))
+        inviteAllBtn:SetScript('OnClick', function()
+            if type(Statics.InviteAll) == 'function' then
+                Statics:InviteAll(editing.id)
+                refreshUI()
+            end
+        end)
+    end
+
     local rosterLine = makeDivider(rosterPanel, leftW - 24, { c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.35 })
     rosterLine:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -32)
 
@@ -1458,6 +1472,11 @@ local function renderAuthor()
         rosterPanelH = 44 + (rowCount == 0 and 40 or (rowCount * 42 + 8))
         rosterPanel:SetSize(leftW, rosterPanelH)
         updateRosterHeader()
+        if inviteAllBtn then
+            local canInvite = type(Statics.HasInvitableMembers) == 'function'
+                and Statics:HasInvitableMembers(editing.id)
+            setBtnEnabled(inviteAllBtn, canInvite)
+        end
 
         if #draft.roster == 0 then
             local noRoster = makeLabel(rosterPanel, 12, false, c.mutedText)
@@ -2020,6 +2039,15 @@ local function createPage(parent)
             showMyApps = false
         end
     end)
+
+    if type(pageFrame.RegisterEvent) == 'function' and type(pageFrame.SetScript) == 'function' then
+        pcall(pageFrame.RegisterEvent, pageFrame, 'GROUP_ROSTER_UPDATE')
+        pageFrame:SetScript('OnEvent', function()
+            if pageFrame and pageFrame:IsShown() then
+                refreshUI()
+            end
+        end)
+    end
 
     if type(OldKraken.On) == 'function' then
         OldKraken:On('GUILD_STATICS_CHANGED', function()
