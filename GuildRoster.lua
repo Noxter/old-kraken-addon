@@ -181,7 +181,8 @@ function Roster:CanManageRoster()
         if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then
             return false
         end
-        local total = tonumber(GetNumGuildMembers()) or 0
+        local guildMemberCount = GetNumGuildMembers()
+        local total = tonumber(guildMemberCount) or 0
         for index = 1, total do
             local name, _, rankIndex = GetGuildRosterInfo(index)
             if isSelfMember(name) then
