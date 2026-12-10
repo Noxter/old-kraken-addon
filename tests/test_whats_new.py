@@ -360,7 +360,7 @@ lua.execute('''
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
     local noTimerPage = click(openButtons[1])
-    assert(shownPages[noTimerPage] == expectedTabs[3])
+    assert(shownPages[noTimerPage] == expectedTabs[1])
     assertOverviewSuspended()
     assert(CloseWindows() == true)
     assert(not OldKraken.UIHub.frame:IsShown())
