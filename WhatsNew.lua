@@ -55,6 +55,14 @@ function WhatsNew:GetCards()
     return CARDS
 end
 
+function WhatsNew:CanOpenTab(tabKey)
+    if tabKey == 'roster' then
+        local roster = OldKraken.GuildRoster
+        return roster and type(roster.CanManageRoster) == 'function' and roster:CanManageRoster() == true
+    end
+    return tabKey ~= nil
+end
+
 function WhatsNew:MarkSeen()
     local db = OldKraken.DB
     local ver = OldKraken.version
@@ -119,6 +127,8 @@ local function openTab(tabKey)
         end
         local history = OldKraken.GuildRosterHistory
         if history and type(history.Show) == 'function' then history:Show() end
+    elseif tabKey == 'roster' and OldKraken.GuildRoster and type(OldKraken.GuildRoster.ShowList) == 'function' then
+        OldKraken.GuildRoster:ShowList()
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage(tabKey)
     elseif tabKey == 'events' and OldKraken.GuildEvents and type(OldKraken.GuildEvents.Show) == 'function' then
@@ -231,7 +241,7 @@ local function ensureFrame()
         desc:SetText(T(item.desc))
         desc:SetTextColor(0.86, 0.90, 0.96)
 
-        if item.tab then
+        if item.tab and WhatsNew:CanOpenTab(item.tab) then
             local openBtn = CreateFrame('Button', nil, card, 'UIPanelButtonTemplate')
             openBtn:SetSize(88, 22)
             openBtn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -10, 10)

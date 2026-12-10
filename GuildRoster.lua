@@ -175,6 +175,24 @@ local function findRosterMemberByName(name)
     return nil
 end
 
+function Roster:CanManageRoster()
+    local myRank = getMyRankIndex()
+    if not isValidRankIndex(myRank) then
+        if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then
+            return false
+        end
+        local total = tonumber(GetNumGuildMembers()) or 0
+        for index = 1, total do
+            local name, _, rankIndex = GetGuildRosterInfo(index)
+            if isSelfMember(name) then
+                myRank = tonumber(rankIndex)
+                break
+            end
+        end
+    end
+    return isValidRankIndex(myRank) and myRank <= 2
+end
+
 local function CanKickMember(member)
     if not hasNativeGuildRemove() then return false end
     if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
@@ -2448,6 +2466,13 @@ function Roster:RequestUpdate()
     else
         chatError(T("|cff2ec4b6Old Kraken|r: API оновлення ростера недоступний."))
     end
+end
+
+function Roster:ShowList()
+    if type(CloseMemberProfile) == "function" then
+        CloseMemberProfile()
+    end
+    self:Show()
 end
 
 function Roster:Show()
