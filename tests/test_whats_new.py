@@ -226,9 +226,9 @@ lua.execute('''
         },
         {
             title = 'Масове запрошення основного складу',
-            desc = 'РЛ може послідовно запросити до групи всіх онлайн-учасників основного складу статика, які ще не перебувають у групі. Резерв не включається.',
+            desc = 'РЛ може одним кліком розіслати інвайти в групу чи рейд усім онлайн-учасникам основного складу, які ще не з вами. Резерв не запрошується.',
             enTitle = 'Mass Invite Main Roster',
-            enDesc = 'The RL can sequentially invite all online main-roster members who are not already in the group. Reserves are excluded.',
+            enDesc = 'The RL can send party or raid invites in one click to all online main-roster members who are not with you yet. Reserves are not invited.',
             tab = 'statics',
         },
         {
@@ -271,8 +271,8 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'statics' }
-    assert(#openButtons == #expectedTabs, 'only the statics card should have an Open button')
+    local expectedTabs = { 'roster', 'statics' }
+    assert(#openButtons == #expectedTabs, 'roster (when permitted) and statics cards should have an Open button')
 
     local function click(btn)
         assert(btn.scripts.OnClick ~= nil)
@@ -311,21 +311,29 @@ lua.execute('''
             'UIHub must stay registered exactly once')
     end
 
-    -- The sole Open button belongs to card 2 (Statics) and creates UIHub on first use.
+    -- Card 1 (Roster) Open button invokes ShowList() and creates UIHub on first use.
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
     markSeenCalls = 0
     profileOpen = true
     local firstPage = click(openButtons[1])
-    assert(rosterShowListCalls == 0, 'statics shortcut must not invoke roster navigation')
-    assert(profileOpen == true, 'statics shortcut must not alter the selected roster profile')
-    assert(shownPages[firstPage] == expectedTabs[1], 'the sole Open button must open the Statics page')
-    assert(historyShowCalls == 0, 'statics card must not invoke GuildRosterHistory:Show()')
+    assert(rosterShowListCalls == 1, 'roster shortcut must invoke ShowList()')
+    assert(profileOpen == false, 'roster shortcut must reset the selected roster profile')
+    assert(shownPages[firstPage] == expectedTabs[1], 'first Open button must open the Roster page')
+    assert(historyShowCalls == 0, 'roster card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
     assert(raiseCalls == 1, 'UIHub must be raised above the overview')
     assertOverviewSuspended()
 
+    -- Card 2 (Statics) Open button opens Statics without touching roster navigation.
+    profileOpen = true
+    local secondPage = click(openButtons[2])
+    assert(rosterShowListCalls == 1, 'statics shortcut must not invoke roster navigation')
+    assert(profileOpen == true, 'statics shortcut must not alter the selected roster profile')
+    assert(shownPages[secondPage] == expectedTabs[2], 'second Open button must open the Statics page')
+    assertOverviewSuspended()
+
     -- Repeated transitions do not create duplicate cards or registrations.
-    for _, idx in ipairs({ 1, 1, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    for _, idx in ipairs({ 1, 2, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
     local openCount = 0
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openCount = openCount + 1 end
