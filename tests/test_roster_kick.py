@@ -1181,7 +1181,7 @@ def test_rank_change_respects_native_permissions_and_rank_boundaries():
         assert(not R:CanChangeMemberRank(target, 3))
         assert(not R:CanChangeMemberRank({name = 'Self Player', rankIndex = 3}, 1))
         assert(not R:CanChangeMemberRank(target, 0), 'rank 0 is not reachable by a rank 0 player')
-        assert(not R:CanChangeMemberRank({name = 'Officer One', rankIndex = 1}, 2), 'cannot change a member at or above own rank')
+        assert(not R:CanChangeMemberRank({name = 'Other GM', rankIndex = 0}, 1), 'cannot change a member at or above own rank')
 
         canGuildPromoteVal = false
         assert(not R:CanChangeMemberRank(target, 1))
