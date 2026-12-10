@@ -168,7 +168,7 @@ def setup_env(lang='ukUA'):
                 if macro:sub(1, 9) == '/gremove ' then
                     GuildUninvite(macro:sub(10))
                 else
-                    for line in macro:gmatch('[^\n]+') do
+                    for line in macro:gmatch('[^\\n]+') do
                         local command, targetName = line:match('^/(%a+) (.+)            end
             if btn.scripts.PostClick then
                 btn.scripts.PostClick(btn, mouseButton or 'LeftButton', false)
