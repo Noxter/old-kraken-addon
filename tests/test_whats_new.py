@@ -16,6 +16,9 @@ lua.execute('''
     raiseCalls = 0
     hubCreated = 0
     rosterTabState = 'roster'
+    canManageRoster = true
+    rosterShowListCalls = 0
+    profileOpen = false
     timerCallbacks = {}
     C_Timer = {
         After = function(delay, fn)
@@ -125,6 +128,14 @@ lua.execute('''
                 self.frame:Show()
             end,
         },
+        GuildRoster = {
+            CanManageRoster = function() return canManageRoster end,
+            ShowList = function()
+                rosterShowListCalls = rosterShowListCalls + 1
+                profileOpen = false
+                OldKraken.UIHub:ShowPage('roster')
+            end,
+        },
         GuildRosterHistory = {
             CreateEmbedded = function(_, _, onShowHistory) embeddedShowFn = onShowHistory end,
             Show = function()
@@ -149,6 +160,11 @@ lua.execute('''
     end
     assert(wn ~= nil)
     assert(#wn:GetCards() == 6)
+    assert(wn:CanOpenTab('roster') == true)
+    assert(wn:CanOpenTab('statics') == true)
+    canManageRoster = false
+    assert(wn:CanOpenTab('roster') == false, 'roster shortcut must be hidden without rank permission')
+    canManageRoster = true
 
     -- 1. PLAYER_ENTERING_WORLD schedules C_Timer.After(1.5), combat defers it, PLAYER_REGEN_ENABLED opens once, late timer does not reopen
     local evFrame = _G.createdFrames[1]
@@ -298,7 +314,10 @@ lua.execute('''
     -- First transition also creates UIHub for the first time.
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
     markSeenCalls = 0
+    profileOpen = true
     local firstPage = click(openButtons[1])
+    assert(rosterShowListCalls == 1, 'roster shortcut must use the dedicated list entry point')
+    assert(profileOpen == false, 'roster shortcut must close any previously selected member profile')
     assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Roster page')
     assert(historyShowCalls == 0, 'settings card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
