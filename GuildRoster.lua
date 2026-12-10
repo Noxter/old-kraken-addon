@@ -810,7 +810,6 @@ local function ensureRankDialog()
             rankDialog:Hide()
             return
         end
-        local memberName = state.memberName
         resetRankState()
         rankDialog:Hide()
         chatInfo(T('Команди зміни рангу надіслано. Перевірте повідомлення гри.'))
