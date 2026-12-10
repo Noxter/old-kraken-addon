@@ -209,25 +209,23 @@ lua.execute('''
             tab = 'statics',
         },
         {
-            title = 'Group Finder та історія ростера',
-            desc = 'Очищення застарілих деталей груп і захист історії від повторних записів після порожнього оновлення.',
-            enTitle = 'Group Finder & Roster History',
-            enDesc = 'Clear stale group details and prevent duplicate history entries after an empty roster update.',
-            tab = 'groups',
-        },
-        {
-            title = 'Узгоджений вигляд інтерфейсу',
-            desc = 'Єдина товщина контурів панелей і dropdown та точніше підсвічування пунктів меню.',
-            enTitle = 'Consistent Interface Styling',
-            enDesc = 'Consistent panel and dropdown borders with more precise menu-item highlighting.',
-            tab = 'settings',
-        },
-        {
-            title = 'Прев’ю картки статика',
-            desc = 'Автор бачить вигляд картки у вітрині безпосередньо під час створення статика.',
-            enTitle = 'Static Card Preview',
-            enDesc = 'Authors can preview how a static card will look in the showcase while creating it.',
+            title = 'Запросити склад статика',
+            desc = 'Послідовні запрошення онлайн-учасників основного складу, які ще не перебувають у вашій групі.',
+            enTitle = 'Invite Static Roster',
+            enDesc = 'Sequentially invite online main-roster members who are not already in your group.',
             tab = 'statics',
+        },
+        {
+            title = 'Перевірка вхідних повідомлень',
+            desc = 'Невідомі типи GF2 відхиляються до обробки; для GRALT через WHISPER перевіряється версія відправника.',
+            enTitle = 'Inbound Message Validation',
+            enDesc = 'Unknown GF2 kinds are rejected before processing; GRALT over WHISPER checks the sender version.',
+        },
+        {
+            title = 'Group Finder, історія та UI',
+            desc = 'Очищення застарілих деталей груп і дублів історії, узгоджені рамки UI та прев’ю картки статика.',
+            enTitle = 'Group Finder, History & UI',
+            enDesc = 'Clear stale group details and duplicate history, unify UI borders, and preview static cards.',
         },
     }
     local cards = wn:GetCards()
@@ -257,7 +255,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'roster', 'statics', 'statics', 'groups', 'settings', 'statics' }
+    local expectedTabs = { 'roster', 'statics', 'statics', 'statics' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
