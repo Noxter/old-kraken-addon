@@ -225,10 +225,10 @@ lua.execute('''
             tab = 'statics',
         },
         {
-            title = 'Запросити склад статика',
-            desc = 'Послідовні запрошення онлайн-учасників основного складу, які ще не перебувають у вашій групі.',
-            enTitle = 'Invite Static Roster',
-            enDesc = 'Sequentially invite online main-roster members who are not already in your group.',
+            title = 'Масове запрошення основного складу',
+            desc = 'РЛ може послідовно запросити до групи всіх онлайн-учасників основного складу статика, які ще не перебувають у групі. Резерв не включається.',
+            enTitle = 'Mass Invite Main Roster',
+            enDesc = 'The RL can sequentially invite all online main-roster members who are not already in the group. Reserves are excluded.',
             tab = 'statics',
         },
         {
@@ -271,8 +271,8 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'roster', 'statics', 'statics', 'statics' }
-    assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
+    local expectedTabs = { 'statics' }
+    assert(#openButtons == #expectedTabs, 'only the statics card should have an Open button')
 
     local function click(btn)
         assert(btn.scripts.OnClick ~= nil)
@@ -311,30 +311,21 @@ lua.execute('''
             'UIHub must stay registered exactly once')
     end
 
-    -- First transition also creates UIHub for the first time.
+    -- The sole Open button belongs to card 2 (Statics) and creates UIHub on first use.
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
     markSeenCalls = 0
     profileOpen = true
     local firstPage = click(openButtons[1])
-    assert(rosterShowListCalls == 1, 'roster shortcut must use the dedicated list entry point')
-    assert(profileOpen == false, 'roster shortcut must close any previously selected member profile')
-    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Roster page')
-    assert(historyShowCalls == 0, 'settings card must not invoke GuildRosterHistory:Show()')
+    assert(rosterShowListCalls == 0, 'statics shortcut must not invoke roster navigation')
+    assert(profileOpen == true, 'statics shortcut must not alter the selected roster profile')
+    assert(shownPages[firstPage] == expectedTabs[1], 'the sole Open button must open the Statics page')
+    assert(historyShowCalls == 0, 'statics card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
     assert(raiseCalls == 1, 'UIHub must be raised above the overview')
     assertOverviewSuspended()
 
-    -- Other cards route to their own pages and never touch history.
-    for i = 2, #openButtons do
-        local historyBefore = historyShowCalls
-        local pageIndex = click(openButtons[i])
-        assert(shownPages[pageIndex] == expectedTabs[i], 'wrong page for Open button ' .. i)
-        assert(historyShowCalls == historyBefore, 'cards must not call History:Show()')
-        assertOverviewSuspended()
-    end
-
     -- Repeated transitions do not create duplicate cards or registrations.
-    for _, idx in ipairs({ 1, 2, 3, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
+    for _, idx in ipairs({ 1, 1, 1 }) do click(openButtons[idx]); assertOverviewSuspended() end
     local openCount = 0
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openCount = openCount + 1 end
@@ -368,8 +359,8 @@ lua.execute('''
     local savedTimer = C_Timer
     C_Timer = nil
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
-    local noTimerPage = click(openButtons[3])
-    assert(shownPages[noTimerPage] == expectedTabs[3])
+    local noTimerPage = click(openButtons[1])
+    assert(shownPages[noTimerPage] == expectedTabs[1])
     assertOverviewSuspended()
     assert(CloseWindows() == true)
     assert(not OldKraken.UIHub.frame:IsShown())
