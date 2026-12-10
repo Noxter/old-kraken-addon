@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`) у `0.5.8-alpha.2+` використовується `'WHISPER'`, якщо підтверджена версія адресата `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`) і він не є поточним персонажем; для `WRGET`/`WRPAGE` на старіших клієнтах, невідомих версіях або `self` зберігається фолбек у `'GUILD'`, тоді як адресований `GRALT` без `'WHISPER'` відкидається (без фолбеку в `'GUILD'`). На прийомі `'WHISPER'` приймає лише `GF2^` із `UNICAST_KINDS` від відправників, які вже мають підтверджену `GUILD`-присутність у поточній гільдії (`HasRosterAddon(sender)`). Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STRESP`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STRESP` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **40 типів.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **50 типів.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -76,7 +76,7 @@
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
 
 - **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
-- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — заявка учасника, `STRESP` — рішення РЛ. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
+- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER`, `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
 
 ### Кодек
 
@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.13-alpha.1` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.14-alpha.1` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
 
 ### Ідентичність — найризикованіше місце
 

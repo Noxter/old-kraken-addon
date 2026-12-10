@@ -1212,6 +1212,18 @@ local english = {
     ["Кожен обраний альт потребуватиме окремого підтвердження."] = "Each selected alt will require separate confirmation.",
     ["Підтвердити вигнання альта %s з гільдії?"] = "Confirm removing alt %s from the guild?",
     ["Підтвердити"] = "Confirm",
+    ["Керування ростером"] = "Guild Roster Management",
+    ["Вигнання учасників із перевіркою рангів і окремим підтвердженням для синхронізованих альтів."] = "Rank-checked guild removal with separate confirmation for synced alts.",
+    ["Надійніша синхронізація статиків"] = "More Reliable Static Sync",
+    ["Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені."] = "Owners can recover a missing static from a member cache; relayed copies are marked unverified.",
+    ["Заявки, коли РЛ офлайн"] = "Applications While the RL Is Offline",
+    ["Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн."] = "Applications are saved locally and sent privately when both the applicant and raid leader are online.",
+    ["Запросити склад статика"] = "Invite Static Roster",
+    ["Послідовні запрошення онлайн-учасників основного складу, які ще не перебувають у вашій групі."] = "Sequentially invite online main-roster members who are not already in your group.",
+    ["Перевірка вхідних повідомлень"] = "Inbound Message Validation",
+    ["Невідомі типи GF2 відхиляються до обробки; для GRALT через WHISPER перевіряється версія відправника."] = "Unknown GF2 kinds are rejected before processing; GRALT over WHISPER checks the sender version.",
+    ["Group Finder, історія та UI"] = "Group Finder, History & UI",
+    ["Очищення застарілих деталей груп і дублів історії, узгоджені рамки UI та прев’ю картки статика."] = "Clear stale group details and duplicate history, unify UI borders, and preview static cards.",
 }
 
 local language = 'ukUA'
