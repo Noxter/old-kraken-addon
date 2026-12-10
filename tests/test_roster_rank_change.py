@@ -31,18 +31,6 @@ def configure_rank_api(lua):
     """)
 
 
-def find_profile_and_member(lua, name):
-    lua.execute(f"""
-        targetRow = nil
-        profile = nil
-        for _, f in ipairs(frames) do
-            if f.profilePanel then profile = f.profilePanel end
-            if type(f.member) == 'table' and f.member.name == '{name}' then targetRow = f end
-        end
-        assert(profile ~= nil and targetRow ~= nil)
-    """)
-
-
 def test_rank_change_multi_step_promote_and_demote():
     lua = setup_env(lang='enUS')
     configure_rank_api(lua)
