@@ -22,7 +22,7 @@ local CARDS = {
     {
         title = 'Заявки, коли РЛ офлайн',
         desc = 'Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн.',
-        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        icon = 'Interface\\Icons\\INV_Letter_15',
         tab = 'statics',
     },
     {
