@@ -614,6 +614,236 @@ local function OpenKickDialog(member)
     kickDialog:Show()
 end
 
+local rankDialog, rankState
+
+local function hasNativeGuildRankPermission(direction)
+    local cg = C_GuildInfo or {}
+    local globalFn = direction == 'promote' and CanGuildPromote or CanGuildDemote
+    local apiFn = direction == 'promote' and cg.CanGuildPromote or cg.CanGuildDemote
+    if type(globalFn) == 'function' then
+        local ok, allowed = pcall(globalFn)
+        if ok then return allowed == true end
+    end
+    if type(apiFn) == 'function' then
+        local ok, allowed = pcall(apiFn)
+        if ok then return allowed == true end
+    end
+    return false
+end
+
+local function getGuildRankNames()
+    local names = {}
+    if type(GuildControlGetNumRanks) == 'function' and type(GuildControlGetRankName) == 'function' then
+        local ok, count = pcall(GuildControlGetNumRanks)
+        count = ok and tonumber(count) or 0
+        for index = 1, count do
+            local nameOk, name = pcall(GuildControlGetRankName, index)
+            if nameOk and type(name) == 'string' and name ~= '' then
+                names[index - 1] = name
+            end
+        end
+    end
+    for _, member in ipairs(rosterData) do
+        if isValidRankIndex(member.rankIndex) and type(member.rank) == 'string' and member.rank ~= '' and not names[member.rankIndex] then
+            names[member.rankIndex] = member.rank
+        end
+    end
+    return names
+end
+
+local function CanChangeMemberRank(member, targetRank)
+    if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
+    if isSelfMember(member.name) then return false end
+    if not isValidRankIndex(member.rankIndex) or not isValidRankIndex(targetRank) then return false end
+    if member.rankIndex == targetRank then return false end
+    local myRank = getMyRankIndex()
+    if not isValidRankIndex(myRank) or member.rankIndex <= myRank or targetRank <= myRank then return false end
+    local direction = targetRank < member.rankIndex and 'promote' or 'demote'
+    return hasNativeGuildRankPermission(direction)
+end
+
+function Roster:CanChangeMemberRank(member, targetRank)
+    return CanChangeMemberRank(member, targetRank)
+end
+
+local function buildRankMacroText(targetName, currentRank, targetRank)
+    if type(targetName) ~= 'string' or targetName == '' or targetName:find('[\r\n]') then return nil end
+    if not isValidRankIndex(currentRank) or not isValidRankIndex(targetRank) or currentRank == targetRank then return nil end
+    local command = targetRank < currentRank and '/gpromote ' or '/gdemote '
+    local count = math.abs(currentRank - targetRank)
+    local lines = {}
+    for _ = 1, count do
+        lines[#lines + 1] = command .. targetName
+    end
+    local macro = table.concat(lines, '\n')
+    if #macro > MAX_SECURE_MACRO_BYTES then return nil end
+    return macro
+end
+
+local function getRankTargets(member)
+    local result = {}
+    local names = getGuildRankNames()
+    for rankIndex = 0, 7 do
+        local name = names[rankIndex]
+        if type(name) == 'string' and name ~= '' and CanChangeMemberRank(member, rankIndex)
+            and buildRankMacroText(member.name, member.rankIndex, rankIndex) then
+            result[#result + 1] = {index = rankIndex, name = name}
+        end
+    end
+    return result
+end
+
+local function clearRankConfirmAttributes(button)
+    if not button or isInCombatLockdown() then return end
+    if type(button.SetAttribute) == 'function' then
+        button:SetAttribute('type', nil)
+        button:SetAttribute('macrotext', nil)
+    end
+end
+
+local function resetRankState()
+    rankState = nil
+    clearRankConfirmAttributes(rankDialog and rankDialog.confirmButton)
+end
+
+local function ensureRankDialog()
+    if rankDialog then return rankDialog end
+    rankDialog = CreateFrame('Frame', 'OldKrakenRankChangeFrame', UIParent, 'BasicFrameTemplateWithInset')
+    rankDialog:SetSize(430, 190)
+    rankDialog:SetPoint('CENTER')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Window then OldKraken.UIStyle.Window(rankDialog) end
+    rankDialog:SetFrameStrata('FULLSCREEN_DIALOG')
+    rankDialog:SetFrameLevel(120)
+    rankDialog:EnableMouse(true)
+    table.insert(UISpecialFrames, 'OldKrakenRankChangeFrame')
+    if rankDialog.TitleText then rankDialog.TitleText:SetText(T('Зміна рангу')) end
+
+    local promptText = rankDialog:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    promptText:SetPoint('TOPLEFT', rankDialog, 'TOPLEFT', 22, -40)
+    promptText:SetWidth(386)
+    promptText:SetJustifyH('LEFT')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(promptText, 13, true) end
+    rankDialog.promptText = promptText
+
+    local dropdown = CreateFrame('Frame', 'OldKrakenRankChangeDropdown', rankDialog, 'UIDropDownMenuTemplate')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Dropdown then OldKraken.UIStyle.Dropdown(dropdown, {rounded = true}) end
+    dropdown:SetPoint('TOPLEFT', rankDialog, 'TOPLEFT', 12, -66)
+    UIDropDownMenu_SetWidth(dropdown, 260)
+    UIDropDownMenu_JustifyText(dropdown, 'LEFT')
+    UIDropDownMenu_Initialize(dropdown, function(_, level)
+        if level ~= 1 or not rankState then return end
+        for _, option in ipairs(rankState.options or {}) do
+            local entry = option
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = entry.name
+            info.value = entry.index
+            info.checked = rankState.targetRank == entry.index
+            info.func = function()
+                if not rankState then return end
+                rankState.targetRank = entry.index
+                UIDropDownMenu_SetText(dropdown, entry.name)
+                if rankDialog.confirmButton then rankDialog.confirmButton:Enable() end
+                if type(CloseDropDownMenus) == 'function' then CloseDropDownMenus() end
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    rankDialog.rankDropdown = dropdown
+    UIDropDownMenu_SetText(dropdown, T('Оберіть новий ранг'))
+
+    local confirmButton = CreateFrame('Button', nil, rankDialog, 'UIPanelButtonTemplate, SecureActionButtonTemplate')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Button then OldKraken.UIStyle.Button(confirmButton, 'primary', {rounded = true}) end
+    confirmButton:SetSize(130, 28)
+    confirmButton:SetPoint('BOTTOMRIGHT', rankDialog, 'BOTTOMRIGHT', -154, 12)
+    confirmButton:SetText(T('Підтвердити'))
+    if type(confirmButton.RegisterForClicks) == 'function' then confirmButton:RegisterForClicks('LeftButtonUp') end
+    confirmButton:SetAttribute('useOnKeyDown', false)
+    clearRankConfirmAttributes(confirmButton)
+    confirmButton:Disable()
+    rankDialog.confirmButton = confirmButton
+
+    local cancelButton = CreateFrame('Button', nil, rankDialog, 'UIPanelButtonTemplate')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Button then OldKraken.UIStyle.Button(cancelButton, nil, {rounded = true}) end
+    cancelButton:SetSize(130, 28)
+    cancelButton:SetPoint('BOTTOMRIGHT', rankDialog, 'BOTTOMRIGHT', -18, 12)
+    cancelButton:SetText(T('Скасувати'))
+    cancelButton:SetScript('OnClick', function()
+        resetRankState()
+        rankDialog:Hide()
+    end)
+    rankDialog.cancelButton = cancelButton
+
+    confirmButton:SetScript('PreClick', function(self)
+        local state = rankState
+        if not state or not state.targetRank or isInCombatLockdown() then
+            clearRankConfirmAttributes(self)
+            return
+        end
+        state.armed = false
+        local current = findRosterMemberByName(state.memberName)
+        if not current or current.rankIndex ~= state.currentRank
+            or not CanChangeMemberRank(current, state.targetRank) then
+            clearRankConfirmAttributes(self)
+            chatError(T('Не вдалося підготувати зміну рангу.'))
+            resetRankState()
+            rankDialog:Hide()
+            return
+        end
+        local macro = buildRankMacroText(current.name, current.rankIndex, state.targetRank)
+        if not macro then
+            clearRankConfirmAttributes(self)
+            chatError(T('Не вдалося підготувати зміну рангу.'))
+            resetRankState()
+            rankDialog:Hide()
+            return
+        end
+        self:SetAttribute('type', 'macro')
+        self:SetAttribute('macrotext', macro)
+        state.armed = true
+    end)
+
+    confirmButton:SetScript('PostClick', function(self)
+        clearRankConfirmAttributes(self)
+        local state = rankState
+        if not state or not state.armed then
+            resetRankState()
+            rankDialog:Hide()
+            return
+        end
+        resetRankState()
+        rankDialog:Hide()
+        chatInfo(T('Команди зміни рангу надіслано. Перевірте повідомлення гри.'))
+        if C_Timer and type(C_Timer.After) == 'function' then
+            C_Timer.After(0.5, function() Roster:RequestUpdate() end)
+        else
+            Roster:RequestUpdate()
+        end
+    end)
+
+    rankDialog:SetScript('OnHide', function() resetRankState() end)
+    return rankDialog
+end
+
+local function OpenRankDialog(member)
+    if isInCombatLockdown() then
+        chatError(T('Не вдалося підготувати зміну рангу.'))
+        return
+    end
+    local options = getRankTargets(member)
+    if #options == 0 then return end
+    rankState = {
+        memberName = member.name,
+        currentRank = member.rankIndex,
+        options = options,
+        targetRank = nil,
+    }
+    ensureRankDialog()
+    rankDialog.promptText:SetText(string.format(T('Поточний ранг: %s'), member.rank or '—'))
+    UIDropDownMenu_SetText(rankDialog.rankDropdown, T('Оберіть новий ранг'))
+    rankDialog.confirmButton:Disable()
+    rankDialog:Show()
+end
+
 local function ensureMemberMenu()
     if memberMenu then return memberMenu end
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
@@ -1573,6 +1803,16 @@ local function CreateRosterWindow(parent)
             btn:SetScript('OnEnter', function() applyGhostDanger(true) end)
             btn:SetScript('OnLeave', function() applyGhostDanger(false) end)
         end
+        panel.rankButton = CreateFrame('Button', nil, panel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(panel.rankButton, 'primary', {rounded = true})
+        panel.rankButton:SetSize(180, 26)
+        panel.rankButton:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -214, -118)
+        panel.rankButton:SetText(T('Змінити ранг'))
+        panel.rankButton:SetScript('OnClick', function()
+            if panel.member and #getRankTargets(panel.member) > 0 then OpenRankDialog(panel.member) end
+        end)
+        panel.rankButton:Hide()
+
         panel.kickButton:Hide()
 
         local altsPanel = CreateFrame('Frame', nil, panel)
@@ -1875,6 +2115,13 @@ RenderMemberProfile = function(member)
         setButtonEnabled(panel.kickButton, canKick)
         if type(panel.kickButton.SetShown) == 'function' then
             panel.kickButton:SetShown(canKick)
+        end
+    end
+    if panel.rankButton then
+        local canChangeRank = #getRankTargets(member) > 0
+        setButtonEnabled(panel.rankButton, canChangeRank)
+        if type(panel.rankButton.SetShown) == 'function' then
+            panel.rankButton:SetShown(canChangeRank)
         end
     end
 
