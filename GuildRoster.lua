@@ -177,6 +177,19 @@ end
 
 function Roster:CanManageRoster()
     local myRank = getMyRankIndex()
+    if not isValidRankIndex(myRank) then
+        if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then
+            return false
+        end
+        local total = tonumber(GetNumGuildMembers()) or 0
+        for index = 1, total do
+            local name, _, rankIndex = GetGuildRosterInfo(index)
+            if isSelfMember(name) then
+                myRank = tonumber(rankIndex)
+                break
+            end
+        end
+    end
     return isValidRankIndex(myRank) and myRank <= 2
 end
 
