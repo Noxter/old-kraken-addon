@@ -169,7 +169,18 @@ def setup_env(lang='ukUA'):
                     GuildUninvite(macro:sub(10))
                 else
                     for line in macro:gmatch('[^\\n]+') do
-                        local command, targetName = line:match('^/(%a+) (.+)            end
+                        local command, targetName = line:match('^/(%a+) (.+)$')
+                        if command == 'gpromote' or command == 'gdemote' then
+                            for _, member in ipairs(rosterMembers) do
+                                if member[1] == targetName then
+                                    member[3] = member[3] + (command == 'gpromote' and -1 or 1)
+                                    member[2] = guildRankNames[member[3] + 1]
+                                end
+                            end
+                        end
+                    end
+                end
+            end
             if btn.scripts.PostClick then
                 btn.scripts.PostClick(btn, mouseButton or 'LeftButton', false)
             end
