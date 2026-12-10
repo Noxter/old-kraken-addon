@@ -205,9 +205,9 @@ lua.execute('''
     local expected = {
         {
             title = 'Керування ростером',
-            desc = 'Вигнання учасників із перевіркою рангів і окремим підтвердженням для синхронізованих альтів.',
+            desc = 'Вигнання учасників із гільдії за правами рангу та окремим підтвердженням для синхронізованих альтів.',
             enTitle = 'Guild Roster Management',
-            enDesc = 'Rank-checked guild removal with separate confirmation for synced alts.',
+            enDesc = 'Kick guild members by rank permissions with a separate confirmation for synced alts.',
             tab = 'roster',
         },
         {
@@ -219,9 +219,9 @@ lua.execute('''
         },
         {
             title = 'Заявки, коли РЛ офлайн',
-            desc = 'Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн.',
+            desc = 'Заявка зберігається локально й автоматично надсилається, щойно обидва онлайн.',
             enTitle = 'Applications While the RL Is Offline',
-            enDesc = 'Applications are saved locally and sent privately when both the applicant and raid leader are online.',
+            enDesc = 'Applications are saved locally and sent automatically as soon as both players are online.',
             tab = 'statics',
         },
         {
@@ -233,9 +233,9 @@ lua.execute('''
         },
         {
             title = 'Перевірка вхідних повідомлень',
-            desc = 'Невідомі типи GF2 відхиляються до обробки; для GRALT через WHISPER перевіряється версія відправника.',
+            desc = 'Аддон відсіює невідомі типи мережевих повідомлень і перевіряє версію відправника під час синхронізації альтів.',
             enTitle = 'Inbound Message Validation',
-            enDesc = 'Unknown GF2 kinds are rejected before processing; GRALT over WHISPER checks the sender version.',
+            enDesc = 'The addon filters out unknown network message types and verifies the sender version during alt synchronization.',
         },
         {
             title = 'Group Finder, історія та UI',
