@@ -96,7 +96,7 @@ lua.execute('''
         rosterTabState = 'history'
     end
     OldKraken = {
-        version = '0.5.14-alpha.1',
+        version = '0.5.14',
         DB = { settings = { language = 'ukUA' } },
         UIStyle = {
             Colors = {
@@ -191,7 +191,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
@@ -383,7 +383,7 @@ lua.execute('''
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
     assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
 

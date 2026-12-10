@@ -7,7 +7,7 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute('''
 OldKraken = {
     name = 'OldKraken',
-    version = '0.5.14-alpha.1',
+    version = '0.5.14',
     _events = {},
 }
 function OldKraken:On(ev, fn)
@@ -91,7 +91,7 @@ assert(inv.rxBytes == #unknownMsg1 + #unknownMsg2 + #unknownMulti1 + #unknownMul
 
 -- Verify seenSenders was not poisoned for UnknownSender-Forever:
 -- a subsequent valid control message must still record presence and fire ROSTER_ADDON_CHANGED.
-comm:OnAddonMessage('OLDKRKN', 'OKP^HERE^0.5.14-alpha.1', 'GUILD', 'UnknownSender-Forever')
+comm:OnAddonMessage('OLDKRKN', 'OKP^HERE^0.5.14', 'GUILD', 'UnknownSender-Forever')
 assert(comm:HasRosterAddon('UnknownSender-Forever'), 'valid control message after rejected GF2 must record presence')
 assert(rosterChangedEvents == eventsBefore + 2, 'valid control message must fire ROSTER_ADDON_CHANGED')
 
@@ -130,7 +130,7 @@ assert(#graltCalls == 0, 'GRALT WHISPER from outdated sender must be rejected')
 
 -- 2d. Compatible version sender (>= 0.5.8-alpha.2) via WHISPER -> accepted
 comm:RecordRosterPresence('MinCompatPeer-Forever', '0.5.8-alpha.2')
-comm:RecordRosterPresence('ModernPeer-Forever', '0.5.14-alpha.1')
+comm:RecordRosterPresence('ModernPeer-Forever', '0.5.14')
 sendGralt('WHISPER', 'MinCompatPeer-Forever', 5)
 sendGralt('WHISPER', 'ModernPeer-Forever', 6)
 assert(#graltCalls == 2, 'GRALT WHISPER from compatible senders must be accepted')
