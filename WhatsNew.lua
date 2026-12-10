@@ -18,18 +18,17 @@ local CARDS = {
         desc = 'Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені.',
         icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
         tab = 'statics',
+        showOpenButton = true,
     },
     {
         title = 'Заявки, коли РЛ офлайн',
         desc = 'Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн.',
         icon = 'Interface\\Icons\\INV_Letter_15',
-        tab = 'statics',
     },
     {
-        title = 'Запросити склад статика',
-        desc = 'Послідовні запрошення онлайн-учасників основного складу, які ще не перебувають у вашій групі.',
+        title = 'Масове запрошення основного складу',
+        desc = 'РЛ може послідовно запросити до групи всіх онлайн-учасників основного складу статика, які ще не перебувають у групі. Резерв не включається.',
         icon = 'Interface\\Icons\\INV_Letter_15',
-        tab = 'statics',
     },
     {
         title = 'Перевірка вхідних повідомлень',
@@ -241,7 +240,7 @@ local function ensureFrame()
         desc:SetText(T(item.desc))
         desc:SetTextColor(0.86, 0.90, 0.96)
 
-        if item.tab and WhatsNew:CanOpenTab(item.tab) then
+        if item.showOpenButton and item.tab and WhatsNew:CanOpenTab(item.tab) then
             local openBtn = CreateFrame('Button', nil, card, 'UIPanelButtonTemplate')
             openBtn:SetSize(88, 22)
             openBtn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -10, 10)
