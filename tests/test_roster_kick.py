@@ -297,6 +297,7 @@ def test_unknown_rank_in_load():
         assert(not R:CanKickMember(officerRow.member))
     ''')
 
+
 def test_ui_entry_points_and_english_locale():
     lua = setup_env(lang='enUS')
     lua.execute('''
