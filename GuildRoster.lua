@@ -595,58 +595,191 @@ local function OpenKickDialog(member)
     kickDialog:Show()
 end
 
+local function ensureMemberMenu()
+    if memberMenu then return memberMenu end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local catcher = CreateFrame('Button', nil, UIParent)
+    catcher:SetFrameStrata('FULLSCREEN')
+    catcher:SetAllPoints(UIParent)
+    catcher:EnableMouse(true)
+    catcher:Hide()
+
+    local menu = CreateFrame('Frame', 'OldKrakenRosterMemberMenu', UIParent)
+    menu:SetFrameStrata('FULLSCREEN_DIALOG')
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    menu:Hide()
+    if type(UISpecialFrames) == 'table' then
+        table.insert(UISpecialFrames, 'OldKrakenRosterMemberMenu')
+    end
+
+    local bg = menu:CreateTexture(nil, 'BACKGROUND', nil, -7)
+    bg:SetAllPoints(menu)
+    local panelColor = colors.panel or {0.055, 0.07, 0.095, 0.96}
+    bg:SetColorTexture(panelColor[1], panelColor[2], panelColor[3], 0.98)
+
+    local edgeColor = colors.buttonEdge or {0.20, 0.23, 0.29, 0.85}
+    for _, side in ipairs({'TOP', 'BOTTOM', 'LEFT', 'RIGHT'}) do
+        local edge = menu:CreateTexture(nil, 'BORDER', nil, -6)
+        if type(edge.SetSnapToPixelGrid) == 'function' then edge:SetSnapToPixelGrid(false) end
+        if type(edge.SetTexelSnappingBias) == 'function' then edge:SetTexelSnappingBias(0) end
+        if side == 'TOP' or side == 'BOTTOM' then
+            edge:SetPoint(side .. 'LEFT', menu, side .. 'LEFT', 0, 0)
+            edge:SetPoint(side .. 'RIGHT', menu, side .. 'RIGHT', 0, 0)
+            edge:SetHeight(1.5)
+        else
+            edge:SetPoint('TOP' .. side, menu, 'TOP' .. side, 0, 0)
+            edge:SetPoint('BOTTOM' .. side, menu, 'BOTTOM' .. side, 0, 0)
+            edge:SetWidth(1.5)
+        end
+        edge:SetColorTexture(edgeColor[1], edgeColor[2], edgeColor[3], edgeColor[4] or 1)
+    end
+
+    local title = menu:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    title:SetPoint('TOPLEFT', menu, 'TOPLEFT', 14, -12)
+    title:SetPoint('TOPRIGHT', menu, 'TOPRIGHT', -14, -12)
+    if type(title.SetJustifyH) == 'function' then title:SetJustifyH('LEFT') end
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+        OldKraken.UIStyle.Font(title, 13, true)
+    end
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    title:SetTextColor(gold[1], gold[2], gold[3])
+    menu.title = title
+
+    local divider = menu:CreateTexture(nil, 'ARTWORK')
+    if type(divider.SetSnapToPixelGrid) == 'function' then divider:SetSnapToPixelGrid(false) end
+    if type(divider.SetTexelSnappingBias) == 'function' then divider:SetTexelSnappingBias(0) end
+    divider:SetHeight(2)
+    local divColor = colors.divider or {0.20, 0.23, 0.29, 0.85}
+    divider:SetColorTexture(divColor[1], divColor[2], divColor[3], divColor[4] or 0.9)
+    divider:Hide()
+    menu.divider = divider
+
+    menu.buttons = {}
+    menu.items = {}
+    menu.catcher = catcher
+    catcher:SetScript('OnClick', function() menu:Hide() end)
+    menu:SetScript('OnShow', function() catcher:Show() end)
+    menu:SetScript('OnHide', function() catcher:Hide() end)
+    if rosterFrame and type(rosterFrame.HookScript) == 'function' then
+        rosterFrame:HookScript('OnHide', function() menu:Hide() end)
+    end
+    memberMenu = menu
+    return menu
+end
+
+local function ensureMenuButton(menu, index)
+    if menu.buttons[index] then return menu.buttons[index] end
+    local btn = CreateFrame('Button', nil, menu)
+    btn:SetHeight(24)
+    local label = btn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    label:SetPoint('LEFT', btn, 'LEFT', 8, 0)
+    label:SetPoint('RIGHT', btn, 'RIGHT', -8, 0)
+    if type(label.SetJustifyH) == 'function' then label:SetJustifyH('LEFT') end
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then
+        OldKraken.UIStyle.Font(label, 13)
+    end
+    local hover = btn:CreateTexture(nil, 'HIGHLIGHT')
+    hover:SetAllPoints(btn)
+    btn:SetHighlightTexture(hover)
+    btn.label = label
+    btn.hover = hover
+    menu.buttons[index] = btn
+    return btn
+end
+
 local function ShowMemberMenu(row)
     local member = row.member
     if not member then return end
     if GameTooltip then GameTooltip:Hide() end
-    if not memberMenu then memberMenu = CreateFrame('Frame', 'OldKrakenRosterMemberMenu', UIParent, 'UIDropDownMenuTemplate') end
-    UIDropDownMenu_Initialize(memberMenu, function(_, level)
-        local title = UIDropDownMenu_CreateInfo()
-        title.text = member.name; title.isTitle = true; title.notCheckable = true
-        UIDropDownMenu_AddButton(title, level)
-        local function Action(text, callback, disabled)
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = text; info.notCheckable = true; info.disabled = disabled
-            info.func = function() CloseDropDownMenus(); callback() end
-            UIDropDownMenu_AddButton(info, level)
-        end
-        Action(T('Відкрити профіль'), function() if OpenMemberProfile then OpenMemberProfile(member) end end)
-        Action(T('Запросити в групу'), function() OldKraken:InvitePlayer(member.name) end, not member.isOnline)
-        Action(T('Шепнути'), function() ChatFrame_SendTell(member.name) end, not member.isOnline)
-        Action(T("Скопіювати ім'я"), function() CopyName(member.name) end)
-        if CanKickMember(member) then
-            Action(T('Вигнати з гільдії'), function() OpenKickDialog(member) end)
-        end
-    end, 'MENU')
-    ToggleDropDownMenu(1, nil, memberMenu, 'cursor', 0, 0)
-    local list = _G and _G.DropDownList1
-    if type(list) == 'table' and list:IsShown() then
-        local num = list.numButtons or 0
-        if num > 0 then
-            local width = math.max(185, (list:GetWidth() or 150) + 26)
-            list:SetWidth(width)
-            for i = 1, num do
-                local btn = _G['DropDownList1Button' .. i]
-                if type(btn) == 'table' then
-                    btn:SetHeight(i == 1 and 22 or 24)
-                    btn:SetWidth(width - 20)
-                    btn:ClearAllPoints()
-                    btn:SetPoint('TOPLEFT', list, 'TOPLEFT', 10, -14 - (i == 1 and 0 or (22 + 4 + (i - 2) * 24)))
-                    local hl = _G['DropDownList1Button' .. i .. 'Highlight'] or (type(btn.GetHighlightTexture) == 'function' and btn:GetHighlightTexture())
-                    if type(hl) == 'table' and type(hl.ClearAllPoints) == 'function' then
-                        hl:ClearAllPoints()
-                        hl:SetPoint('TOPLEFT', btn, 'TOPLEFT', -2, 0)
-                        hl:SetPoint('BOTTOMRIGHT', btn, 'BOTTOMRIGHT', 2, 0)
-                    end
-                    local nt = _G['DropDownList1Button' .. i .. 'NormalText']
-                    if type(nt) == 'table' and OldKraken.UIStyle and OldKraken.UIStyle.Font then
-                        OldKraken.UIStyle.Font(nt, 13, i == 1)
-                    end
-                end
-            end
-            list:SetHeight(14 + 22 + 4 + math.max(0, num - 1) * 24 + 14)
-        end
+    local menu = ensureMemberMenu()
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local textColor = colors.text or {0.93, 0.94, 0.96}
+    local mutedColor = colors.mutedText or {0.63, 0.67, 0.73}
+    local dangerColor = colors.danger or {1, 0.48, 0.43}
+    local actionBlue = colors.actionBlue or {0.24, 0.38, 0.75, 0.24}
+
+    local items = {
+        { text = T('Відкрити профіль'), func = function() if OpenMemberProfile then OpenMemberProfile(member) end end },
+        { text = T('Запросити в групу'), disabled = not member.isOnline, func = function() OldKraken:InvitePlayer(member.name) end },
+        { text = T('Шепнути'), disabled = not member.isOnline, func = function() ChatFrame_SendTell(member.name) end },
+        { text = T("Скопіювати ім'я"), func = function() CopyName(member.name) end },
+    }
+    if CanKickMember(member) then
+        items[#items + 1] = {
+            text = T('Вигнати з гільдії'),
+            danger = true,
+            dividerBefore = true,
+            func = function() OpenKickDialog(member) end,
+        }
     end
+    menu.items = items
+    menu.memberName = member.name
+    menu.title:SetText(member.name)
+
+    local maxW = (type(menu.title.GetStringWidth) == 'function' and menu.title:GetStringWidth()) or 0
+    for i = 1, #items do
+        local item = items[i]
+        local btn = ensureMenuButton(menu, i)
+        btn.label:SetText(item.text)
+        local w = (type(btn.label.GetStringWidth) == 'function' and btn.label:GetStringWidth()) or 0
+        if w > maxW then maxW = w end
+    end
+    local menuWidth = math.max(195, math.ceil(maxW) + 32)
+
+    local y = -38
+    local hasDivider = false
+    for i = 1, #items do
+        local item = items[i]
+        local btn = menu.buttons[i]
+        if item.dividerBefore then
+            hasDivider = true
+            y = y - 4
+            menu.divider:ClearAllPoints()
+            menu.divider:SetPoint('TOPLEFT', menu, 'TOPLEFT', 10, y)
+            menu.divider:SetPoint('TOPRIGHT', menu, 'TOPRIGHT', -10, y)
+            menu.divider:Show()
+            y = y - 6
+        end
+        btn:ClearAllPoints()
+        btn:SetPoint('TOPLEFT', menu, 'TOPLEFT', 6, y)
+        btn:SetPoint('TOPRIGHT', menu, 'TOPRIGHT', -6, y)
+        if item.disabled then
+            btn.label:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+            btn.hover:SetColorTexture(0, 0, 0, 0)
+            if type(btn.Disable) == 'function' then btn:Disable() end
+        elseif item.danger then
+            btn.label:SetTextColor(dangerColor[1], dangerColor[2], dangerColor[3])
+            btn.hover:SetColorTexture(0.82, 0.24, 0.22, 0.28)
+            if type(btn.Enable) == 'function' then btn:Enable() end
+        else
+            btn.label:SetTextColor(textColor[1], textColor[2], textColor[3])
+            btn.hover:SetColorTexture(actionBlue[1], actionBlue[2], actionBlue[3], actionBlue[4] or 0.24)
+            if type(btn.Enable) == 'function' then btn:Enable() end
+        end
+        btn:SetScript('OnClick', function()
+            if item.disabled then return end
+            menu:Hide()
+            item.func()
+        end)
+        btn:Show()
+        y = y - 24
+    end
+    for i = #items + 1, #menu.buttons do
+        menu.buttons[i]:Hide()
+    end
+    if not hasDivider then menu.divider:Hide() end
+
+    menu:SetSize(menuWidth, math.abs(y) + 10)
+    local scale = (UIParent and type(UIParent.GetEffectiveScale) == 'function' and UIParent:GetEffectiveScale()) or 1
+    if scale <= 0 then scale = 1 end
+    local cx, cy = 0, 0
+    if type(GetCursorPosition) == 'function' then
+        cx, cy = GetCursorPosition()
+    end
+    menu:ClearAllPoints()
+    menu:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', (cx or 0) / scale, (cy or 0) / scale)
+    menu:Show()
 end
 
 local ROSTER_DEFAULTS = { status = "all", sort = "level", ascending = true, class = "ALL", search = "" }
@@ -1394,6 +1527,33 @@ local function CreateRosterWindow(parent)
         panel.kickButton:SetSize(180, 26)
         panel.kickButton:ClearAllPoints()
         panel.kickButton:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -32, -118)
+        do
+            local btn = panel.kickButton
+            local dangerFill = colors.dangerButton or {0.38, 0.12, 0.13, 1}
+            local dangerEdge = colors.dangerButtonEdge or {0.82, 0.32, 0.30, 1}
+            local dangerText = colors.danger or {1, 0.48, 0.43}
+            local textColor = colors.text or {0.93, 0.94, 0.96}
+            local function applyGhostDanger(hovered)
+                if type(btn.fillParts) == 'table' then
+                    local r, g, b, a = hovered and dangerFill[1] or 0.14, hovered and dangerFill[2] or 0.06, hovered and dangerFill[3] or 0.07, hovered and (dangerFill[4] or 1) or 0.72
+                    for _, t in ipairs(btn.fillParts) do if t and t.SetVertexColor then t:SetVertexColor(r, g, b, a) end end
+                end
+                if type(btn.ringParts) == 'table' then
+                    local r, g, b, a = hovered and dangerEdge[1] or 0.68, hovered and dangerEdge[2] or 0.26, hovered and dangerEdge[3] or 0.26, hovered and (dangerEdge[4] or 1) or 0.85
+                    for _, t in ipairs(btn.ringParts) do if t and t.SetVertexColor then t:SetVertexColor(r, g, b, a) end end
+                end
+                local fs = type(btn.GetFontString) == 'function' and btn:GetFontString()
+                if fs and fs.SetTextColor then
+                    local tc = hovered and textColor or dangerText
+                    fs:SetTextColor(tc[1], tc[2], tc[3])
+                end
+            end
+            local hl = type(btn.GetHighlightTexture) == 'function' and btn:GetHighlightTexture()
+            if hl and hl.SetVertexColor then hl:SetVertexColor(0.82, 0.24, 0.22, 0.22) end
+            applyGhostDanger(false)
+            btn:SetScript('OnEnter', function() applyGhostDanger(true) end)
+            btn:SetScript('OnLeave', function() applyGhostDanger(false) end)
+        end
         panel.kickButton:Hide()
 
         local altsPanel = CreateFrame('Frame', nil, panel)

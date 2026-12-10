@@ -319,16 +319,18 @@ def test_ui_entry_points_and_english_locale():
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
         local hasKick = false
-        for _, item in ipairs(dropdownItems) do
-            if item.text == 'Remove from guild' then hasKick = true end
+        for _, item in ipairs(OldKrakenRosterMemberMenu.items) do
+            if item.text == 'Remove from guild' and item.danger and item.dividerBefore then hasKick = true end
         end
         assert(hasKick, 'kick menu item must be visible for kickable member')
+        assert(OldKrakenRosterMemberMenu.divider:IsShown(), 'divider must be shown before kick item')
 
         -- Self has no kick menu item and profile kickButton is hidden/disabled
         selfRow.scripts.OnClick(selfRow, 'RightButton')
-        for _, item in ipairs(dropdownItems) do
+        for _, item in ipairs(OldKrakenRosterMemberMenu.items) do
             assert(item.text ~= 'Remove from guild', 'self must not have kick menu item')
         end
+        assert(not OldKrakenRosterMemberMenu.divider:IsShown(), 'divider must be hidden when kick item is absent')
         selfRow.scripts.OnClick(selfRow, 'LeftButton')
         assert(not p.kickButton:IsShown() and not p.kickButton.enabled)
 
@@ -341,7 +343,7 @@ def test_ui_entry_points_and_english_locale():
         canGuildRemoveVal = false
         p.backButton.scripts.OnClick(p.backButton)
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        for _, item in ipairs(dropdownItems) do
+        for _, item in ipairs(OldKrakenRosterMemberMenu.items) do
             assert(item.text ~= 'Remove from guild')
         end
         targetRow.scripts.OnClick(targetRow, 'LeftButton')
@@ -363,7 +365,7 @@ def test_sequential_alt_confirmation_and_cancel():
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
         local kickItem
-        for _, item in ipairs(dropdownItems) do
+        for _, item in ipairs(OldKrakenRosterMemberMenu.items) do
             if item.text == 'Вигнати з гільдії' then kickItem = item; break end
         end
         assert(kickItem ~= nil)
@@ -413,7 +415,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
             if type(f.member) == 'table' and f.member.name == 'Officer One' then targetRow = f; break end
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         local dlg = OldKrakenKickMemberFrame
         assert(dlg:IsShown())
 
@@ -435,7 +437,7 @@ def test_r6_stale_member_and_empty_roster_fail_closed():
             if type(f.member) == 'table' and f.member.name == 'Alt Two' then altRow = f; break end
         end
         altRow.scripts.OnClick(altRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         assert(OldKrakenKickMemberFrame:IsShown())
         rosterMembers = {}
         R:Load()
@@ -456,7 +458,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
             if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f; break end
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = false
@@ -475,7 +477,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
             if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f; break end
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         canGuildRemoveVal = nil
@@ -494,7 +496,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
             if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f; break end
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         table.remove(rosterMembers, 4) -- remove Member Three
@@ -514,7 +516,7 @@ def test_r7_primary_permission_loss_aborts_without_alt_dialog():
             if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f; break end
         end
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         local dlg = OldKrakenKickMemberFrame
         dlg.altChecks[1].scripts.OnClick(dlg.altChecks[1])
         dlg.altChecks[2].scripts.OnClick(dlg.altChecks[2])
@@ -556,7 +558,7 @@ def test_secure_button_two_word_names_and_guards():
         end
         assert(targetRow ~= nil)
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
 
         local dlg = OldKrakenKickMemberFrame
         assert(dlg:IsShown())
@@ -579,7 +581,7 @@ def test_secure_button_two_word_names_and_guards():
 
         -- Combat lockdown must not call SetAttribute and must not kick
         targetRow.scripts.OnClick(targetRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         assert(dlg:IsShown())
         inCombatLockdown = true
         clickSecureButton(dlg.confirmButton)
@@ -600,7 +602,7 @@ def test_secure_button_two_word_names_and_guards():
         end
         assert(longRow ~= nil)
         longRow.scripts.OnClick(longRow, 'RightButton')
-        dropdownItems[#dropdownItems].func()
+        OldKrakenRosterMemberMenu.buttons[#OldKrakenRosterMemberMenu.items].scripts.OnClick()
         assert(dlg:IsShown())
         clickSecureButton(dlg.confirmButton)
         assert(#macroExecutions == 2)

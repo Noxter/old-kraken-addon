@@ -42,7 +42,7 @@ end
 assert(visible()[11].member.name=='Member 500')
 local first=visible()[1]
 first.scripts.OnClick(first,'RightButton')
-assert(menuItems[1].text==first.member.name)
+assert(OldKrakenRosterMemberMenu.title.text==first.member.name)
 -- Shrinking the filtered list clamps the old scroll position and clears stale rows.
 OldKraken.DB.settings.roster.search='Member 500'
 roster:Render()

@@ -262,8 +262,8 @@ lua.execute('''
 
     -- Right-click opens context menu with 'Відкрити профіль' as first item
     aliceRow.cellHovers[1].scripts.OnClick(aliceRow.cellHovers[1], 'RightButton')
-    assert(dropdownItems[2].text == 'Відкрити профіль')
-    dropdownItems[2].func()
+    assert(OldKrakenRosterMemberMenu.items[1].text == 'Відкрити профіль')
+    OldKrakenRosterMemberMenu.buttons[1].scripts.OnClick()
     assert(p:IsShown() and p.member.name == 'Alice Tester')
 ''')
 
