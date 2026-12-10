@@ -93,7 +93,7 @@ lua.execute('''
         rosterTabState = 'history'
     end
     OldKraken = {
-        version = '0.5.12-alpha.1',
+        version = '0.5.14-alpha.1',
         DB = { settings = { language = 'ukUA' } },
         UIStyle = {
             Colors = {
@@ -175,7 +175,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.12-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14-alpha.1')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
@@ -188,52 +188,53 @@ lua.execute('''
     -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Статики гільдії',
-            desc = 'Постійні рейдові склади, ролі й заявки, зв’язок із РЛом («Шепнути», Armory) та анонси.',
-            enTitle = 'Guild Statics',
-            enDesc = 'Permanent raid rosters, roles and applications, RL contact (Whisper, Armory), and announcements.',
+            title = 'Керування ростером',
+            desc = 'Вигнання учасників із перевіркою рангів і окремим підтвердженням для синхронізованих альтів.',
+            enTitle = 'Guild Roster Management',
+            enDesc = 'Rank-checked guild removal with separate confirmation for synced alts.',
+            tab = 'roster',
+        },
+        {
+            title = 'Надійніша синхронізація статиків',
+            desc = 'Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені.',
+            enTitle = 'More Reliable Static Sync',
+            enDesc = 'Owners can recover a missing static from a member cache; relayed copies are marked unverified.',
             tab = 'statics',
         },
         {
-            title = 'Пошук груп і подій',
-            desc = 'Швидкий вибір ролі у фільтрах та заявках, сповіщення про набір і покращені індикатори.',
-            enTitle = 'Group Finder & Events',
-            enDesc = 'Quick role selection in filters and applications, recruitment alerts, and improved indicators.',
+            title = 'Заявки, коли РЛ офлайн',
+            desc = 'Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн.',
+            enTitle = 'Applications While the RL Is Offline',
+            enDesc = 'Applications are saved locally and sent privately when both the applicant and raid leader are online.',
+            tab = 'statics',
+        },
+        {
+            title = 'Group Finder та історія ростера',
+            desc = 'Очищення застарілих деталей груп і захист історії від повторних записів після порожнього оновлення.',
+            enTitle = 'Group Finder & Roster History',
+            enDesc = 'Clear stale group details and prevent duplicate history entries after an empty roster update.',
             tab = 'groups',
         },
         {
-            title = 'Майстерня: ціни й замовлення',
-            desc = 'Орієнтовні ціни реагентів із TSM/Auctionator, статус майстра, «Шепнути» та авто-синхронізація.',
-            enTitle = 'Workshop: Prices & Orders',
-            enDesc = 'Estimated reagent prices from TSM/Auctionator, crafter online status, Whisper, and auto-sync.',
-            tab = 'workshop',
-        },
-        {
-            title = 'Чат гільдії та посилання',
-            desc = 'Вставка ігрових посилань через Shift+клік і поділ довгих повідомлень (> 255 байтів).',
-            enTitle = 'Guild Chat & Links',
-            enDesc = 'Insert game links via Shift+Click and split long messages (> 255 bytes).',
-            tab = 'chat',
-        },
-        {
-            title = 'Переклад посилань у чаті',
-            desc = 'Локалізація предметів, заклять, талантів і рецептів у чаті й Chattynator.',
-            enTitle = 'Chat Link Translation',
-            enDesc = 'Localization of items, spells, talents, and recipes in chat and Chattynator.',
+            title = 'Узгоджений вигляд інтерфейсу',
+            desc = 'Єдина товщина контурів панелей і dropdown та точніше підсвічування пунктів меню.',
+            enTitle = 'Consistent Interface Styling',
+            enDesc = 'Consistent panel and dropdown borders with more precise menu-item highlighting.',
             tab = 'settings',
         },
         {
-            title = 'Швидкодія й стабільність UI',
-            desc = 'Прискорений індекс рецептів, чіткі рамки на будь-якому масштабі та захист від taint.',
-            enTitle = 'Performance & UI Stability',
-            enDesc = 'Faster recipe indexing, crisp borders at any UI scale, and taint protection.',
+            title = 'Прев’ю картки статика',
+            desc = 'Автор бачить вигляд картки у вітрині безпосередньо під час створення статика.',
+            enTitle = 'Static Card Preview',
+            enDesc = 'Authors can preview how a static card will look in the showcase while creating it.',
+            tab = 'statics',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.13 cards')
+    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.14 cards')
     local stale = {
-        'Нова форма подій', 'Статуси участі й нотатки', 'PvP та пошук активностей',
-        'Майстерня і замовлення', 'Ростер і профілі альтів', 'Прокрутка, скролбари й підказки',
+        'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
+        'Чат гільдії та посилання', 'Переклад посилань у чаті', 'Швидкодія й стабільність UI',
     }
     for i, card in ipairs(cards) do
         assert(card.title == expected[i].title, 'unexpected card title at ' .. i)
@@ -256,7 +257,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    local expectedTabs = { 'statics', 'groups', 'workshop', 'chat', 'settings' }
+    local expectedTabs = { 'roster', 'statics', 'statics', 'groups', 'settings', 'statics' }
     assert(#openButtons == #expectedTabs, 'only cards with a matching tab should have an Open button')
 
     local function click(btn)
@@ -300,7 +301,7 @@ lua.execute('''
     assert(OldKraken.UIHub.frame == nil, 'first-open scenario must start without UIHub')
     markSeenCalls = 0
     local firstPage = click(openButtons[1])
-    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Settings page')
+    assert(shownPages[firstPage] == expectedTabs[1], 'first card must open the Roster page')
     assert(historyShowCalls == 0, 'settings card must not invoke GuildRosterHistory:Show()')
     assert(hubCreated == 1, 'ShowPage must create UIHub on the first transition')
     assert(raiseCalls == 1, 'UIHub must be raised above the overview')
@@ -366,7 +367,7 @@ lua.execute('''
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
     assert(not OldKrakenWhatsNewFrame:IsShown())
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.12-alpha.1')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14-alpha.1')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:Show(true) == true and OldKrakenWhatsNewFrame:IsShown())
 
