@@ -1212,6 +1212,18 @@ local english = {
     ["Кожен обраний альт потребуватиме окремого підтвердження."] = "Each selected alt will require separate confirmation.",
     ["Підтвердити вигнання альта %s з гільдії?"] = "Confirm removing alt %s from the guild?",
     ["Підтвердити"] = "Confirm",
+    ["Керування ростером"] = "Guild Roster Management",
+    ["Вигнання учасників із перевіркою рангів і окремим підтвердженням для синхронізованих альтів."] = "Rank-checked guild removal with separate confirmation for synced alts.",
+    ["Надійніша синхронізація статиків"] = "More Reliable Static Sync",
+    ["Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені."] = "Owners can recover a missing static from a member cache; relayed copies are marked unverified.",
+    ["Заявки, коли РЛ офлайн"] = "Applications While the RL Is Offline",
+    ["Заявка зберігається локально й повторно надсилається приватно, коли заявник і РЛ онлайн."] = "Applications are saved locally and sent privately when both the applicant and raid leader are online.",
+    ["Group Finder та історія ростера"] = "Group Finder & Roster History",
+    ["Очищення застарілих деталей груп і захист історії від повторних записів після порожнього оновлення."] = "Clear stale group details and prevent duplicate history entries after an empty roster update.",
+    ["Узгоджений вигляд інтерфейсу"] = "Consistent Interface Styling",
+    ["Єдина товщина контурів панелей і dropdown та точніше підсвічування пунктів меню."] = "Consistent panel and dropdown borders with more precise menu-item highlighting.",
+    ["Прев’ю картки статика"] = "Static Card Preview",
+    ["Автор бачить вигляд картки у вітрині безпосередньо під час створення статика."] = "Authors can preview how a static card will look in the showcase while creating it.",
 }
 
 local language = 'ukUA'
