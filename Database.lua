@@ -3,7 +3,7 @@ OldKraken = OldKraken or {}
 local Database = {}
 OldKraken.Database = Database
 
-local SCHEMA_VERSION = 6
+local SCHEMA_VERSION = 7
 
 local function EnsureTable(parent, key)
     if type(parent[key]) ~= "table" then
@@ -48,6 +48,7 @@ local DEFAULTS = {
     },
     roster = {
         altLinks = {},
+        observations = {},
     },
     events = {},
     groupFinder = {},
@@ -131,10 +132,17 @@ function Database.Initialize()
         db.schemaVersion = 6
     end
 
+    if schemaVersion < 7 then
+        EnsureTable(db, "roster")
+        EnsureTable(db.roster, "observations")
+        db.schemaVersion = 7
+    end
+
     EnsureTable(db, "settings")
     EnsureTable(db.settings, "roster")
     EnsureTable(db, "roster")
     EnsureTable(db.roster, "altLinks")
+    EnsureTable(db.roster, "observations")
     EnsureTable(db, "events")
     EnsureTable(db, "groupFinder")
     EnsureTable(db, "workshop")

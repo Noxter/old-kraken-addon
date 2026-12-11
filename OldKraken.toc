@@ -15,6 +15,7 @@ Communication.lua
 GuildRoster.lua
 GuildRosterHistory.lua
 GuildRosterAlts.lua
+GuildRosterObservations.lua
 GuildChat.lua
 ActivityCatalog.lua
 GroupFinder.lua
