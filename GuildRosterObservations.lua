@@ -324,7 +324,6 @@ local function normalizeSnapshotInput(snapshot, options)
             rankKey = isNonNegativeInteger(m.rankIndex) and m.rankIndex or (isValidText(m.rank, 64) and m.rank or nil),
             zone = (m.isOnline == true and isValidText(m.zone, 96)) and m.zone or nil,
         }
-        end
     end
 
     if #normalized == 0 then
