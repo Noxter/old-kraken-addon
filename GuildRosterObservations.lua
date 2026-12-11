@@ -311,9 +311,11 @@ local function normalizeSnapshotInput(snapshot, options)
         if not charName then
             return nil, "incomplete_snapshot"
         end
-        if not seen[charName] then
-            seen[charName] = true
-            normalized[#normalized + 1] = {
+        if seen[charName] then
+            return nil, "duplicate_member"
+        end
+        seen[charName] = true
+        normalized[#normalized + 1] = {
                 charName = charName,
                 isOnline = m.isOnline == true,
                 classKey = isValidText(m.classFile, 32) and m.classFile or (isValidText(m.class, 32) and m.class or nil),
