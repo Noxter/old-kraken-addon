@@ -140,7 +140,7 @@ def test_multi_step_two_word_name_and_waiting_guard():
     """)
 
 
-def test_roster_update_without_rank_change_stops_without_retry():
+def test_roster_update_without_rank_change_keeps_waiting_for_confirmation():
     lua = setup_env(lang='enUS')
     configure_rank_api(lua)
     lua.execute(_open_rank_dialog_lua('Member Three', 1) + """
@@ -150,13 +150,13 @@ def test_roster_update_without_rank_change_stops_without_retry():
         assert(#macroExecutions == 1)
         assert(dlg:IsShown() and not dlg.confirmButton.enabled)
 
-        -- Roster update arrives, but rankIndex is still 3 (unchanged).
+        -- The first roster update may still expose rankIndex 3; keep waiting for fresh data.
         R:Load()
-        assert(#macroExecutions == 1, 'must not auto-retry when rank did not change')
+        assert(#macroExecutions == 1, 'must not re-submit the rank command while waiting')
         assert(dlg:IsShown() and not dlg.confirmButton.enabled)
-        assert(dlg.statusText.text:find('did not confirm', 1, true))
+        assert(dlg.statusText.text == 'Waiting for roster update...')
         clickSecureButton(dlg.confirmButton)
-        assert(#macroExecutions == 1, 'stopped operation must not arm another command')
+        assert(#macroExecutions == 1, 'waiting operation must not arm a duplicate command')
     """)
 
 
@@ -270,7 +270,7 @@ def test_combat_lockdown_blocks_arming_without_setattribute():
 if __name__ == '__main__':
     test_single_step_promote_and_demote()
     test_multi_step_two_word_name_and_waiting_guard()
-    test_roster_update_without_rank_change_stops_without_retry()
+    test_roster_update_without_rank_change_keeps_waiting_for_confirmation()
     test_unexpected_rank_change_and_permission_loss_stop_operation()
     test_member_disappears_during_waiting_stops_operation()
     test_cancel_during_waiting_clears_state_and_attributes()
