@@ -800,6 +800,9 @@ local function handleRankRosterUpdate()
         if rankDialog.statusText then
             rankDialog.statusText:SetText(T('Очікування оновлення ростера...'))
         end
+        if not C_Timer or type(C_Timer.After) ~= 'function' then
+            scheduleRankConfirmationRetry(state)
+        end
         return
     end
 
