@@ -13,6 +13,7 @@ Core.lua
 UIHub.lua
 Communication.lua
 GuildRoster.lua
+RankMenuProbe.lua
 GuildRosterHistory.lua
 GuildRosterAlts.lua
 GuildChat.lua
