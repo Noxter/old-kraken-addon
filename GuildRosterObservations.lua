@@ -316,14 +316,14 @@ local function normalizeSnapshotInput(snapshot, options)
         end
         seen[charName] = true
         normalized[#normalized + 1] = {
-                charName = charName,
-                isOnline = m.isOnline == true,
-                classKey = isValidText(m.classFile, 32) and m.classFile or (isValidText(m.class, 32) and m.class or nil),
-                raceKey = isValidText(m.raceFile, 32) and m.raceFile or (isValidText(m.race, 32) and m.race or nil),
-                level = isPositiveInteger(m.level) and m.level or nil,
-                rankKey = isNonNegativeInteger(m.rankIndex) and m.rankIndex or (isValidText(m.rank, 64) and m.rank or nil),
-                zone = (m.isOnline == true and isValidText(m.zone, 96)) and m.zone or nil,
-            }
+            charName = charName,
+            isOnline = m.isOnline == true,
+            classKey = isValidText(m.classFile, 32) and m.classFile or (isValidText(m.class, 32) and m.class or nil),
+            raceKey = isValidText(m.raceFile, 32) and m.raceFile or (isValidText(m.race, 32) and m.race or nil),
+            level = isPositiveInteger(m.level) and m.level or nil,
+            rankKey = isNonNegativeInteger(m.rankIndex) and m.rankIndex or (isValidText(m.rank, 64) and m.rank or nil),
+            zone = (m.isOnline == true and isValidText(m.zone, 96)) and m.zone or nil,
+        }
         end
     end
 
