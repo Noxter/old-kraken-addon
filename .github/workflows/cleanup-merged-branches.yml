@@ -1,0 +1,101 @@
+name: Cleanup merged branches
+
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: "Comma-separated branch names from the fixed allowlist"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    name: Delete verified merged branches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete only allowlisted branches whose exact HEAD was merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCHES: ${{ inputs.branches }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          allowed='
+          agent1/OKR-20261207-04-r1
+          agent1/OKR-20261207-10-r2
+          agent1/OKR-20261207-15-r1
+          agent1/OKR-20261207-17-r2
+          agent1/OKR-20261208-04-r1
+          agent1/OKR-20261208-05-r2
+          agent1/OKR-20261208-07-r5
+          agent1/OKR-20261209-03-r1
+          agent1/OKR-20261209-05-r7
+          agent1/OKR-20261209-10-r2
+          agent1/OKR-20261209-11-r2
+          agent2/rank-change-prototype
+          fix/roster-rank-tonumber-multireturn
+          fix/whats-new-roster-role-navigation
+          release/0.5.14-docs-whatsnew
+          fix/okr-20261209-05-static-fixture
+          docs/forever-build-71346
+          fix-ignore-rogue-poisons
+          security/events-relay-authority
+          review/guild-events-title-localization
+          '
+
+          IFS=',' read -r -a requested <<< "$BRANCHES"
+          if [[ ${#requested[@]} -eq 0 ]]; then
+            echo "::error::No branches supplied."
+            exit 1
+          fi
+
+          for raw in "${requested[@]}"; do
+            branch="$(printf '%s' "$raw" | xargs)"
+            [[ -z "$branch" ]] && continue
+
+            case "$branch" in
+              main|alpha|research/*|agent1/OKR-20261211-02-r1)
+                echo "::error::Refusing protected or active branch: $branch"
+                exit 1
+                ;;
+            esac
+
+            if ! grep -Fxq "$branch" <<< "$allowed"; then
+              echo "::error::Branch is not in the fixed allowlist: $branch"
+              exit 1
+            fi
+
+            echo "::group::Checking $branch"
+
+            encoded_branch="${branch//\//%2F}"
+            branch_info="$(gh api "repos/$GITHUB_REPOSITORY/branches/$encoded_branch")"
+            protected="$(jq -r '.protected' <<< "$branch_info")"
+            if [[ "$protected" == "true" ]]; then
+              echo "SKIP: branch is protected."
+              echo "::endgroup::"
+              continue
+            fi
+
+            current_sha="$(jq -r '.commit.sha' <<< "$branch_info")"
+            prs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=closed \
+              -f per_page=100 \
+              -f head="$GITHUB_REPOSITORY_OWNER:$branch")"
+
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$branch" --arg sha "$current_sha" \
+              'any(.[]; .merged_at != null and .head.ref == $branch and .head.repo.full_name == $repo and .head.sha == $sha)' \
+              <<< "$prs" >/dev/null; then
+              echo "SKIP: no merged PR found with an exact matching HEAD ($current_sha)."
+              echo "::endgroup::"
+              continue
+            fi
+
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch"
+            echo "DELETED: $branch ($current_sha)"
+            echo "::endgroup::"
+          done
