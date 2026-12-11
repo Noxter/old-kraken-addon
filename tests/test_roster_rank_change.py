@@ -48,7 +48,7 @@ def test_rank_change_multi_step_promote_and_demote():
         assert(profile.rankButton:IsShown() and profile.rankButton.enabled)
         assert(profile.rankButton.text == 'Change Rank')
 
-        -- Rank 3 -> rank 1: one click submits two /gpromote lines.
+        -- Rank 3 -> rank 1: each click submits a single /gpromote line and waits for roster confirmation.
         profile.rankButton.scripts.OnClick(profile.rankButton)
         local dlg = OldKrakenRankChangeFrame
         assert(dlg and dlg:IsShown())
@@ -62,15 +62,22 @@ def test_rank_change_multi_step_promote_and_demote():
         option.func()
         assert(dlg.confirmButton.enabled)
         clickSecureButton(dlg.confirmButton)
-        local separator = string.char(10)
-        assert(macroExecutions[#macroExecutions] == '/gpromote Member Three' .. separator .. '/gpromote Member Three')
+        assert(macroExecutions[#macroExecutions] == '/gpromote Member Three')
         assert(dlg.confirmButton:GetAttribute('type') == nil and dlg.confirmButton:GetAttribute('macrotext') == nil)
-        assert(not dlg:IsShown())
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
         applyLastRankMacro()
         R:Load()
-        assert(profile.member.rankIndex == 1, 'two promote commands must move rank 3 to rank 1')
+        assert(profile.member.rankIndex == 2, 'first promote must move rank 3 to rank 2')
+        assert(dlg:IsShown() and dlg.confirmButton.enabled)
 
-        -- Rank 1 -> rank 3: one click submits two /gdemote lines.
+        clickSecureButton(dlg.confirmButton)
+        assert(macroExecutions[#macroExecutions] == '/gpromote Member Three')
+        applyLastRankMacro()
+        R:Load()
+        assert(profile.member.rankIndex == 1, 'second promote must move rank 2 to rank 1')
+        assert(not dlg:IsShown())
+
+        -- Rank 1 -> rank 3: each click submits a single /gdemote line and waits for roster confirmation.
         profile.rankButton.scripts.OnClick(profile.rankButton)
         assert(dlg:IsShown())
         ToggleDropDownMenu(1, nil, dlg.rankDropdown)
@@ -81,10 +88,19 @@ def test_rank_change_multi_step_promote_and_demote():
         assert(option ~= nil)
         option.func()
         clickSecureButton(dlg.confirmButton)
-        assert(macroExecutions[#macroExecutions] == '/gdemote Member Three' .. separator .. '/gdemote Member Three')
+        assert(macroExecutions[#macroExecutions] == '/gdemote Member Three')
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
         applyLastRankMacro()
         R:Load()
-        assert(profile.member.rankIndex == 3, 'two demote commands must move rank 1 to rank 3')
+        assert(profile.member.rankIndex == 2)
+        assert(dlg:IsShown() and dlg.confirmButton.enabled)
+
+        clickSecureButton(dlg.confirmButton)
+        assert(macroExecutions[#macroExecutions] == '/gdemote Member Three')
+        applyLastRankMacro()
+        R:Load()
+        assert(profile.member.rankIndex == 3, 'two confirmed demote steps must move rank 1 to rank 3')
+        assert(not dlg:IsShown())
     """)
 
 
@@ -132,7 +148,7 @@ def test_rank_change_rechecks_permissions_before_arming_secure_macro():
         canGuildDemoteVal = false
         clickSecureButton(dlg.confirmButton)
         assert(#macroExecutions == 0, 'permission loss must prevent macro execution')
-        assert(not dlg:IsShown())
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
     """)
 
 
@@ -162,7 +178,7 @@ def test_rank_change_aborts_if_member_disappears_before_confirmation():
         R:Load()
         clickSecureButton(dlg.confirmButton)
         assert(#macroExecutions == 0, 'missing roster member must not receive a rank command')
-        assert(not dlg:IsShown())
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
     """)
 
 
