@@ -738,6 +738,35 @@ local function stopRankOperation(message)
     if type(message) == 'string' and message ~= '' then chatError(message) end
 end
 
+local MAX_RANK_CONFIRMATION_RETRIES = 5
+local RANK_CONFIRMATION_RETRY_DELAY = 1
+
+local function scheduleRankConfirmationRetry(state)
+    if not state or state.retryScheduled then return end
+    if not C_Timer or type(C_Timer.After) ~= 'function' then
+        if (state.confirmationRetries or 0) >= MAX_RANK_CONFIRMATION_RETRIES then
+            stopRankOperation(T('Не вдалося підтвердити зміну рангу після кількох оновлень ростера.'))
+            return
+        end
+        state.confirmationRetries = (state.confirmationRetries or 0) + 1
+        Roster:RequestUpdate()
+        return
+    end
+
+    state.retryScheduled = true
+    C_Timer.After(RANK_CONFIRMATION_RETRY_DELAY, function()
+        if rankState ~= state or state.phase ~= 'waiting' then return end
+        state.retryScheduled = false
+        if (state.confirmationRetries or 0) >= MAX_RANK_CONFIRMATION_RETRIES then
+            stopRankOperation(T('Не вдалося підтвердити зміну рангу після кількох оновлень ростера.'))
+            return
+        end
+        state.confirmationRetries = (state.confirmationRetries or 0) + 1
+        Roster:RequestUpdate()
+        scheduleRankConfirmationRetry(state)
+    end)
+end
+
 local function handleRankRosterUpdate()
     local state = rankState
     if not state or not rankDialog or not rankDialog:IsShown() then return end
@@ -766,7 +795,11 @@ local function handleRankRosterUpdate()
     if state.phase ~= 'waiting' then return end
 
     if current.rankIndex == state.sentFromRank then
-        stopRankOperation(T('Оновлення ростера не підтвердило зміну рангу.'))
+        -- GUILD_ROSTER_UPDATE can arrive while the roster API still exposes the old rank.
+        -- Keep waiting; the bounded retry loop requests fresh roster data again.
+        if rankDialog.statusText then
+            rankDialog.statusText:SetText(T('Очікування оновлення ростера...'))
+        end
         return
     end
 
@@ -783,6 +816,8 @@ local function handleRankRosterUpdate()
     state.expectedDirection = nil
     state.expectedNextRank = nil
     state.sentFromRank = nil
+    state.confirmationAttempts = 0
+    state.retryScheduled = false
     state.armed = false
 
     if current.rankIndex == state.targetRank then
@@ -911,6 +946,8 @@ local function ensureRankDialog()
         state.sentFromRank = current.rankIndex
         state.expectedDirection = direction
         state.expectedNextRank = nextRank
+        state.confirmationAttempts = 0
+        state.retryScheduled = false
         state.armed = true
     end)
 
@@ -926,14 +963,17 @@ local function ensureRankDialog()
         if rankDialog and rankDialog.statusText then
             rankDialog.statusText:SetText(T('Очікування оновлення ростера...'))
         end
+        local waitingState = rankState
         if C_Timer and type(C_Timer.After) == 'function' then
             C_Timer.After(0.5, function()
-                if rankState and rankState.phase == 'waiting' then
+                if rankState == waitingState and waitingState.phase == 'waiting' then
                     Roster:RequestUpdate()
+                    scheduleRankConfirmationRetry(waitingState)
                 end
             end)
         else
             Roster:RequestUpdate()
+            scheduleRankConfirmationRetry(waitingState)
         end
     end)
 
@@ -955,6 +995,8 @@ local function OpenRankDialog(member)
         currentRankName = member.rank,
         options = options,
         targetRank = nil,
+        confirmationAttempts = 0,
+        retryScheduled = false,
         armed = false,
     }
     ensureRankDialog()
