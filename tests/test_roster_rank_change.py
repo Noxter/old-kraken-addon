@@ -104,6 +104,72 @@ def test_rank_change_multi_step_promote_and_demote():
     """)
 
 
+def test_rank_change_waits_for_fresh_roster_after_stale_update():
+    lua = setup_env(lang='enUS')
+    configure_rank_api(lua)
+    lua.execute("""
+        local R = OldKraken.GuildRoster
+        R:Show()
+        local profile, targetRow
+        for _, f in ipairs(frames) do
+            if f.profilePanel then profile = f.profilePanel end
+            if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f end
+        end
+        assert(profile ~= nil and targetRow ~= nil)
+        targetRow.scripts.OnClick(targetRow, 'LeftButton')
+        profile.rankButton.scripts.OnClick(profile.rankButton)
+        local dlg = OldKrakenRankChangeFrame
+        ToggleDropDownMenu(1, nil, dlg.rankDropdown)
+        local option
+        for _, item in ipairs(dropdownItems) do
+            if item.value == 1 then option = item; break end
+        end
+        assert(option ~= nil)
+        option.func()
+        clickSecureButton(dlg.confirmButton)
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
+
+        -- The first roster read can still contain the old rank. It must not abort the operation.
+        R:Load()
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
+        assert(dlg.statusText.text == 'Waiting for roster update...')
+
+        applyLastRankMacro()
+        R:Load()
+        assert(profile.member.rankIndex == 2, 'fresh roster data must confirm the first rank step')
+        assert(dlg:IsShown() and dlg.confirmButton.enabled)
+    """)
+    
+
+def test_rank_change_stops_after_bounded_stale_roster_retries():
+    lua = setup_env(lang='enUS')
+    configure_rank_api(lua)
+    lua.execute("""
+        local R = OldKraken.GuildRoster
+        R:Show()
+        local profile, targetRow
+        for _, f in ipairs(frames) do
+            if f.profilePanel then profile = f.profilePanel end
+            if type(f.member) == 'table' and f.member.name == 'Member Three' then targetRow = f end
+        end
+        targetRow.scripts.OnClick(targetRow, 'LeftButton')
+        profile.rankButton.scripts.OnClick(profile.rankButton)
+        local dlg = OldKrakenRankChangeFrame
+        ToggleDropDownMenu(1, nil, dlg.rankDropdown)
+        local option
+        for _, item in ipairs(dropdownItems) do
+            if item.value == 1 then option = item; break end
+        end
+        option.func()
+        clickSecureButton(dlg.confirmButton)
+
+        for i = 1, 6 do
+            R:Load()
+        end
+        assert(dlg:IsShown() and not dlg.confirmButton.enabled)
+        assert(dlg.statusText.text ~= 'Waiting for roster update...')
+    """)
+
 def test_rank_change_obeys_native_permissions_and_rank_boundaries():
     lua = setup_env()
     configure_rank_api(lua)
@@ -184,6 +250,8 @@ def test_rank_change_aborts_if_member_disappears_before_confirmation():
 
 if __name__ == '__main__':
     test_rank_change_multi_step_promote_and_demote()
+    test_rank_change_waits_for_fresh_roster_after_stale_update()
+    test_rank_change_stops_after_bounded_stale_roster_retries()
     test_rank_change_obeys_native_permissions_and_rank_boundaries()
     test_rank_change_rechecks_permissions_before_arming_secure_macro()
     test_rank_change_aborts_if_member_disappears_before_confirmation()
