@@ -1092,6 +1092,7 @@ local english = {
     ["Очікування оновлення ростера..."] = "Waiting for roster update...",
     ["Ранг %s змінено на %s."] = "Rank for %s changed to %s.",
     ["Персонаж зник зі складу гільдії."] = "Character is no longer in the guild roster.",
+    ["Не вдалося підтвердити зміну рангу після кількох оновлень ростера."] = "Could not confirm the rank change after several roster refreshes.",
     ["Оновлення ростера не підтвердило зміну рангу."] = "Roster update did not confirm the rank change.",
     ["Виявлено неочікувану зміну рангу. Операцію зупинено."] = "Unexpected rank change detected. Operation stopped.",
     ["Недостатньо прав для наступного кроку."] = "Insufficient permissions for the next step.",
