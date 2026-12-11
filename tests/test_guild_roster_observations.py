@@ -112,6 +112,19 @@ ok, reason = Obs:RecordSnapshot({ isComplete = true, expectedTotal = 2, members 
 assert(ok == false and reason == 'incomplete_snapshot')
 assert(Obs:GetPresence('MainChar') == nil)
 
+-- Duplicate character names must never be accepted as a complete roster.
+ok, reason = Obs:RecordSnapshot({
+    isComplete = true,
+    expectedTotal = 2,
+    members = {
+        { name = 'DuplicateChar', isOnline = true },
+        { name = 'DuplicateChar-Forever', isOnline = false },
+    },
+})
+assert(ok == false and reason == 'duplicate_member')
+assert(Obs:GetPresence('DuplicateChar') == nil)
+assert(Obs:GetMetadata() == nil)
+
 -- 3. Record complete snapshot on Day 1 (2023-11-14 UTC, ts = 1700000000)
 _setTime(1700000000)
 local snap1 = {
