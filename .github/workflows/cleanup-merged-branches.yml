@@ -72,7 +72,8 @@ jobs:
 
             echo "::group::Checking $branch"
 
-            branch_info="$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch")"
+            encoded_branch="${branch//\//%2F}"
+            branch_info="$(gh api "repos/$GITHUB_REPOSITORY/branches/$encoded_branch")"
             protected="$(jq -r '.protected' <<< "$branch_info")"
             if [[ "$protected" == "true" ]]; then
               echo "SKIP: branch is protected."
