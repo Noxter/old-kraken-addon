@@ -707,6 +707,8 @@ collectorFrame:SetScript("OnEvent", function(_, event, ...)
             if not IsInGuild or not IsInGuild() then
                 resetCollector()
                 collectorLastScope = nil
+            elseif not collectorActive then
+                startCollector()
             end
         elseif collectorActive and collectorScope == false then
             collectorScope = scope
