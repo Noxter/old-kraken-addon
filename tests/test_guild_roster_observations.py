@@ -66,6 +66,7 @@ function _runNextTimer()
 end
 function _clearTimers() timerQueue = {} end
 function _timerCount() return #timerQueue end
+function _timerCallback(index) return timerQueue[index] and timerQueue[index].fn or nil end
 function _timerDelay(index) return timerQueue[index] and timerQueue[index].delay or nil end
 C_ChatInfo = {
     RegisterAddonMessagePrefix = function() return true end,
@@ -406,7 +407,36 @@ assert(ok == true)
 local capDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', dayStart))
 assert(capDaily and #capDaily.onlineSamples == 4)
 
--- 13. No timer outside a guild; unresolved scope gets only bounded short retries.
+-- 13. A timeout from an old guild cannot mutate the new guild's collection state.
+_clearTimers()
+_setScope('StaleOldGuild', 'Forever', true)
+local beforeStaleRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeStaleRequests + 1)
+local staleTimeout = _timerCallback(1)
+assert(type(staleTimeout) == 'function')
+_setScope('StaleNewGuild', 'Forever', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+local newGuildState = Obs:GetCollectionState()
+assert(newGuildState.retryCount == 0)
+local newGuildDue = newGuildState.nextAttemptAt
+staleTimeout() -- generation mismatch must make this a no-op
+newGuildState = Obs:GetCollectionState()
+assert(newGuildState.retryCount == 0 and newGuildState.nextAttemptAt == newGuildDue)
+_clearTimers()
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeStaleRequests + 2)
+mockRows = {
+    { 'FreshGuildMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'FreshGuildAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('FreshGuildMain') ~= nil)
+_clearTimers()
+
+-- 14. No timer outside a guild; unresolved scope gets only bounded short retries.
 _clearTimers()
 _setScope('NoGuild', 'Forever', false)
 collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
