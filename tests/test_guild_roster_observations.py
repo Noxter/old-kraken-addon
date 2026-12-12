@@ -324,4 +324,25 @@ assert(Obs:GetMetadata() == nil) -- partial roster never persisted
 
 ''')
 
+-- 11. PLAYER_LOGIN may precede guild-name resolution; keep the single request
+--     pending and adopt the scope when PLAYER_GUILD_UPDATE resolves it.
+_setScope(nil, 'Forever', true)
+local beforeLateScopeRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_LOGIN')
+assert(rosterRequestCount == beforeLateScopeRequests + 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == beforeLateScopeRequests + 1)
+_setScope('LateScopeGuild', 'Forever', true)
+mockTotal = 2
+mockRows = {
+    { 'LateMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'LateAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == beforeLateScopeRequests + 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('LateMain') ~= nil)
+assert(Obs:GetPresence('LateAlt') ~= nil)
+
 print('GuildRosterObservations checks passed')
