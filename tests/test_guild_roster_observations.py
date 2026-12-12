@@ -344,6 +344,24 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(Obs:GetPresence('LateMain') ~= nil)
 assert(Obs:GetPresence('LateAlt') ~= nil)
 
+
+-- 12. A mid-session guild update can also precede guild-name resolution.
+_setScope(nil, 'Forever', true)
+local beforeGuildUpdateLateRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == beforeGuildUpdateLateRequests + 1)
+_setScope('GuildUpdateLateScope', 'Forever', true)
+mockRows = {
+    { 'UpdateLateMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'UpdateLateAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == beforeGuildUpdateLateRequests + 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('UpdateLateMain') ~= nil)
+assert(Obs:GetPresence('UpdateLateAlt') ~= nil)
+
 ''')
 
 print('GuildRosterObservations checks passed')
