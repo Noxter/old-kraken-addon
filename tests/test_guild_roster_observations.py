@@ -262,7 +262,6 @@ assert(bucket.presence['CorruptStr'] == nil and bucket.presence[123] == nil)
 assert(bucket.daily['CorruptDay'] == nil)
 assert(db.roster.history['Forever\\001OldKrakenGuild'].entries[1].p1 == 'LegacyUser')
 assert(db.roster.altLinks['Forever\\001OldKrakenGuild'].own.main == 'MainChar')
-''')
 
 
 -- 9. Login collector requests once, waits for two identical complete reads,
@@ -321,5 +320,7 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
 assert(rosterRequestCount == beforeRetryRequests + 2)
 assert(Obs:GetMetadata() == nil) -- partial roster never persisted
+
+''')
 
 print('GuildRosterObservations checks passed')
