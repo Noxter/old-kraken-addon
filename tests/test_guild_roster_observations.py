@@ -355,6 +355,10 @@ assert(rosterRequestCount == beforeRetryRequests + 3)
 collectionState = Obs:GetCollectionState()
 assert(collectionState.retryCount == 3)
 assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
+local thirdAttemptDue = collectionState.nextAttemptAt
+_setTime(GetServerTime() + 30) -- simulate reload shortly after attempt 3 was persisted
+collectionState = Obs:GetCollectionState()
+assert(collectionState.nextAttemptAt == thirdAttemptDue) -- do not slide the six-hour pause on reload
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(_runNextTimer() == true)
 collectionState = Obs:GetCollectionState()
