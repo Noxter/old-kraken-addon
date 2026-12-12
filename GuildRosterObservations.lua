@@ -613,7 +613,8 @@ local function readCollectorSnapshot()
     if type(GetNumGuildMembers) ~= "function" or type(GetGuildRosterInfo) ~= "function" then
         return nil
     end
-    local total = tonumber(GetNumGuildMembers()) or 0
+    local total = GetNumGuildMembers()
+    total = tonumber(total) or 0
     if total <= 0 then return nil end
     local members = {}
     for index = 1, total do
