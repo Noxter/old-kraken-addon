@@ -33,8 +33,10 @@ function CreateFrame()
     function f:SetScript(name, fn) self._scripts[name] = fn end
     function f:Hide() end
     function f:Show() end
+    createdFrames[#createdFrames + 1] = f
     return f
 end
+function _getCreatedFrames() return createdFrames end
 
 function UnitName(u) if u == 'player' then return currentPlayer, nil end end
 function UnitLevel(u) if u == 'player' then return 60 end end
@@ -261,5 +263,59 @@ assert(bucket.daily['CorruptDay'] == nil)
 assert(db.roster.history['Forever\\001OldKrakenGuild'].entries[1].p1 == 'LegacyUser')
 assert(db.roster.altLinks['Forever\\001OldKrakenGuild'].own.main == 'MainChar')
 ''')
+
+
+-- 9. Login collector requests once, waits for two identical complete reads,
+--    records only the stable snapshot, and stops scanning afterwards.
+_setScope('CollectorGuild', 'Forever', true)
+local mockRows = {
+    { 'CollectorMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'CollectorAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+local rosterReadCount = 0
+local rosterRequestCount = 0
+function GetNumGuildMembers() return #mockRows end
+function GetGuildRosterInfo(index)
+    rosterReadCount = rosterReadCount + 1
+    local row = mockRows[index]
+    if not row then return nil end
+    return unpack(row)
+end
+C_GuildInfo = {
+    GuildRoster = function() rosterRequestCount = rosterRequestCount + 1 end,
+}
+local collectorFrame
+for _, frame in ipairs(_getCreatedFrames()) do
+    if frame._events.GUILD_ROSTER_UPDATE and frame._events.PLAYER_LOGIN then
+        collectorFrame = frame
+    end
+end
+assert(collectorFrame ~= nil)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_LOGIN')
+assert(rosterRequestCount == 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_LOGIN')
+assert(rosterRequestCount == 1) -- no second request while already pending
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('CollectorMain') == nil) -- one sample is not enough
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('CollectorMain') ~= nil)
+assert(Obs:GetPresence('CollectorAlt') ~= nil)
+local readsAfterCapture = rosterReadCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+assert(rosterReadCount == readsAfterCapture) -- idle events are ignored after completion
+
+-- 10. Incomplete login streams get at most one retry and a hard sample bound.
+_setScope('RetryCollectorGuild', 'Forever', true)
+mockRows = { { 'OnlyOne', 'Member', 3, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' } }
+local beforeRetryRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == beforeRetryRequests + 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+assert(rosterRequestCount == beforeRetryRequests + 2) -- one bounded retry
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+assert(rosterRequestCount == beforeRetryRequests + 2)
+assert(Obs:GetMetadata() == nil) -- partial roster never persisted
 
 print('GuildRosterObservations checks passed')
