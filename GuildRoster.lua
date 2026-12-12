@@ -2862,6 +2862,11 @@ function Roster:Load()
         comm:PruneRosterPresence(rosterData)
     end
 
+    local observations = OldKraken.GuildRosterObservations
+    if observations and type(observations.RecordRoster) == 'function' and completeScan and #rosterData == total then
+        observations:RecordRoster(rosterData, total)
+    end
+
     self:Render()
     handleRankRosterUpdate()
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('roster.load', debugprofilestop() - t0) end

@@ -533,6 +533,195 @@ function Observations:RecordSnapshot(snapshot, options)
     }
 end
 
+
+--- Records a roster already read by the caller, but only when its count is complete.
+function Observations:RecordRoster(members, expectedTotal)
+    if type(members) ~= "table" or type(expectedTotal) ~= "number" or expectedTotal <= 0 then
+        return false, "incomplete_snapshot"
+    end
+    return self:RecordSnapshot({
+        isComplete = true,
+        expectedTotal = expectedTotal,
+        members = members,
+    })
+end
+
+-- One bounded login collection. GUILD_ROSTER_UPDATE is noisy, so this frame
+-- reads only while a single login/guild-change request is pending. It never
+-- requests a roster in response to every event.
+local collectorFrame = CreateFrame("Frame")
+local collectorActive = false
+local collectorScope = nil
+local collectorLastScope = nil
+local collectorAttempts = 0
+local collectorSamples = 0
+local collectorPrevious = nil
+local collectorStable = 0
+local MAX_COLLECTOR_ATTEMPTS = 2
+local MAX_COLLECTOR_SAMPLES = 4
+
+local function requestCollectorRoster()
+    if not IsInGuild or not IsInGuild() then return false end
+    if C_GuildInfo and type(C_GuildInfo.GuildRoster) == "function" then
+        C_GuildInfo.GuildRoster()
+        return true
+    end
+    if type(GuildRoster) == "function" then
+        GuildRoster()
+        return true
+    end
+    return false
+end
+
+local function resetCollector()
+    collectorActive = false
+    collectorScope = nil
+    collectorAttempts = 0
+    collectorSamples = 0
+    collectorPrevious = nil
+    collectorStable = 0
+end
+
+local function startCollector()
+    if not IsInGuild or not IsInGuild() then
+        resetCollector()
+        collectorLastScope = nil
+        return
+    end
+    local scope = Observations:GetScopeKey()
+    if collectorActive then
+        if not scope or scope == collectorScope then return end
+        if collectorScope == false then
+            collectorScope = scope
+            collectorLastScope = scope
+            return
+        end
+    end
+    if scope and scope == collectorLastScope then return end
+
+    resetCollector()
+    if not scope then collectorLastScope = nil end
+    if requestCollectorRoster() then
+        collectorActive = true
+        collectorScope = scope or false
+        collectorLastScope = scope
+        collectorAttempts = 1
+    end
+end
+
+local function readCollectorSnapshot()
+    if type(GetNumGuildMembers) ~= "function" or type(GetGuildRosterInfo) ~= "function" then
+        return nil
+    end
+    local total = GetNumGuildMembers()
+    total = tonumber(total) or 0
+    if total <= 0 then return nil end
+    local members = {}
+    for index = 1, total do
+        local name, rankName, rankIndex, level, className, zone, _, _, isOnline, _, classFile = GetGuildRosterInfo(index)
+        if type(name) ~= "string" or name == "" then
+            return nil
+        end
+        members[#members + 1] = {
+            name = name,
+            rank = rankName,
+            rankIndex = tonumber(rankIndex),
+            level = tonumber(level) or 0,
+            class = className,
+            classFile = classFile,
+            zone = zone,
+            isOnline = isOnline == true,
+        }
+    end
+    if #members ~= total then return nil end
+    return members, total
+end
+
+local function sameCollectorSnapshot(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+    for i = 1, #a do
+        local x, y = a[i], b[i]
+        if x.name ~= y.name or x.rank ~= y.rank or x.rankIndex ~= y.rankIndex
+            or x.level ~= y.level or x.classFile ~= y.classFile
+            or x.isOnline ~= y.isOnline or x.zone ~= y.zone then
+            return false
+        end
+    end
+    return true
+end
+
+local function onCollectorRosterUpdate(canRequestRosterUpdate)
+    if not collectorActive then return end
+    if not IsInGuild or not IsInGuild() then
+        resetCollector()
+        collectorLastScope = nil
+        return
+    end
+    local scope = Observations:GetScopeKey()
+    if not scope then return end
+    if collectorScope == false then
+        collectorScope = scope
+        collectorLastScope = scope
+    elseif scope ~= collectorScope then
+        startCollector()
+        return
+    end
+
+    collectorSamples = collectorSamples + 1
+    local members, total = readCollectorSnapshot()
+    if members then
+        if sameCollectorSnapshot(collectorPrevious, members) then
+            collectorStable = collectorStable + 1
+        else
+            collectorPrevious = members
+            collectorStable = 1
+        end
+        if collectorStable >= 2 then
+            Observations:RecordRoster(members, total)
+            resetCollector()
+            return
+        end
+    else
+        collectorPrevious = nil
+        collectorStable = 0
+        if canRequestRosterUpdate == true and collectorAttempts < MAX_COLLECTOR_ATTEMPTS then
+            if requestCollectorRoster() then collectorAttempts = collectorAttempts + 1 end
+        end
+    end
+
+    -- Do not keep scanning a large guild indefinitely if the login stream
+    -- never stabilizes. The visible roster path remains an opportunistic source.
+    if collectorSamples >= MAX_COLLECTOR_SAMPLES then
+        resetCollector()
+    end
+end
+
+collectorFrame:RegisterEvent("PLAYER_LOGIN")
+collectorFrame:RegisterEvent("PLAYER_GUILD_UPDATE")
+collectorFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
+collectorFrame:SetScript("OnEvent", function(_, event, ...)
+    if event == "PLAYER_LOGIN" then
+        startCollector()
+    elseif event == "PLAYER_GUILD_UPDATE" then
+        local scope = Observations:GetScopeKey()
+        if not scope then
+            if not IsInGuild or not IsInGuild() then
+                resetCollector()
+                collectorLastScope = nil
+            elseif not collectorActive then
+                startCollector()
+            end
+        elseif collectorActive and collectorScope == false then
+            collectorScope = scope
+            collectorLastScope = scope
+        elseif scope ~= collectorScope and scope ~= collectorLastScope then
+            startCollector()
+        end
+    elseif event == "GUILD_ROSTER_UPDATE" then
+        onCollectorRosterUpdate(...)
+    end
+end)
+
 --- Returns the locally observed presence record { firstSeenAt, lastSeenAt } for a character, or nil.
 function Observations:GetPresence(charName)
     local key = stripRealm(charName)
