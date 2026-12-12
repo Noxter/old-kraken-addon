@@ -583,13 +583,19 @@ local function resetCollector()
 end
 
 local function startCollector()
-    resetCollector()
     if not IsInGuild or not IsInGuild() then
+        resetCollector()
         collectorLastScope = nil
         return
     end
     local scope = Observations:GetScopeKey()
-    if not scope or scope == collectorLastScope then return end
+    if not scope then
+        resetCollector()
+        return
+    end
+    if scope == collectorLastScope then return end
+
+    resetCollector()
     if requestCollectorRoster() then
         collectorActive = true
         collectorScope = scope
@@ -642,6 +648,7 @@ local function onCollectorRosterUpdate(canRequestRosterUpdate)
     if not collectorActive then return end
     if not IsInGuild or not IsInGuild() then
         resetCollector()
+        collectorLastScope = nil
         return
     end
     local scope = Observations:GetScopeKey()
