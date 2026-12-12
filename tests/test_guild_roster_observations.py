@@ -25,7 +25,7 @@ function OldKraken.Translate(s) return s end
 local currentPlayer = 'MainChar'
 local currentGuild = 'OldKrakenGuild'
 local currentRealm = 'Forever'
-local currentTime = 1700000000
+local GetServerTime() = 1700000000
 local inGuild = true
 
 function CreateFrame()
@@ -47,9 +47,9 @@ function IsInGuild() return inGuild end
 function GetRealmName() return '' end
 function GetNormalizedRealmName() return '' end
 function GetCVar() return '' end
-function GetServerTime() return currentTime end
-function GetTime() return currentTime end
-function time() return currentTime end
+function GetServerTime() return GetServerTime() end
+function GetTime() return GetServerTime() end
+function time() return GetServerTime() end
 function date(fmt, ts) return os.date(fmt, ts) end
 local timerQueue = {}
 C_Timer = {
@@ -60,7 +60,7 @@ C_Timer = {
 function _runNextTimer()
     local item = table.remove(timerQueue, 1)
     if not item then return false end
-    currentTime = currentTime + item.delay
+    GetServerTime() = GetServerTime() + item.delay
     item.fn()
     return true
 end
@@ -77,7 +77,7 @@ function _setScope(guild, realm, isIn)
     currentRealm = realm
     if isIn ~= nil then inGuild = isIn end
 end
-function _setTime(ts) currentTime = ts end
+function _setTime(ts) GetServerTime() = ts end
 ''')
 
 lua.execute((root / 'Database.lua').read_text(encoding='utf-8'))
@@ -315,10 +315,10 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(Obs:GetPresence('CollectorMain') ~= nil)
 assert(Obs:GetPresence('CollectorAlt') ~= nil)
 local collectionState = Obs:GetCollectionState()
-assert(collectionState.lastCollectAt == currentTime, 'lastCollectAt=' .. tostring(collectionState.lastCollectAt) .. ' currentTime=' .. tostring(currentTime))
+assert(collectionState.lastCollectAt == GetServerTime())
 assert(collectionState.retryCount == 0)
-assert(collectionState.nextAttemptAt == currentTime + 21600)
-local collectorDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', currentTime))
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
+local collectorDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', GetServerTime()))
 assert(collectorDaily and #collectorDaily.onlineSamples == 1)
 local readsAfterCapture = rosterReadCount
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
@@ -340,7 +340,7 @@ assert(rosterRequestCount == beforeRetryRequests + 1)
 assert(_runNextTimer() == true)
 collectionState = Obs:GetCollectionState()
 assert(collectionState.retryCount == 1)
-assert(collectionState.nextAttemptAt == currentTime + 600)
+assert(collectionState.nextAttemptAt == GetServerTime() + 600)
 
 assert(_runNextTimer() == true)
 assert(rosterRequestCount == beforeRetryRequests + 2)
@@ -348,18 +348,18 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(_runNextTimer() == true)
 collectionState = Obs:GetCollectionState()
 assert(collectionState.retryCount == 2)
-assert(collectionState.nextAttemptAt == currentTime + 600)
+assert(collectionState.nextAttemptAt == GetServerTime() + 600)
 
 assert(_runNextTimer() == true)
 assert(rosterRequestCount == beforeRetryRequests + 3)
 collectionState = Obs:GetCollectionState()
 assert(collectionState.retryCount == 3)
-assert(collectionState.nextAttemptAt == currentTime + 21600)
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(_runNextTimer() == true)
 collectionState = Obs:GetCollectionState()
 assert(collectionState.retryCount == 0)
-assert(collectionState.nextAttemptAt == currentTime + 21600)
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
 _clearTimers()
 
 -- 11. Schema v1 migration seeds one legacy online sample and a safe cooldown.
