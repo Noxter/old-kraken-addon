@@ -240,8 +240,6 @@ local function getCollectionState(bucket, now)
 
     if invalidCount then
         nextAt = math.max(nextAt, now + EXHAUSTED_PAUSE_SECONDS)
-    elseif count >= 3 then
-        nextAt = math.max(nextAt, now + EXHAUSTED_PAUSE_SECONDS)
     end
     if last then
         nextAt = math.max(nextAt, last + COLLECTION_INTERVAL_SECONDS)
