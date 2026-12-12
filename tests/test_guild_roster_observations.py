@@ -274,7 +274,8 @@ local mockRows = {
 }
 local rosterReadCount = 0
 local rosterRequestCount = 0
-function GetNumGuildMembers() return #mockRows end
+local mockTotal = 2
+function GetNumGuildMembers() return mockTotal end
 function GetGuildRosterInfo(index)
     rosterReadCount = rosterReadCount + 1
     local row = mockRows[index]
@@ -306,6 +307,7 @@ assert(rosterReadCount == readsAfterCapture) -- idle events are ignored after co
 
 -- 10. Incomplete login streams get at most one retry and a hard sample bound.
 _setScope('RetryCollectorGuild', 'Forever', true)
+mockTotal = 2
 mockRows = { { 'OnlyOne', 'Member', 3, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' } }
 local beforeRetryRequests = rosterRequestCount
 collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
