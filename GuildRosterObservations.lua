@@ -589,17 +589,21 @@ local function startCollector()
         return
     end
     local scope = Observations:GetScopeKey()
-    if not scope then
-        resetCollector()
-        collectorLastScope = nil
-        return
+    if collectorActive then
+        if not scope or scope == collectorScope then return end
+        if collectorScope == false then
+            collectorScope = scope
+            collectorLastScope = scope
+            return
+        end
     end
-    if scope == collectorLastScope then return end
+    if scope and scope == collectorLastScope then return end
 
     resetCollector()
+    if not scope then collectorLastScope = nil end
     if requestCollectorRoster() then
         collectorActive = true
-        collectorScope = scope
+        collectorScope = scope or false
         collectorLastScope = scope
         collectorAttempts = 1
     end
@@ -653,7 +657,11 @@ local function onCollectorRosterUpdate(canRequestRosterUpdate)
         return
     end
     local scope = Observations:GetScopeKey()
-    if not scope or scope ~= collectorScope then
+    if not scope then return end
+    if collectorScope == false then
+        collectorScope = scope
+        collectorLastScope = scope
+    elseif scope ~= collectorScope then
         startCollector()
         return
     end
@@ -696,8 +704,13 @@ collectorFrame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_GUILD_UPDATE" then
         local scope = Observations:GetScopeKey()
         if not scope then
-            resetCollector()
-            collectorLastScope = nil
+            if not IsInGuild or not IsInGuild() then
+                resetCollector()
+                collectorLastScope = nil
+            end
+        elseif collectorActive and collectorScope == false then
+            collectorScope = scope
+            collectorLastScope = scope
         elseif scope ~= collectorScope and scope ~= collectorLastScope then
             startCollector()
         end
