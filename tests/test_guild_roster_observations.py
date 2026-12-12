@@ -301,6 +301,8 @@ assert(Obs:GetPresence('CollectorMain') == nil) -- one sample is not enough
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(Obs:GetPresence('CollectorMain') ~= nil)
 assert(Obs:GetPresence('CollectorAlt') ~= nil)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(rosterRequestCount == 1) -- same guild must not start a second collection
 local readsAfterCapture = rosterReadCount
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
 assert(rosterReadCount == readsAfterCapture) -- idle events are ignored after completion
