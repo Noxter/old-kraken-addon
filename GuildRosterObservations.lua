@@ -552,6 +552,7 @@ end
 local collectorFrame = CreateFrame("Frame")
 local collectorActive = false
 local collectorScope = nil
+local collectorLastScope = nil
 local collectorAttempts = 0
 local collectorSamples = 0
 local collectorPrevious = nil
@@ -583,12 +584,16 @@ end
 
 local function startCollector()
     resetCollector()
-    if not IsInGuild or not IsInGuild() then return end
+    if not IsInGuild or not IsInGuild() then
+        collectorLastScope = nil
+        return
+    end
     local scope = Observations:GetScopeKey()
-    if not scope then return end
+    if not scope or scope == collectorLastScope then return end
     if requestCollectorRoster() then
         collectorActive = true
         collectorScope = scope
+        collectorLastScope = scope
         collectorAttempts = 1
     end
 end
@@ -682,7 +687,12 @@ collectorFrame:SetScript("OnEvent", function(_, event, ...)
         startCollector()
     elseif event == "PLAYER_GUILD_UPDATE" then
         local scope = Observations:GetScopeKey()
-        if scope ~= collectorScope then startCollector() end
+        if not scope then
+            resetCollector()
+            collectorLastScope = nil
+        elseif scope ~= collectorScope and scope ~= collectorLastScope then
+            startCollector()
+        end
     elseif event == "GUILD_ROSTER_UPDATE" then
         onCollectorRosterUpdate(...)
     end
