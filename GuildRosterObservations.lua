@@ -591,6 +591,7 @@ local function startCollector()
     local scope = Observations:GetScopeKey()
     if not scope then
         resetCollector()
+        collectorLastScope = nil
         return
     end
     if scope == collectorLastScope then return end
