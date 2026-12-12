@@ -122,6 +122,7 @@ function Observations:GetLimits()
         schemaVersion = OBSERVATION_SCHEMA_VERSION,
         maxPresenceEntries = MAX_PRESENCE_ENTRIES,
         maxDailyEntries = MAX_DAILY_ENTRIES,
+        maxOnlineSamplesPerDay = MAX_ONLINE_SAMPLES_PER_DAY,
         presenceRetentionSeconds = PRESENCE_RETENTION_SECONDS,
     }
 end
@@ -820,6 +821,11 @@ local function armScheduler(resetScopeWait)
 
         local function failCollection()
             if generation ~= collectGeneration then return end
+            if Observations:GetScopeKey() ~= scope then
+                cancelCollection()
+                armScheduler(true)
+                return
+            end
             collecting = false
             collectingScope = nil
             local failedAt = getNow() or attemptNow
@@ -882,8 +888,6 @@ end
 
 local function onCollectorRosterUpdate()
     if not collecting then return end
-    local generation = collectGeneration
-    if generation ~= collectGeneration then return end
     if not IsInGuild or not IsInGuild() then
         cancelCollection()
         armScheduler(true)
