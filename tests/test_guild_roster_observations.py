@@ -5,6 +5,7 @@ root = Path(__file__).resolve().parents[1]
 lua = LuaRuntime(unpack_returned_tuples=True)
 
 lua.execute('''
+local createdFrames = {}
 OldKraken = {
     name = 'OldKraken',
     version = '0.5.15-alpha.1',
