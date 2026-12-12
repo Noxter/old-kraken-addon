@@ -322,7 +322,6 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
 assert(rosterRequestCount == beforeRetryRequests + 2)
 assert(Obs:GetMetadata() == nil) -- partial roster never persisted
 
-''')
 
 -- 11. PLAYER_LOGIN may precede guild-name resolution; keep the single request
 --     pending and adopt the scope when PLAYER_GUILD_UPDATE resolves it.
@@ -344,5 +343,7 @@ collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
 assert(Obs:GetPresence('LateMain') ~= nil)
 assert(Obs:GetPresence('LateAlt') ~= nil)
+
+''')
 
 print('GuildRosterObservations checks passed')
