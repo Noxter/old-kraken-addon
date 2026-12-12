@@ -25,7 +25,7 @@ function OldKraken.Translate(s) return s end
 local currentPlayer = 'MainChar'
 local currentGuild = 'OldKrakenGuild'
 local currentRealm = 'Forever'
-local GetServerTime() = 1700000000
+local currentTime = 1700000000
 local inGuild = true
 
 function CreateFrame()
@@ -47,9 +47,9 @@ function IsInGuild() return inGuild end
 function GetRealmName() return '' end
 function GetNormalizedRealmName() return '' end
 function GetCVar() return '' end
-function GetServerTime() return GetServerTime() end
-function GetTime() return GetServerTime() end
-function time() return GetServerTime() end
+function GetServerTime() return currentTime end
+function GetTime() return currentTime end
+function time() return currentTime end
 function date(fmt, ts) return os.date(fmt, ts) end
 local timerQueue = {}
 C_Timer = {
@@ -60,7 +60,7 @@ C_Timer = {
 function _runNextTimer()
     local item = table.remove(timerQueue, 1)
     if not item then return false end
-    GetServerTime() = GetServerTime() + item.delay
+    currentTime = currentTime + item.delay
     item.fn()
     return true
 end
@@ -77,7 +77,7 @@ function _setScope(guild, realm, isIn)
     currentRealm = realm
     if isIn ~= nil then inGuild = isIn end
 end
-function _setTime(ts) GetServerTime() = ts end
+function _setTime(ts) currentTime = ts end
 ''')
 
 lua.execute((root / 'Database.lua').read_text(encoding='utf-8'))
