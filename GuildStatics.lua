@@ -746,10 +746,10 @@ local function applyIncomingResponse(sender, payload)
     if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
     if decision ~= 'accepted' and decision ~= 'rejected' then return end
     if not updatedAt or updatedAt < 0 then return end
-    if decision == 'accepted' and not isStaticIngressAllowed(sender) then return end
 
     local s = storage.items[staticId]
     if not s or sender ~= s.rl then return end
+    if decision == 'accepted' and not isStaticIngressAllowed(sender) then return end
 
     local appKey = staticId .. '\001' .. applicant
     local myApp = storage.myApps[appKey]
