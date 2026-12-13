@@ -52,7 +52,7 @@ local function EnsurePresenceGuild(self)
         self.rosterPresence, self.rosterVersions, self.rosterSpecs = {}, {}, {}
         seenSenders = {}
         self.presenceGuild = guild
-        self.lastPresenceQuery, self.lastSpecReply, self.lastBroadcastSpecID, self.lastBroadcastSpecPayload = nil, nil, nil, nil
+        self.lastPresenceQuery, self.lastPresenceReply, self.lastSpecReply, self.lastBroadcastSpecID, self.lastBroadcastSpecPayload = nil, nil, nil, nil, nil
         self.lastGatePublish = nil
         self.pendingSpecBroadcast, self.pendingSpecForce = false, false
     end
@@ -964,6 +964,10 @@ function Communication:PublishCompatibilityGate(force)
     local now = GetTime and GetTime() or 0
     if not force and self.lastGatePublish and (now - self.lastGatePublish) < GATE_PUBLISH_COOLDOWN then
         return false
+    end
+    if not self.lastPresenceReply or (now - self.lastPresenceReply) >= 10 then
+        if not self:QueueMessage('OKP^HERE^' .. localVersion) then return false end
+        self.lastPresenceReply = now
     end
     if self:QueueMessage('OKP^GATE^' .. localVersion .. '^' .. minVersion) then
         self.lastGatePublish = now
