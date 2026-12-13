@@ -191,7 +191,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.15')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == OldKraken.version)
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
