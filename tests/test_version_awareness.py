@@ -573,4 +573,28 @@ lua_publisher.execute('''
     assert(gateCount() == 1, 'Unauthorized publisher must not queue a gate')
 ''')
 
+
+# The publisher also sends immediately when the guild roster is already available at login.
+lua_publisher_ready = make_runtime('0.5.15')
+lua_publisher_ready.execute('''
+    local comm = OldKraken.Communication
+    comm.GATE_PUBLISHER_ENABLED = true
+    comm.COMPATIBILITY_GATE_ENABLED = true
+    comm.MIN_SUPPORTED_VERSION = '0.5.15'
+    function GetNumGuildMembers() return 1 end
+    function GetGuildRosterInfo(i)
+        if i == 1 then return 'Tester Player-Forever', 'Rank', 0 end
+    end
+    local eventFrame
+    for _, frame in ipairs(frames) do
+        if frame.events.PLAYER_LOGIN and frame.scripts.OnEvent then eventFrame = frame; break end
+    end
+    assert(eventFrame, 'Communication login event frame must exist')
+    eventFrame.scripts.OnEvent(eventFrame, 'PLAYER_LOGIN')
+    local count = 0
+    for _, item in ipairs(comm.queue) do
+        if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then count = count + 1 end
+    end
+    assert(count == 1, 'Authorized GM must publish the gate during login when roster is ready')
+''')
 print('Version awareness checks passed')
