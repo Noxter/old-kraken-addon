@@ -213,7 +213,7 @@ def test_release_policy_configuration_and_effective_floor():
             assert(comm:RecordCompatibilityGate('Офіцер', '0.5.16', '0.5.16') == true)
             assert(S:GetEffectiveMinProtocolVersion() == '0.5.16',
                 'Static ingress must follow a newer accepted global Gate floor')
-        elseif _release_version:match('^0.5.15%-alpha%.') then
+        elseif _release_version:match('^0.5.16%-alpha%.') then
             assert(comm.COMPATIBILITY_GATE_ENABLED == false)
             assert(comm.GATE_RECEIVER_ENABLED == true)
             assert(comm.GATE_PUBLISHER_ENABLED == false)
