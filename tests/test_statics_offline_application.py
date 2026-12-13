@@ -182,20 +182,30 @@ def test_stresp_requires_sender_at_static_protocol_floor():
         local app = S:GetMyAppFor(staticId, 'Гравець')
         assert(app and app.status == 'pending' and app.delivery == 'sent')
         local response = OldKraken.GroupFinder._pack({app.id, staticId, app.applicant, 'accepted', '1700000001'})
+        local rejectedId = S:SubmitApplication(staticId, {applicant='Другий',classFile='MAGE',level=60,
+            role='D',attendance='full',note='rejected response'})
+        assert(rejectedId)
+        local rejectedApp = S:GetMyAppFor(staticId, 'Другий')
+        local rejectedResponse = OldKraken.GroupFinder._pack({rejectedApp.id, staticId, rejectedApp.applicant,
+            'rejected', '1700000001'})
         S.PROTOCOL_ENFORCEMENT_ENABLED = true
         S.MIN_PROTOCOL_VERSION = '0.5.15'
 
-        -- Unknown sender version fails closed and leaves the application pending.
+        -- Unknown sender version fails closed for acceptance and leaves the application pending.
         C.rosterVersions['Лідер-Forever'] = nil
         C.handlers.STRESP('Лідер', nil, response)
         assert(app.status == 'pending' and app.delivery == 'sent')
 
-        -- A known 0.5.14 RL is also below the 0.5.15 protocol floor.
+        -- A known 0.5.14 RL is below the floor: its acceptance cannot claim roster membership.
         C.rosterVersions['Лідер-Forever'] = '0.5.14'
         C.handlers.STRESP('Лідер', nil, response)
         assert(app.status == 'pending' and app.delivery == 'sent')
 
-        -- Once the same RL reports the supported version, the response is accepted.
+        -- A rejection does not mutate the static roster and remains safe to accept from 0.5.14.
+        C.handlers.STRESP('Лідер', nil, rejectedResponse)
+        assert(rejectedApp.status == 'rejected' and rejectedApp.delivery == 'delivered')
+
+        -- Once the same RL reports the supported version, its acceptance is accepted.
         C.rosterVersions['Лідер-Forever'] = '0.5.15'
         C.handlers.STRESP('Лідер', nil, response)
         assert(app.status == 'accepted' and app.delivery == 'delivered')
