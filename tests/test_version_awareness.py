@@ -561,6 +561,13 @@ lua_publisher.execute('''
     roster = {{name = 'Tester Player-Forever', rank = 1}}
     eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
     assert(gateCount() == 1, 'Authorized officer must publish the gate after roster update')
+    local hereIndex, gateIndex
+    for i, item in ipairs(comm.queue) do
+        if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
+        if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
+    end
+    assert(hereIndex and gateIndex and hereIndex < gateIndex,
+        'Publisher must queue its version presence before the gate policy')
 
     -- Repeated roster notifications inside the cooldown must not flood GUILD.
     eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
@@ -596,5 +603,12 @@ lua_publisher_ready.execute('''
         if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then count = count + 1 end
     end
     assert(count == 1, 'Authorized GM must publish the gate during login when roster is ready')
+    local hereIndex, gateIndex
+    for i, item in ipairs(comm.queue) do
+        if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
+        if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
+    end
+    assert(hereIndex and gateIndex and hereIndex < gateIndex,
+        'Login publisher must queue version presence before the gate policy')
 ''')
 print('Version awareness checks passed')
