@@ -160,6 +160,8 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
 def test_stresp_requires_sender_at_static_protocol_floor():
     owner = make_env('Лідер')
     player = make_env('Гравець')
+    owner.execute("OldKraken.version = '0.5.14'")
+    player.execute("OldKraken.version = '0.5.15'")
     owner.execute('''
         local S = OldKraken.GuildStatics
         local s = S:SaveStatic({name='Raid',size=10,style='progress',loot='MS',days={'Пн'},
