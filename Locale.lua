@@ -1230,18 +1230,10 @@ local english = {
     ["Кожен обраний альт потребуватиме окремого підтвердження."] = "Each selected alt will require separate confirmation.",
     ["Підтвердити вигнання альта %s з гільдії?"] = "Confirm removing alt %s from the guild?",
     ["Підтвердити"] = "Confirm",
-    ["Керування ростером"] = "Guild Roster Management",
-    ["Вигнання учасників із гільдії за правами рангу та окремим підтвердженням для синхронізованих альтів."] = "Kick guild members by rank permissions with a separate confirmation for synced alts.",
-    ["Надійніша синхронізація статиків"] = "More Reliable Static Sync",
-    ["Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені."] = "Owners can recover a missing static from a member cache; relayed copies are marked unverified.",
-    ["Заявки, коли РЛ офлайн"] = "Applications While the RL Is Offline",
-    ["Заявка зберігається локально й автоматично надсилається, щойно обидва онлайн."] = "Applications are saved locally and sent automatically as soon as both players are online.",
-    ["Масове запрошення основного складу"] = "Mass Invite Main Roster",
-    ["РЛ може одним кліком розіслати інвайти в групу чи рейд усім онлайн-учасникам основного складу, які ще не з вами. Резерв не запрошується."] = "The RL can send party or raid invites in one click to all online main-roster members who are not with you yet. Reserves are not invited.",
-    ["Перевірка вхідних повідомлень"] = "Inbound Message Validation",
-    ["Аддон відсіює невідомі типи мережевих повідомлень і перевіряє версію відправника під час синхронізації альтів."] = "The addon filters out unknown network message types and verifies the sender version during alt synchronization.",
-    ["Group Finder, історія та UI"] = "Group Finder, History & UI",
-    ["Очищення застарілих деталей груп і дублів історії, узгоджені рамки UI та прев’ю картки статика."] = "Clear stale group details and duplicate history, unify UI borders, and preview static cards.",
+    ["Зміна рангів учасників"] = "Member Rank Changes",
+    ["Змінюйте ранг гравця безпосередньо з його картки профілю. Аддон перевіряє результат після оновлення ростера."] = "Change a player's rank directly from their profile card. The addon verifies the result after the roster updates.",
+    ["Керування резервом статика"] = "Static Reserve Management",
+    ["Переводьте учасників між основним складом і резервом. Якщо основний склад заповнений, прийняту заявку можна додати до резерву."] = "Move members between the main roster and reserve. When the main roster is full, an accepted application can be added to the reserve.",
 }
 
 local language = 'ukUA'
