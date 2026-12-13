@@ -12,14 +12,12 @@ local CARDS = {
         desc = 'Змінюйте ранг гравця безпосередньо з його картки профілю. Аддон перевіряє результат після оновлення ростера.',
         icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
         tab = 'roster',
-        showOpenButton = true,
     },
     {
         title = 'Керування резервом статика',
         desc = 'Переводьте учасників між основним складом і резервом. Якщо основний склад заповнений, прийняту заявку можна додати до резерву.',
         icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
         tab = 'statics',
-        showOpenButton = true,
     },
 }
 
