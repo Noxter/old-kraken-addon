@@ -157,8 +157,6 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
 
 
 
-
-
 def test_stresp_requires_sender_at_static_protocol_floor():
     owner = make_env('Лідер')
     player = make_env('Гравець')
@@ -182,9 +180,9 @@ def test_stresp_requires_sender_at_static_protocol_floor():
         local app = S:GetMyAppFor(staticId, 'Гравець')
         assert(app and app.status == 'pending' and app.delivery == 'sent')
         local response = OldKraken.GroupFinder._pack({app.id, staticId, app.applicant, 'accepted', '1700000001'})
-        local rejectedId = S:SubmitApplication(staticId, {applicant='Другий',classFile='MAGE',level=60,
+        local rejectedOk = S:SubmitApplication(staticId, {applicant='Другий',classFile='MAGE',level=60,
             role='D',attendance='full',note='rejected response'})
-        assert(rejectedId)
+        assert(rejectedOk)
         local rejectedApp = S:GetMyAppFor(staticId, 'Другий')
         local rejectedResponse = OldKraken.GroupFinder._pack({rejectedApp.id, staticId, rejectedApp.applicant,
             'rejected', '1700000001'})
