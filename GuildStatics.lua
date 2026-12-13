@@ -739,6 +739,7 @@ end
 
 local function applyIncomingResponse(sender, payload)
     if not ensureStorage() then return end
+    if not isStaticIngressAllowed(sender) then return end
     local fields = codec._unpackFields(payload, 5)
     if not fields or #fields ~= 5 then return end
     local appId, staticId, applicant, decision, updatedAt =
