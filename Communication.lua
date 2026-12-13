@@ -767,8 +767,10 @@ end
 Communication.UPDATE_URL = 'https://www.curseforge.com/wow/addons/old-kraken'
 Communication.COMPATIBILITY_GATE_ENABLED = false
 Communication.GATE_RECEIVER_ENABLED = true
+Communication.GATE_PUBLISHER_ENABLED = false
 Communication.MIN_SUPPORTED_VERSION = nil
 local GATE_POLICY_TTL = 14 * 86400
+local GATE_PUBLISH_COOLDOWN = 60
 
 local function ResolveRealmScope()
     if OldKraken.Database and type(OldKraken.Database.GetRealmScope) == 'function' then
@@ -932,6 +934,39 @@ function Communication:GetCompatibilityGateState()
         localVersion = localVersion,
         minVersion = minVersion,
     }
+end
+local function IsLocalGateAuthorAuthorized()
+    local fullKey, shortKey = PresenceKey(FullPlayerName()), PresenceKey(PlayerName())
+    if fullKey == '' and shortKey == '' then return false end
+    local numMembers = GetNumGuildMembers and GetNumGuildMembers() or 0
+    if numMembers <= 0 or type(GetGuildRosterInfo) ~= 'function' then return false end
+    for i = 1, numMembers do
+        local name, _, rankIndex = GetGuildRosterInfo(i)
+        local key = PresenceKey(name)
+        if key ~= '' and (key == fullKey or key == shortKey) then
+            return type(rankIndex) == 'number' and rankIndex <= 1
+        end
+    end
+    return false
+end
+function Communication:PublishCompatibilityGate(force)
+    if self.GATE_PUBLISHER_ENABLED ~= true or self.COMPATIBILITY_GATE_ENABLED ~= true then return false end
+    if not self.ready or not IsInGuild or not IsInGuild() then return false end
+    local minVersion = self.MIN_SUPPORTED_VERSION
+    if type(minVersion) ~= 'string' or not self:IsStableVersion(minVersion) then return false end
+    local localVersion = self:GetLocalVersion()
+    if not self:IsStableVersion(localVersion) then return false end
+    if self:CompareVersions(minVersion, localVersion) == 1 then return false end
+    if not IsLocalGateAuthorAuthorized() then return false end
+    local now = GetTime and GetTime() or 0
+    if not force and self.lastGatePublish and (now - self.lastGatePublish) < GATE_PUBLISH_COOLDOWN then
+        return false
+    end
+    if self:QueueMessage('OKP^GATE^' .. localVersion .. '^' .. minVersion) then
+        self.lastGatePublish = now
+        return true
+    end
+    return false
 end
 function Communication:IsStableVersion(version)
     local parts = VersionParts(version)
@@ -1416,6 +1451,7 @@ local function receiveAddonMessage(self, message, sender)
         if not self.lastPresenceReply or now - self.lastPresenceReply >= 10 then
             if self:QueueMessage('OKP^HERE^' .. self:GetLocalVersion()) then self.lastPresenceReply = now end
         end
+        self:PublishCompatibilityGate(false)
         return
     elseif message == 'OKP^HERE' then
         recordTraffic(self, rxKind, 'rxLogical', 1)
