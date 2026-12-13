@@ -159,7 +159,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 6)
+    assert(#wn:GetCards() == 2)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     canManageRoster = false
@@ -191,7 +191,7 @@ lua.execute('''
 
     -- 3. Second auto-check in same session does nothing
     OldKrakenWhatsNewFrame:Hide()
-    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.14')
+    assert(OldKraken.DB.settings.whatsNewSeenVersion == '0.5.15')
     assert(wn:ShouldAutoShow() == false)
     assert(wn:CheckAutoShow() == false)
 
@@ -204,48 +204,22 @@ lua.execute('''
     -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Керування ростером',
-            desc = 'Вигнання учасників із гільдії за правами рангу та окремим підтвердженням для синхронізованих альтів.',
-            enTitle = 'Guild Roster Management',
-            enDesc = 'Kick guild members by rank permissions with a separate confirmation for synced alts.',
+            title = 'Зміна рангів учасників',
+            desc = 'Змінюйте ранг гравця безпосередньо з його картки профілю. Аддон перевіряє результат після оновлення ростера.',
+            enTitle = 'Member Rank Changes',
+            enDesc = "Change a player's rank directly from their profile card. The addon verifies the result after the roster updates.",
             tab = 'roster',
         },
         {
-            title = 'Надійніша синхронізація статиків',
-            desc = 'Власник може відновити відсутній статик із кешу учасника; релейні копії позначаються як неперевірені.',
-            enTitle = 'More Reliable Static Sync',
-            enDesc = 'Owners can recover a missing static from a member cache; relayed copies are marked unverified.',
+            title = 'Керування резервом статика',
+            desc = 'Переводьте учасників між основним складом і резервом. Якщо основний склад заповнений, прийняту заявку можна додати до резерву.',
+            enTitle = 'Static Reserve Management',
+            enDesc = 'Move members between the main roster and reserve. When the main roster is full, an accepted application can be added to the reserve.',
             tab = 'statics',
-        },
-        {
-            title = 'Заявки, коли РЛ офлайн',
-            desc = 'Заявка зберігається локально й автоматично надсилається, щойно обидва онлайн.',
-            enTitle = 'Applications While the RL Is Offline',
-            enDesc = 'Applications are saved locally and sent automatically as soon as both players are online.',
-            tab = 'statics',
-        },
-        {
-            title = 'Масове запрошення основного складу',
-            desc = 'РЛ може одним кліком розіслати інвайти в групу чи рейд усім онлайн-учасникам основного складу, які ще не з вами. Резерв не запрошується.',
-            enTitle = 'Mass Invite Main Roster',
-            enDesc = 'The RL can send party or raid invites in one click to all online main-roster members who are not with you yet. Reserves are not invited.',
-            tab = 'statics',
-        },
-        {
-            title = 'Перевірка вхідних повідомлень',
-            desc = 'Аддон відсіює невідомі типи мережевих повідомлень і перевіряє версію відправника під час синхронізації альтів.',
-            enTitle = 'Inbound Message Validation',
-            enDesc = 'The addon filters out unknown network message types and verifies the sender version during alt synchronization.',
-        },
-        {
-            title = 'Group Finder, історія та UI',
-            desc = 'Очищення застарілих деталей груп і дублів історії, узгоджені рамки UI та прев’ю картки статика.',
-            enTitle = 'Group Finder, History & UI',
-            enDesc = 'Clear stale group details and duplicate history, unify UI borders, and preview static cards.',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, 'release must show exactly six 0.5.14 cards')
+    assert(#cards == 2 and #expected == 2, 'release must show exactly two 0.5.15 cards')
     local stale = {
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
         'Чат гільдії та посилання', 'Переклад посилань у чаті', 'Швидкодія й стабільність UI',
@@ -259,13 +233,13 @@ lua.execute('''
         end
     end
 
-    -- Six cards must fit the existing 3-column grid without changing frame geometry.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size')
+    -- Two cards must fit the existing 3-column grid with dynamic single-row height.
+    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 324, 'unexpected WhatsNew window size')
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
     end
-    assert(#panels == 6, 'all six cards must be created at 270x152')
+    assert(#panels == 2, 'both cards must be created at 270x152')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
