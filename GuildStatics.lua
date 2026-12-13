@@ -944,6 +944,23 @@ function Statics:SetRosterMemberReserve(staticId, memberName, inReserve)
         end
     end
     target.reserve = wantReserve and true or nil
+    if type(s.needs) ~= 'table' then
+        s.needs = { T = 0, H = 0, D = 0 }
+    end
+    local role = target.role
+    if VALID_ROLES[role] then
+        if wantReserve then
+            local size = tonumber(s.size) or 20
+            local otherSum = 0
+            for _, k in ipairs({ 'T', 'H', 'D' }) do
+                if k ~= role then otherSum = otherSum + (tonumber(s.needs[k]) or 0) end
+            end
+            local maxForThis = math.max(0, size - otherSum)
+            s.needs[role] = math.min(maxForThis, (tonumber(s.needs[role]) or 0) + 1)
+        else
+            s.needs[role] = math.max(0, (tonumber(s.needs[role]) or 0) - 1)
+        end
+    end
     s.rev = (s.rev or 1) + 1
     s.updatedAt = nowTime()
     local payload = encodeStatic(s)

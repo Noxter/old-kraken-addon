@@ -693,6 +693,88 @@ def test_gate_and_protocol_ingress_separation_and_unknown_sender_r2():
     ''')
 
 
+def test_reserve_toggle_role_needs_accounting_r3():
+    rl = make_env('Лидер')
+    peer = make_env('Гравець')
+
+    rl.execute('''
+        local S = OldKraken.GuildStatics
+        local s = S:SaveStatic({
+            name = 'Needs Accounting 10', size = 10, style = 'progress', loot = 'MS > OS',
+            days = { 'Ср' }, timeStart = '20:00', timeEnd = '23:00', open = true,
+            needs = { T = 0, H = 1, D = 2 },
+            roster = {
+                { name = 'Лидер', classFile = 'WARRIOR', role = 'T' },
+                { name = 'Гравець', classFile = 'MAGE', role = 'D' },
+                { name = 'Alice', classFile = 'PRIEST', role = 'H', reserve = true },
+            },
+        })
+        assert(s ~= nil)
+        _G._SID = s.id
+
+        -- main -> reserve increments role need
+        local rev0 = s.rev
+        assert(S:SetRosterMemberReserve(s.id, 'Гравець', true) == true)
+        assert(s.needs.D == 3, 'Expected D need 3 after main->reserve, got ' .. tostring(s.needs.D))
+        assert(s.rev == rev0 + 1)
+
+        -- No-op toggle (already in reserve) does not change needs or rev
+        assert(S:SetRosterMemberReserve(s.id, 'Гравець', true) == true)
+        assert(s.needs.D == 3)
+        assert(s.rev == rev0 + 1)
+
+        -- reserve -> main decrements role need
+        assert(S:SetRosterMemberReserve(s.id, 'Гравець', false) == true)
+        assert(s.needs.D == 2, 'Expected D need 2 after reserve->main, got ' .. tostring(s.needs.D))
+
+        -- Repeated toggles stay balanced
+        assert(S:SetRosterMemberReserve(s.id, 'Гравець', true) == true)
+        assert(s.needs.D == 3)
+        assert(S:SetRosterMemberReserve(s.id, 'Гравець', false) == true)
+        assert(s.needs.D == 2)
+
+        -- Zero-floor: moving Alice (H, reserve) -> main when H need is 1 -> 0;
+        -- then moving Лидер (T, main) -> reserve -> T need 1, back -> 0;
+        -- zero-floor static where need is already 0 must stay 0
+        assert(S:SetRosterMemberReserve(s.id, 'Alice', false) == true)
+        assert(s.needs.H == 0, 'Expected H need 0, got ' .. tostring(s.needs.H))
+
+        local sZero = S:SaveStatic({
+            name = 'Zero Floor 10', size = 10, style = 'casual', loot = 'MS > OS',
+            days = { 'Чт' }, timeStart = '20:00', timeEnd = '23:00', open = true,
+            needs = { T = 0, H = 0, D = 0 },
+            roster = {
+                { name = 'Лидер', classFile = 'WARRIOR', role = 'T' },
+                { name = 'BenchT', classFile = 'WARRIOR', role = 'T', reserve = true },
+            },
+        })
+        assert(S:SetRosterMemberReserve(sZero.id, 'BenchT', false) == true)
+        assert(sZero.needs.T == 0, 'Zero floor must prevent negative T need, got ' .. tostring(sZero.needs.T))
+
+        -- Upper bound: when T+H+D == size, main -> reserve must not exceed size
+        local sMax = S:SaveStatic({
+            name = 'Max Needs 10', size = 10, style = 'progress', loot = 'MS > OS',
+            days = { 'Пт' }, timeStart = '20:00', timeEnd = '23:00', open = true,
+            needs = { T = 2, H = 3, D = 5 },
+            roster = {
+                { name = 'Лидер', classFile = 'WARRIOR', role = 'T' },
+                { name = 'DPS1', classFile = 'MAGE', role = 'D' },
+            },
+        })
+        assert(S:SetRosterMemberReserve(sMax.id, 'DPS1', true) == true)
+        assert(sMax.needs.D == 5, 'Upper bound must cap D need at size - otherSum, got ' .. tostring(sMax.needs.D))
+        assert(sMax.needs.T + sMax.needs.H + sMax.needs.D <= 10)
+    ''')
+
+    sid = rl.eval('_G._SID')
+    deliver_queue(rl, peer, 'Лидер')
+    peer.execute(f'''
+        local rec = OldKraken.GuildStatics:GetStatic({sid!r})
+        assert(rec ~= nil)
+        assert(rec.needs.T == 0 and rec.needs.H == 0 and rec.needs.D == 2)
+    ''')
+
+
 if __name__ == '__main__':
     test_single_canonical_set_roster_member_reserve()
     test_wire_encode_decode_legacy_and_malformed()
@@ -700,4 +782,5 @@ if __name__ == '__main__':
     test_rl_only_movement_accounting_and_invite_exclusion()
     test_stdel_round6_and_untrusted_relay()
     test_gate_and_protocol_ingress_separation_and_unknown_sender_r2()
+    test_reserve_toggle_role_needs_accounting_r3()
     print('Statics reserve and compatibility checks passed')

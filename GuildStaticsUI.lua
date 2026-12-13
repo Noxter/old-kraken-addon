@@ -1564,8 +1564,21 @@ local function renderAuthor()
                             local mainCount = getRosterCounts(draft)
                             if mainCount >= (tonumber(draft.size) or 20) then return end
                             m.reserve = nil
+                            if m.role and draft.needs[m.role] ~= nil then
+                                draft.needs[m.role] = math.max(0, (tonumber(draft.needs[m.role]) or 0) - 1)
+                                if roleSyncers[m.role] then roleSyncers[m.role]() end
+                            end
                         else
                             m.reserve = true
+                            if m.role and draft.needs[m.role] ~= nil then
+                                local otherSum = 0
+                                for _, k in ipairs({ 'T', 'H', 'D' }) do
+                                    if k ~= m.role then otherSum = otherSum + (tonumber(draft.needs[k]) or 0) end
+                                end
+                                local maxForThis = math.max(0, maxNeedsBudget() - otherSum)
+                                draft.needs[m.role] = math.min(maxForThis, (tonumber(draft.needs[m.role]) or 0) + 1)
+                                if roleSyncers[m.role] then roleSyncers[m.role]() end
+                            end
                         end
                         updateNeedsLabel()
                         rebuildRosterCards()
