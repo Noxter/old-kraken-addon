@@ -110,6 +110,9 @@ GF2^KIND^ID^PART^COUNT^HEX
 
 ## 8. Передача політики сумісності (`OKP^GATE^`)
 
-- Формат кадру поза `GF2`: `OKP^GATE^<senderVersion>^<minSupported>` у каналі `GUILD` (`WHISPER` відхиляється).
-- У поточній alpha-версії `0.5.14-alpha.1` механізм працює в **режимі очікування**: `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `GATE_RECEIVER_ENABLED = true` — аддон **не розсилає** `OKP^GATE^` і **не блокує** жодну версію.
-- Детальні правила авторизації (`rankIndex <= 1`, presence, GM-пріоритет) та життєвого циклу наведено в [PROTOCOL_COMPATIBILITY.md](PROTOCOL_COMPATIBILITY.md).
+- Формат кадру поза `GF2`: `OKP^GATE^<senderVersion>^<minSupported>` у каналі `GUILD`; `WHISPER` відхиляється.
+- **Стабільний реліз `0.5.15`:** `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.15'`. Публікація дозволена лише стабільному клієнту GM/офіцера (ранг `0` або `1`); вона запускається під час входу, оновлення ростера та на `OKP^QUERY`. Перед `GATE` у черзі має бути власний `OKP^HERE^`.
+- Політика ізольована за `realm\001guild`, має TTL 14 днів і перевіряє guild presence, точний збіг версії, стабільність версій, ранг і пріоритет GM над офіцером.
+- **UI Gate і Protocol Enforcement — різні механізми.** UI Gate блокує сторінки `UIHub` лише на клієнтах, у яких Gate локально активний. Випущені `0.5.12–0.5.14` зберігають отриману політику, але не застосовують її до свого UI; клієнти до `0.5.12` не розуміють кадр Gate. Публікація не є віддаленим вимикачем старих клієнтів.
+- **Статичний ingress у `0.5.15`:** `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true`; ефективний протокольний поріг успадковується з Gate і дорівнює `0.5.15` (окремий `MIN_PROTOCOL_VERSION` лишається `nil`). До декодування/зміни стану перевіряються `STNEW`, `STUPD`, `STSYNC`, `STRELAY`, `STDEL`; невідомі/некоректні/нижчі версії відхиляються. `STQ` — запит, `STAPP` — заявка, вони не входять до snapshot guard; лише `STRESP accepted` додатково перевіряє версію після підтвердження, що відправник є РЛ статика.
+- Це receiver-side суміснісний захист, а не криптографічна автентифікація чи мережеве блокування відправника: версія береться з `OKP^HERE^`, а `STRELAY` перевіряє версію релейника, не первісного РЛ. Старі клієнти можуть продовжити локальну роботу й бачити застарілий стан.
