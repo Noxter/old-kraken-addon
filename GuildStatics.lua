@@ -56,9 +56,9 @@ local pendingStaticRelays = {}
 local pendingUnknownSyncSenders = {}
 local nextApplicationAttempt = {}
 
-Statics.PROTOCOL_ENFORCEMENT_ENABLED = true
+Statics.PROTOCOL_ENFORCEMENT_ENABLED = false
 Statics.MIN_PROTOCOL_VERSION = nil
-Statics.USE_GLOBAL_GATE_FLOOR = true
+Statics.USE_GLOBAL_GATE_FLOOR = false
 
 local function nowTime()
     return type(GetServerTime) == 'function' and GetServerTime() or os.time()
