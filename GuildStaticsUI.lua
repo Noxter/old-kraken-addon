@@ -409,7 +409,10 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local mainCount, reserveCount = getRosterCounts(s)
     local filled = mainCount
     local size = tonumber(s.size) or 20
-    local rosterSummary = reserveCount > 0 and string.format('%d / %d (+%d)', filled, size, reserveCount) or string.format('%d / %d', filled, size)
+    local rosterSummary = string.format('%d / %d', filled, size)
+    if reserveCount > 0 then
+        rosterSummary = rosterSummary .. ' ' .. colorWrap(string.format('(+%d)', reserveCount), c.brandGold)
+    end
     local rlText = makeLabel(card, 12, false, c.mutedText)
     rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
     rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size) .. (s.relayed and (' · ' .. T('неперевірена копія')) or ''))
