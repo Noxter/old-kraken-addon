@@ -107,6 +107,12 @@ def make_runtime(local_version='0.5.4'):
     for name in ('Database.lua', 'Locale.lua', 'UIHub.lua', 'Communication.lua'):
         lua.execute((ROOT / name).read_text(encoding='utf-8'))
     lua.execute('''
+        -- Historical Gate behavior is configured explicitly by each test. The
+        -- production release defaults are covered by the dedicated statics test.
+        OldKraken.Communication.COMPATIBILITY_GATE_ENABLED = false
+        OldKraken.Communication.GATE_RECEIVER_ENABLED = true
+        OldKraken.Communication.GATE_PUBLISHER_ENABLED = false
+        OldKraken.Communication.MIN_SUPPORTED_VERSION = nil
         OldKraken.Database.Initialize()
         OldKraken.InitializeLocale(OldKraken.DB)
         OldKraken:Fire('INITIALIZED', OldKraken.DB)
