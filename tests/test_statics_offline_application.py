@@ -191,6 +191,15 @@ def test_stresp_requires_sender_at_static_protocol_floor():
         S.PROTOCOL_ENFORCEMENT_ENABLED = true
         S.MIN_PROTOCOL_VERSION = '0.5.15'
 
+        -- A non-RL sender must be rejected before the ingress guard can enqueue a presence lookup.
+        -- Unknown versions are relevant only after the static's RL identity has been established.
+        C.rosterVersions['Сторонній-Forever'] = nil
+        C.pendingUnknownSyncSenders = {}
+        C.handlers.STRESP('Сторонній', nil, response)
+        assert(next(C.pendingUnknownSyncSenders) == nil,
+            'non-RL STRESP sender must not enter pendingUnknownSyncSenders')
+        assert(app.status == 'pending' and app.delivery == 'sent')
+
         -- Unknown sender version fails closed for acceptance and leaves the application pending.
         C.rosterVersions['Лідер-Forever'] = nil
         C.handlers.STRESP('Лідер', nil, response)
