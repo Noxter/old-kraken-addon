@@ -954,6 +954,7 @@ function Communication:PublishCompatibilityGate(force)
     if self.GATE_PUBLISHER_ENABLED ~= true or self.COMPATIBILITY_GATE_ENABLED ~= true then return false end
     if not self.ready or not IsInGuild or not IsInGuild() then return false end
     EnsurePresenceGuild(self)
+    if self.presenceGuild == '' then return false end
     local minVersion = self.MIN_SUPPORTED_VERSION
     if type(minVersion) ~= 'string' or not self:IsStableVersion(minVersion) then return false end
     local localVersion = self:GetLocalVersion()
