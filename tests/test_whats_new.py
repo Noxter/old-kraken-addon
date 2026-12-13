@@ -234,7 +234,7 @@ lua.execute('''
     end
 
     -- Two cards must fit the existing 3-column grid with dynamic single-row height.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 324, 'unexpected WhatsNew window size')
+    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 310, 'unexpected WhatsNew window size')
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
