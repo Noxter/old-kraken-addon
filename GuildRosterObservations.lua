@@ -7,7 +7,7 @@ if not OldKraken then return end
 local Observations = {}
 OldKraken.GuildRosterObservations = Observations
 
-local OBSERVATION_SCHEMA_VERSION = 1
+local OBSERVATION_SCHEMA_VERSION = 2
 
 -- Conservative bounded retention limits per guild/realm scope:
 -- * MAX_PRESENCE_ENTRIES = 1500: safely above the 1000-member WoW guild cap while bounding long-term turnover growth.
@@ -122,8 +122,140 @@ function Observations:GetLimits()
         schemaVersion = OBSERVATION_SCHEMA_VERSION,
         maxPresenceEntries = MAX_PRESENCE_ENTRIES,
         maxDailyEntries = MAX_DAILY_ENTRIES,
+        maxOnlineSamplesPerDay = MAX_ONLINE_SAMPLES_PER_DAY,
         presenceRetentionSeconds = PRESENCE_RETENTION_SECONDS,
     }
+end
+
+
+local COLLECTION_INTERVAL_SECONDS = 6 * 60 * 60
+local RETRY_INTERVAL_SECONDS = 10 * 60
+local EXHAUSTED_PAUSE_SECONDS = 6 * 60 * 60
+local MAX_ONLINE_SAMPLES_PER_DAY = 4
+
+local function normalizeOnlineSamples(entry)
+    if type(entry) ~= "table" then return {} end
+    if type(entry.onlineSamples) ~= "table" then
+        entry.onlineSamples = {}
+        if isPositiveInteger(entry.recordedAt)
+            and isNonNegativeInteger(entry.online)
+            and isPositiveInteger(entry.total) then
+            entry.onlineSamples[1] = {
+                ts = entry.recordedAt,
+                online = entry.online,
+                total = entry.total,
+            }
+        end
+        return entry.onlineSamples
+    end
+
+    local clean = {}
+    local seen = {}
+    for i = 1, #entry.onlineSamples do
+        local sample = entry.onlineSamples[i]
+        if type(sample) == "table"
+            and isPositiveInteger(sample.ts)
+            and isNonNegativeInteger(sample.online)
+            and isPositiveInteger(sample.total)
+            and sample.online <= sample.total
+            and not seen[sample.ts]
+            and #clean < MAX_ONLINE_SAMPLES_PER_DAY then
+            seen[sample.ts] = true
+            clean[#clean + 1] = {
+                ts = sample.ts,
+                online = sample.online,
+                total = sample.total,
+            }
+        end
+    end
+    entry.onlineSamples = clean
+    return clean
+end
+
+local function migrateObservationBucket(bucket, now)
+    local version = isPositiveInteger(bucket.schemaVersion) and bucket.schemaVersion or 1
+    if version < 2 then
+        local latest = nil
+        for _, presence in pairs(bucket.presence) do
+            if type(presence) == "table" and isPositiveInteger(presence.lastSeenAt) then
+                latest = math.max(latest or 0, presence.lastSeenAt)
+            end
+        end
+        for _, daily in pairs(bucket.daily) do
+            if type(daily) == "table" then
+                normalizeOnlineSamples(daily)
+                if isPositiveInteger(daily.recordedAt) then
+                    latest = math.max(latest or 0, daily.recordedAt)
+                end
+            end
+        end
+        if not isPositiveInteger(bucket.lastCollectAt) and latest then
+            bucket.lastCollectAt = latest
+        end
+        if not isPositiveInteger(bucket.retryCount) then
+            bucket.retryCount = 0
+        end
+        if not isPositiveInteger(bucket.nextAttemptAt) then
+            bucket.nextAttemptAt = isPositiveInteger(bucket.lastCollectAt)
+                and (bucket.lastCollectAt + COLLECTION_INTERVAL_SECONDS)
+                or (now or getNow() or 0)
+        end
+        bucket.schemaVersion = 2
+    else
+        for _, daily in pairs(bucket.daily) do
+            if type(daily) == "table" then normalizeOnlineSamples(daily) end
+        end
+    end
+end
+
+local function getCollectionState(bucket, now)
+    now = now or getNow() or 0
+    local last = bucket.lastCollectAt
+    if not isPositiveInteger(last) or last > now + 86400 then
+        last = nil
+        bucket.lastCollectAt = nil
+    end
+
+    local count = bucket.retryCount
+    local invalidCount = not isNonNegativeInteger(count) or count > 3
+    if invalidCount then
+        count = 0
+        bucket.retryCount = 0
+    end
+
+    local nextAt = bucket.nextAttemptAt
+    if not isPositiveInteger(nextAt) or nextAt > now + (30 * 86400) then
+        if invalidCount then
+            nextAt = now + EXHAUSTED_PAUSE_SECONDS
+        elseif count >= 3 then
+            nextAt = now + EXHAUSTED_PAUSE_SECONDS
+        elseif count > 0 then
+            nextAt = now + RETRY_INTERVAL_SECONDS
+        elseif last then
+            nextAt = last + COLLECTION_INTERVAL_SECONDS
+        else
+            nextAt = now
+        end
+        bucket.nextAttemptAt = nextAt
+    end
+
+    if invalidCount then
+        nextAt = math.max(nextAt, now + EXHAUSTED_PAUSE_SECONDS)
+    end
+    if last then
+        nextAt = math.max(nextAt, last + COLLECTION_INTERVAL_SECONDS)
+    end
+    bucket.nextAttemptAt = nextAt
+
+    return {
+        lastCollectAt = last,
+        nextAttemptAt = nextAt,
+        retryCount = count,
+    }
+end
+
+local function nextUtcMidnight(now)
+    return (math.floor(now / 86400) + 1) * 86400
 end
 
 local function ensureScopeBucket(createIfMissing, now)
@@ -153,22 +285,17 @@ local function ensureScopeBucket(createIfMissing, now)
             startedAt = now or getNow() or 0,
             presence = {},
             daily = {},
+            retryCount = 0,
+            nextAttemptAt = now or getNow() or 0,
         }
         db.roster.observations[scopeKey] = bucket
     else
-        -- Repair malformed sub-fields defensively without wiping valid data.
-        if not isPositiveInteger(bucket.schemaVersion) then
-            bucket.schemaVersion = OBSERVATION_SCHEMA_VERSION
-        end
+        if type(bucket.presence) ~= "table" then bucket.presence = {} end
+        if type(bucket.daily) ~= "table" then bucket.daily = {} end
         if not isPositiveInteger(bucket.startedAt) then
             bucket.startedAt = now or getNow() or 0
         end
-        if type(bucket.presence) ~= "table" then
-            bucket.presence = {}
-        end
-        if type(bucket.daily) ~= "table" then
-            bucket.daily = {}
-        end
+        migrateObservationBucket(bucket, now or getNow())
     end
 
     return bucket, scopeKey
@@ -469,57 +596,67 @@ function Observations:BuildDailyAggregate(members, timestamp, rosterLookup)
 end
 
 --- Records a complete guild roster snapshot into local SavedVariables.
---- Updates per-character local observation timestamps (firstSeenAt, lastSeenAt)
---- and creates at most one nameless daily aggregate per UTC calendar day per scope.
+--- Updates local per-character presence, one static daily aggregate, and up to four timestamped online samples.
 function Observations:RecordSnapshot(snapshot, options)
     local opts = type(options) == "table" and options or {}
     local now = getNow(opts.now)
-    if not now then
-        return false, "invalid_timestamp"
-    end
+    if not now then return false, "invalid_timestamp" end
 
     local normalized, seenOrReason = normalizeSnapshotInput(snapshot, opts)
-    if not normalized then
-        return false, seenOrReason
-    end
+    if not normalized then return false, seenOrReason end
 
     local bucket, scopeKey = ensureScopeBucket(true, now)
-    if not bucket then
-        return false, scopeKey and "db_unavailable" or "no_guild_scope"
-    end
+    if not bucket then return false, scopeKey and "db_unavailable" or "no_guild_scope" end
 
     local presence = bucket.presence
     for i = 1, #normalized do
         local charName = normalized[i].charName
         local existing = presence[charName]
         if type(existing) ~= "table" then
-            presence[charName] = {
-                firstSeenAt = now,
-                lastSeenAt = now,
-            }
+            presence[charName] = { firstSeenAt = now, lastSeenAt = now }
         else
             local firstSeen = isPositiveInteger(existing.firstSeenAt) and existing.firstSeenAt or now
             local lastSeen = isPositiveInteger(existing.lastSeenAt) and existing.lastSeenAt or now
-            if now < firstSeen then
-                firstSeen = now
-            end
-            if now > lastSeen then
-                lastSeen = now
-            end
-            existing.firstSeenAt = firstSeen
-            existing.lastSeenAt = lastSeen
+            existing.firstSeenAt = math.min(firstSeen, now)
+            existing.lastSeenAt = math.max(lastSeen, now)
         end
     end
 
     local dayKey = formatUtcDay(now)
+    local daily = bucket.daily[dayKey]
     local dailyCreated = false
-    local existingDaily = bucket.daily[dayKey]
-    if type(existingDaily) ~= "table" or existingDaily.date ~= dayKey then
-        local aggregate = self:BuildDailyAggregate(normalized, now, seenOrReason)
-        if aggregate then
-            bucket.daily[dayKey] = aggregate
+    if type(daily) ~= "table" or daily.date ~= dayKey then
+        daily = self:BuildDailyAggregate(normalized, now, seenOrReason)
+        if daily then
+            daily.onlineSamples = {}
+            bucket.daily[dayKey] = daily
             dailyCreated = true
         end
+    end
+
+    if type(daily) == "table" then
+        local samples = normalizeOnlineSamples(daily)
+        local duplicate = false
+        for i = 1, #samples do
+            if samples[i].ts == now then duplicate = true break end
+        end
+        if not duplicate and #samples < MAX_ONLINE_SAMPLES_PER_DAY then
+            local online = 0
+            for i = 1, #normalized do
+                if normalized[i].isOnline then online = online + 1 end
+            end
+            samples[#samples + 1] = {
+                ts = now,
+                online = online,
+                total = #normalized,
+            }
+        end
+    end
+
+    if opts.collectionSuccess == true then
+        bucket.lastCollectAt = now
+        bucket.retryCount = 0
+        bucket.nextAttemptAt = now + COLLECTION_INTERVAL_SECONDS
     end
 
     prunePresence(bucket.presence, now)
@@ -532,6 +669,286 @@ function Observations:RecordSnapshot(snapshot, options)
         dailyCreated = dailyCreated,
     }
 end
+
+--- Records a roster already read by the caller, but only when its count is complete.
+function Observations:RecordRoster(members, expectedTotal, options)
+    if type(members) ~= "table" or type(expectedTotal) ~= "number" or expectedTotal <= 0 then
+        return false, "incomplete_snapshot"
+    end
+    return self:RecordSnapshot({
+        isComplete = true,
+        expectedTotal = expectedTotal,
+        members = members,
+    }, options)
+end
+
+function Observations:GetCollectionState()
+    local now = getNow()
+    local bucket = ensureScopeBucket(false, now)
+    if not bucket then return nil end
+    local state = getCollectionState(bucket, now)
+    return {
+        lastCollectAt = state.lastCollectAt,
+        nextAttemptAt = state.nextAttemptAt,
+        retryCount = state.retryCount,
+    }
+end
+
+-- One scheduled local collection per guild scope. Timers are one-shot and chunked;
+-- roster UI loads are deliberately not a collection trigger.
+local collectorFrame = CreateFrame("Frame")
+local timerEpoch = 0
+local collectGeneration = 0
+local collecting = false
+local collectingScope = nil
+local scopeWaitAttempts = 0
+local COLLECTION_TIMEOUT_SECONDS = 60
+local MAX_TIMER_CHUNK_SECONDS = 900
+local MAX_SCOPE_WAIT_ATTEMPTS = 3
+local SCOPE_WAIT_SECONDS = 30
+
+local function cancelCollection()
+    collectGeneration = collectGeneration + 1
+    collecting = false
+    collectingScope = nil
+end
+
+local function armDelay(targetAt, epoch, callback)
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+    local function step()
+        if epoch ~= timerEpoch then return end
+        if not IsInGuild or not IsInGuild() then return end
+        local now = getNow()
+        if not now then return end
+        local remaining = targetAt - now
+        if remaining > 0 then
+            C_Timer.After(math.min(remaining, MAX_TIMER_CHUNK_SECONDS), step)
+        else
+            callback(epoch)
+        end
+    end
+    local now = getNow()
+    if not now then return end
+    C_Timer.After(math.min(math.max(0, targetAt - now), MAX_TIMER_CHUNK_SECONDS), step)
+end
+
+local function armScheduler(resetScopeWait)
+    timerEpoch = timerEpoch + 1
+    local epoch = timerEpoch
+    if resetScopeWait then scopeWaitAttempts = 0 end
+    if not IsInGuild or not IsInGuild() then
+        cancelCollection()
+        return
+    end
+
+    local scope = Observations:GetScopeKey()
+    if not scope then
+        if scopeWaitAttempts < MAX_SCOPE_WAIT_ATTEMPTS then
+            scopeWaitAttempts = scopeWaitAttempts + 1
+            local now = getNow()
+            if now then
+                armDelay(now + SCOPE_WAIT_SECONDS, epoch, function()
+                    if epoch ~= timerEpoch then return end
+                    armScheduler(false)
+                end)
+            end
+        end
+        return
+    end
+    scopeWaitAttempts = 0
+
+    local now = getNow()
+    local bucket = ensureScopeBucket(true, now)
+    if not bucket or not now then return end
+    local state = getCollectionState(bucket, now)
+    local dueAt = state.nextAttemptAt
+    if state.lastCollectAt then
+        dueAt = math.max(dueAt, state.lastCollectAt + COLLECTION_INTERVAL_SECONDS)
+    end
+
+    local dayKey = formatUtcDay(now)
+    local daily = bucket.daily[dayKey]
+    local samples = type(daily) == "table" and normalizeOnlineSamples(daily) or {}
+    if #samples >= MAX_ONLINE_SAMPLES_PER_DAY then
+        dueAt = math.max(nextUtcMidnight(now), state.lastCollectAt and (state.lastCollectAt + COLLECTION_INTERVAL_SECONDS) or now)
+        bucket.nextAttemptAt = dueAt
+    end
+
+    armDelay(dueAt, epoch, function(timerToken)
+        if timerToken ~= timerEpoch then return end
+        if not IsInGuild or not IsInGuild() then return end
+        if Observations:GetScopeKey() ~= scope then
+            armScheduler(true)
+            return
+        end
+
+        local attemptNow = getNow()
+        if not attemptNow then return end
+        local currentBucket = ensureScopeBucket(true, attemptNow)
+        if not currentBucket then return end
+        local currentState = getCollectionState(currentBucket, attemptNow)
+        local effectiveDue = currentState.nextAttemptAt
+        if currentState.lastCollectAt then
+            effectiveDue = math.max(effectiveDue, currentState.lastCollectAt + COLLECTION_INTERVAL_SECONDS)
+        end
+        if attemptNow < effectiveDue then
+            armScheduler(false)
+            return
+        end
+
+        local currentDay = currentBucket.daily[formatUtcDay(attemptNow)]
+        local currentSamples = type(currentDay) == "table" and normalizeOnlineSamples(currentDay) or {}
+        if #currentSamples >= MAX_ONLINE_SAMPLES_PER_DAY then
+            currentBucket.nextAttemptAt = math.max(
+                nextUtcMidnight(attemptNow),
+                currentState.lastCollectAt and (currentState.lastCollectAt + COLLECTION_INTERVAL_SECONDS) or attemptNow
+            )
+            armScheduler(false)
+            return
+        end
+
+        if collecting then return end
+        local retryCount = currentState.retryCount
+        if retryCount >= 3 then retryCount = 0 end
+        retryCount = retryCount + 1
+        currentBucket.retryCount = retryCount
+        currentBucket.nextAttemptAt = attemptNow + (retryCount >= 3 and EXHAUSTED_PAUSE_SECONDS or RETRY_INTERVAL_SECONDS)
+
+        collectGeneration = collectGeneration + 1
+        local generation = collectGeneration
+        collecting = true
+        collectingScope = scope
+
+        local function failCollection()
+            if generation ~= collectGeneration then return end
+            if Observations:GetScopeKey() ~= scope then
+                cancelCollection()
+                armScheduler(true)
+                return
+            end
+            collecting = false
+            collectingScope = nil
+            local failedAt = getNow() or attemptNow
+            local failedBucket = ensureScopeBucket(true, failedAt)
+            if failedBucket then
+                local failedCount = isNonNegativeInteger(failedBucket.retryCount) and failedBucket.retryCount or 0
+                if failedCount >= 3 then
+                    failedBucket.retryCount = 0
+                    failedBucket.nextAttemptAt = failedAt + EXHAUSTED_PAUSE_SECONDS
+                else
+                    failedBucket.retryCount = failedCount
+                    failedBucket.nextAttemptAt = failedAt + RETRY_INTERVAL_SECONDS
+                end
+            end
+            armScheduler(false)
+        end
+
+        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+            C_Timer.After(COLLECTION_TIMEOUT_SECONDS, function()
+                if generation ~= collectGeneration then return end
+                if not collecting or collectingScope ~= scope then return end
+                failCollection()
+            end)
+        end
+
+        local requested = false
+        if C_GuildInfo and type(C_GuildInfo.GuildRoster) == "function" then
+            requested = pcall(C_GuildInfo.GuildRoster)
+        elseif type(GuildRoster) == "function" then
+            requested = pcall(GuildRoster)
+        end
+        if not requested then failCollection() end
+    end)
+end
+
+local function readCollectorSnapshot()
+    if type(GetNumGuildMembers) ~= "function" or type(GetGuildRosterInfo) ~= "function" then
+        return nil
+    end
+    local rawTotal = GetNumGuildMembers()
+    local total = tonumber(rawTotal) or 0
+    if total <= 0 then return nil end
+    local members = {}
+    for index = 1, total do
+        local name, rankName, rankIndex, level, className, zone, _, _, isOnline, _, classFile = GetGuildRosterInfo(index)
+        if type(name) ~= "string" or name == "" then return nil end
+        members[#members + 1] = {
+            name = name,
+            rank = rankName,
+            rankIndex = tonumber(rankIndex),
+            level = tonumber(level) or 0,
+            class = className,
+            classFile = classFile,
+            zone = zone,
+            isOnline = isOnline == true,
+        }
+    end
+    if #members ~= total then return nil end
+    return members, total
+end
+
+local function onCollectorRosterUpdate()
+    if not collecting then return end
+    if not IsInGuild or not IsInGuild() then
+        cancelCollection()
+        armScheduler(true)
+        return
+    end
+    local scope = Observations:GetScopeKey()
+    if not scope then return end
+    if scope ~= collectingScope then
+        cancelCollection()
+        armScheduler(true)
+        return
+    end
+
+    local members, total = readCollectorSnapshot()
+    if not members then return end
+
+    local ok = Observations:RecordSnapshot({
+        isComplete = true,
+        expectedTotal = total,
+        members = members,
+    }, { collectionSuccess = true })
+    if not ok then
+        local bucket = ensureScopeBucket(true, getNow())
+        if bucket then
+            local now = getNow() or 0
+            local count = isNonNegativeInteger(bucket.retryCount) and bucket.retryCount or 0
+            if count >= 3 then
+                bucket.retryCount = 0
+                bucket.nextAttemptAt = now + EXHAUSTED_PAUSE_SECONDS
+            else
+                bucket.retryCount = count
+                bucket.nextAttemptAt = now + RETRY_INTERVAL_SECONDS
+            end
+        end
+    end
+
+    cancelCollection()
+    armScheduler(false)
+end
+
+collectorFrame:RegisterEvent("PLAYER_LOGIN")
+collectorFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+collectorFrame:RegisterEvent("PLAYER_GUILD_UPDATE")
+collectorFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
+collectorFrame:SetScript("OnEvent", function(_, event)
+    if event == "GUILD_ROSTER_UPDATE" then
+        onCollectorRosterUpdate()
+        return
+    end
+
+    if event == "PLAYER_GUILD_UPDATE" then
+        local scope = Observations:GetScopeKey()
+        if collecting and (not scope or scope ~= collectingScope) then
+            cancelCollection()
+        end
+        armScheduler(true)
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        armScheduler(true)
+    end
+end)
 
 --- Returns the locally observed presence record { firstSeenAt, lastSeenAt } for a character, or nil.
 function Observations:GetPresence(charName)

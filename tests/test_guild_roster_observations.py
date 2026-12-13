@@ -5,6 +5,7 @@ root = Path(__file__).resolve().parents[1]
 lua = LuaRuntime(unpack_returned_tuples=True)
 
 lua.execute('''
+local createdFrames = {}
 OldKraken = {
     name = 'OldKraken',
     version = '0.5.15-alpha.1',
@@ -33,8 +34,10 @@ function CreateFrame()
     function f:SetScript(name, fn) self._scripts[name] = fn end
     function f:Hide() end
     function f:Show() end
+    createdFrames[#createdFrames + 1] = f
     return f
 end
+function _getCreatedFrames() return createdFrames end
 
 function UnitName(u) if u == 'player' then return currentPlayer, nil end end
 function UnitLevel(u) if u == 'player' then return 60 end end
@@ -48,7 +51,23 @@ function GetServerTime() return currentTime end
 function GetTime() return currentTime end
 function time() return currentTime end
 function date(fmt, ts) return os.date(fmt, ts) end
-C_Timer = { After = function(_, fn) fn() end }
+local timerQueue = {}
+C_Timer = {
+    After = function(delay, fn)
+        table.insert(timerQueue, { delay = delay, fn = fn })
+    end,
+}
+function _runNextTimer()
+    local item = table.remove(timerQueue, 1)
+    if not item then return false end
+    currentTime = currentTime + item.delay
+    item.fn()
+    return true
+end
+function _clearTimers() timerQueue = {} end
+function _timerCount() return #timerQueue end
+function _timerCallback(index) return timerQueue[index] and timerQueue[index].fn or nil end
+function _timerDelay(index) return timerQueue[index] and timerQueue[index].delay or nil end
 C_ChatInfo = {
     RegisterAddonMessagePrefix = function() return true end,
     SendAddonMessage = function() return true end,
@@ -143,7 +162,7 @@ local day1 = res.dayKey
 assert(day1 == os.date('!%Y-%m-%d', 1700000000))
 
 local meta = Obs:GetMetadata()
-assert(meta.schemaVersion == 1 and meta.startedAt == 1700000000)
+assert(meta.schemaVersion == 2 and meta.startedAt == 1700000000)
 
 -- Check local presence timestamps
 local pMain = Obs:GetPresence('MainChar')
@@ -260,6 +279,202 @@ assert(bucket.presence['CorruptStr'] == nil and bucket.presence[123] == nil)
 assert(bucket.daily['CorruptDay'] == nil)
 assert(db.roster.history['Forever\\001OldKrakenGuild'].entries[1].p1 == 'LegacyUser')
 assert(db.roster.altLinks['Forever\\001OldKrakenGuild'].own.main == 'MainChar')
+
+
+-- 9. Successful collection accepts one complete snapshot and persists the six-hour cadence.
+_setScope('CollectorGuild', 'Forever', true)
+local mockRows = {
+    { 'CollectorMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'CollectorAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+local rosterReadCount = 0
+local rosterRequestCount = 0
+local mockTotal = 2
+function GetNumGuildMembers() return mockTotal end
+function GetGuildRosterInfo(index)
+    rosterReadCount = rosterReadCount + 1
+    local row = mockRows[index]
+    if not row then return nil end
+    return unpack(row)
+end
+C_GuildInfo = {
+    GuildRoster = function() rosterRequestCount = rosterRequestCount + 1 end,
+}
+local collectorFrame
+for _, frame in ipairs(_getCreatedFrames()) do
+    if frame._events.GUILD_ROSTER_UPDATE and frame._events.PLAYER_LOGIN then
+        collectorFrame = frame
+    end
+end
+assert(collectorFrame ~= nil)
+_clearTimers()
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_LOGIN')
+assert(rosterRequestCount == 0)
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('CollectorMain') ~= nil)
+assert(Obs:GetPresence('CollectorAlt') ~= nil)
+local collectionState = Obs:GetCollectionState()
+assert(collectionState.lastCollectAt == GetServerTime())
+assert(collectionState.retryCount == 0)
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
+local collectorDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', GetServerTime()))
+assert(collectorDaily and #collectorDaily.onlineSamples == 1)
+local readsAfterCapture = rosterReadCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+assert(rosterReadCount == readsAfterCapture)
+assert(_timerCount() > 0)
+assert(_timerDelay(1) <= 900)
+_clearTimers()
+
+-- 10. Partial roster events do not re-request; timeout drives persisted 10m retries.
+_setScope('RetryCollectorGuild', 'Forever', true)
+mockTotal = 2
+mockRows = { { 'OnlyOne', 'Member', 3, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' } }
+local beforeRetryRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeRetryRequests + 1)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', true)
+assert(rosterRequestCount == beforeRetryRequests + 1)
+assert(_runNextTimer() == true)
+collectionState = Obs:GetCollectionState()
+assert(collectionState.retryCount == 1)
+assert(collectionState.nextAttemptAt == GetServerTime() + 600)
+
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeRetryRequests + 2)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(_runNextTimer() == true)
+collectionState = Obs:GetCollectionState()
+assert(collectionState.retryCount == 2)
+assert(collectionState.nextAttemptAt == GetServerTime() + 600)
+
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeRetryRequests + 3)
+collectionState = Obs:GetCollectionState()
+assert(collectionState.retryCount == 3)
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
+local thirdAttemptDue = collectionState.nextAttemptAt
+_setTime(GetServerTime() + 30) -- simulate reload shortly after attempt 3 was persisted
+collectionState = Obs:GetCollectionState()
+assert(collectionState.nextAttemptAt == thirdAttemptDue) -- do not slide the six-hour pause on reload
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(_runNextTimer() == true)
+collectionState = Obs:GetCollectionState()
+assert(collectionState.retryCount == 0)
+assert(collectionState.nextAttemptAt == GetServerTime() + 21600)
+_clearTimers()
+
+-- 11. Schema v1 migration seeds one legacy online sample and a safe cooldown.
+_setScope('MigrationGuild', 'Forever', true)
+local migrationKey = 'Forever\\001MigrationGuild'
+OldKraken.DB.roster.observations[migrationKey] = {
+    schemaVersion = 1,
+    startedAt = 1699900000,
+    presence = { LegacyMember = { firstSeenAt = 1699900000, lastSeenAt = 1700000000 } },
+    daily = {
+        ['2023-11-14'] = { date = '2023-11-14', recordedAt = 1700000000, total = 50, online = 7 },
+    },
+}
+local migratedState = Obs:GetCollectionState()
+local migratedBucket = Obs:GetBucket(false)
+assert(migratedBucket.schemaVersion == 2)
+assert(migratedState.lastCollectAt == 1700000000)
+assert(migratedState.nextAttemptAt == 1700000000 + 21600)
+assert(#migratedBucket.daily['2023-11-14'].onlineSamples == 1)
+assert(migratedBucket.daily['2023-11-14'].onlineSamples[1].online == 7)
+
+-- 12. Four online samples per UTC day are a hard storage cap.
+_setScope('SampleCapGuild', 'Forever', true)
+local dayStart = math.floor(1700000000 / 86400) * 86400
+local capSnapshot = {
+    isComplete = true,
+    expectedTotal = 2,
+    members = {
+        { name = 'CapOne', isOnline = true, classFile = 'WARRIOR', level = 60 },
+        { name = 'CapTwo', isOnline = false, classFile = 'MAGE', level = 30 },
+    },
+}
+for i = 0, 3 do
+    local sampleNow = dayStart + i * 21600
+    ok = Obs:RecordSnapshot(capSnapshot, { now = sampleNow, collectionSuccess = true })
+    assert(ok == true)
+end
+ok = Obs:RecordSnapshot(capSnapshot, { now = dayStart + 80000, collectionSuccess = true })
+assert(ok == true)
+local capDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', dayStart))
+assert(capDaily and #capDaily.onlineSamples == 4)
+
+-- 13. A timeout from an old guild cannot mutate the new guild's collection state.
+_clearTimers()
+_setScope('StaleOldGuild', 'Forever', true)
+local beforeStaleRequests = rosterRequestCount
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeStaleRequests + 1)
+local staleTimeout = _timerCallback(1)
+assert(type(staleTimeout) == 'function')
+_setScope('StaleNewGuild', 'Forever', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+local newGuildState = Obs:GetCollectionState()
+assert(newGuildState.retryCount == 0)
+local newGuildDue = newGuildState.nextAttemptAt
+staleTimeout() -- generation mismatch must make this a no-op
+newGuildState = Obs:GetCollectionState()
+assert(newGuildState.retryCount == 0 and newGuildState.nextAttemptAt == newGuildDue)
+_clearTimers()
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeStaleRequests + 2)
+mockRows = {
+    { 'FreshGuildMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'FreshGuildAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('FreshGuildMain') ~= nil)
+_clearTimers()
+
+-- 14. No timer outside a guild; unresolved scope gets only bounded short retries.
+_clearTimers()
+_setScope('NoGuild', 'Forever', false)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_timerCount() == 0)
+_setScope(nil, 'Forever', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_LOGIN')
+assert(_timerCount() == 1 and _timerDelay(1) == 30)
+assert(_runNextTimer() == true)
+assert(_timerCount() == 1 and _timerDelay(1) == 30)
+assert(_runNextTimer() == true)
+assert(_timerCount() == 1 and _timerDelay(1) == 30)
+assert(_runNextTimer() == true)
+assert(_timerCount() == 0)
+_setScope('LateGuildResolved', 'Forever', true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_timerCount() == 1)
+assert(_runNextTimer() == true)
+assert(rosterRequestCount == beforeRetryRequests + 6)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('OnlyOne') == nil)
+_clearTimers()
+
+-- 15. Multi-return GetNumGuildMembers() must not pass the second return value as base to tonumber().
+_setScope('MultiReturnGuild', 'Forever', true)
+mockRows = {
+    { 'MultiMain', 'Guild Master', 0, 60, 'Warrior', 'Stormwind', nil, nil, true, nil, 'WARRIOR' },
+    { 'MultiAlt', 'Member', 3, 35, 'Mage', 'Ironforge', nil, nil, false, nil, 'MAGE' },
+}
+function GetNumGuildMembers() return 2, 1 end
+collectorFrame._scripts.OnEvent(collectorFrame, 'PLAYER_GUILD_UPDATE', 'player')
+assert(_runNextTimer() == true)
+collectorFrame._scripts.OnEvent(collectorFrame, 'GUILD_ROSTER_UPDATE', false)
+assert(Obs:GetPresence('MultiMain') ~= nil)
+assert(Obs:GetPresence('MultiAlt') ~= nil)
+local multiDaily = Obs:GetDailyAggregate(os.date('!%Y-%m-%d', GetServerTime()))
+assert(multiDaily and multiDaily.total == 2)
+_clearTimers()
+
 ''')
 
 print('GuildRosterObservations checks passed')
