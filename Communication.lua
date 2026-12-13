@@ -766,10 +766,10 @@ function Communication:CompareVersions(left, right)
     return 0
 end
 Communication.UPDATE_URL = 'https://www.curseforge.com/wow/addons/old-kraken'
-Communication.COMPATIBILITY_GATE_ENABLED = false
+Communication.COMPATIBILITY_GATE_ENABLED = true
 Communication.GATE_RECEIVER_ENABLED = true
-Communication.GATE_PUBLISHER_ENABLED = false
-Communication.MIN_SUPPORTED_VERSION = nil
+Communication.GATE_PUBLISHER_ENABLED = true
+Communication.MIN_SUPPORTED_VERSION = '0.5.15'
 local GATE_POLICY_TTL = 14 * 86400
 local GATE_PUBLISH_COOLDOWN = 60
 
