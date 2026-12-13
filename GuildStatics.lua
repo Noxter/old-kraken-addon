@@ -739,7 +739,6 @@ end
 
 local function applyIncomingResponse(sender, payload)
     if not ensureStorage() then return end
-    if not isStaticIngressAllowed(sender) then return end
     local fields = codec._unpackFields(payload, 5)
     if not fields or #fields ~= 5 then return end
     local appId, staticId, applicant, decision, updatedAt =
@@ -747,6 +746,7 @@ local function applyIncomingResponse(sender, payload)
     if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
     if decision ~= 'accepted' and decision ~= 'rejected' then return end
     if not updatedAt or updatedAt < 0 then return end
+    if decision == 'accepted' and not isStaticIngressAllowed(sender) then return end
 
     local s = storage.items[staticId]
     if not s or sender ~= s.rl then return end
