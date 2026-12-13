@@ -846,6 +846,7 @@ def test_reserve_toggle_role_needs_accounting_r3():
 
 
 if __name__ == '__main__':
+    test_release_policy_configuration_and_effective_floor()
     test_single_canonical_set_roster_member_reserve()
     test_wire_encode_decode_legacy_and_malformed()
     test_reserve_persistence_legacy_protection_and_rl_recovery()
