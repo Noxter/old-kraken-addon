@@ -519,4 +519,58 @@ lua_remote_gate.execute('''
     if C_AddOns then C_AddOns.GetAddOnMetadata = _origCAddOns end
 ''')
 
+# 13. Gate publisher retries on roster availability and is throttled; only GM/officer may publish.
+lua_publisher = make_runtime('0.5.15')
+lua_publisher.execute('''
+    local comm = OldKraken.Communication
+    comm.GATE_PUBLISHER_ENABLED = true
+    comm.COMPATIBILITY_GATE_ENABLED = true
+    comm.MIN_SUPPORTED_VERSION = '0.5.15'
+    local roster = {}
+    function GetNumGuildMembers() return #roster end
+    function GetGuildRosterInfo(i)
+        local member = roster[i]
+        if not member then return nil end
+        return member.name, 'Rank', member.rank
+    end
+
+    local eventFrame
+    for _, frame in ipairs(frames) do
+        if frame.events.PLAYER_LOGIN and frame.events.GUILD_ROSTER_UPDATE then
+            eventFrame = frame
+            break
+        end
+    end
+    assert(eventFrame and eventFrame.scripts.OnEvent, 'Communication event frame must be registered')
+
+    -- Login happens before the guild roster is available: do not publish prematurely.
+    eventFrame.scripts.OnEvent(eventFrame, 'PLAYER_LOGIN')
+    local function gateCount()
+        local count = 0
+        for _, item in ipairs(comm.queue) do
+            if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then
+                count = count + 1
+                assert(item.message == 'OKP^GATE^0.5.15^0.5.15')
+            end
+        end
+        return count
+    end
+    assert(gateCount() == 0, 'Publisher must wait until the local guild rank is available')
+
+    -- The subsequent roster event provides the missing authorization context.
+    roster = {{name = 'Tester Player-Forever', rank = 1}}
+    eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+    assert(gateCount() == 1, 'Authorized officer must publish the gate after roster update')
+
+    -- Repeated roster notifications inside the cooldown must not flood GUILD.
+    eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+    assert(gateCount() == 1, 'Gate publisher cooldown must suppress duplicate broadcasts')
+
+    -- A regular member cannot publish, even when force bypasses the cooldown.
+    roster[1].rank = 2
+    comm.lastGatePublish = nil
+    assert(comm:PublishCompatibilityGate(true) == false, 'Rank 2 member must not publish a gate')
+    assert(gateCount() == 1, 'Unauthorized publisher must not queue a gate')
+''')
+
 print('Version awareness checks passed')
