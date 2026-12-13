@@ -5,7 +5,7 @@ from lupa.lua51 import LuaRuntime
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def make_env(player_name='Лидер', local_version='0.5.15', guild_ranks=None, server_time=1700000000):
+def make_env(player_name='Лидер', local_version='0.5.15', guild_ranks=None, server_time=1700000000, isolate_policy=True):
     lua = LuaRuntime(unpack_returned_tuples=True)
     ranks = guild_ranks or {
         'Лидер': 0,
