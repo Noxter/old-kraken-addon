@@ -205,16 +205,16 @@ lua.execute('''
     local expected = {
         {
             title = 'Зміна рангів учасників',
-            desc = 'Змінюйте ранг гравця безпосередньо з його картки профілю. Аддон перевіряє результат після оновлення ростера.',
+            desc = 'Для ГМа та офіцерів: змінюйте ранг гравця прямо з його картки профілю в ростері.',
             enTitle = 'Member Rank Changes',
-            enDesc = "Change a player's rank directly from their profile card. The addon verifies the result after the roster updates.",
+            enDesc = "For GM and officers: change a player's rank directly from their roster profile card.",
             tab = 'roster',
         },
         {
             title = 'Керування резервом статика',
-            desc = 'Переводьте учасників між основним складом і резервом. Якщо основний склад заповнений, прийняту заявку можна додати до резерву.',
+            desc = 'РЛ може переводити учасників між основою та резервом, а якщо основа заповнена — прийняти нову заявку одразу в резерв.',
             enTitle = 'Static Reserve Management',
-            enDesc = 'Move members between the main roster and reserve. When the main roster is full, an accepted application can be added to the reserve.',
+            enDesc = 'The RL can move members between main and reserve, and when the main roster is full, accept a new application directly into reserve.',
             tab = 'statics',
         },
     }

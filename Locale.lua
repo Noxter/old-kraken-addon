@@ -1231,9 +1231,9 @@ local english = {
     ["Підтвердити вигнання альта %s з гільдії?"] = "Confirm removing alt %s from the guild?",
     ["Підтвердити"] = "Confirm",
     ["Зміна рангів учасників"] = "Member Rank Changes",
-    ["Змінюйте ранг гравця безпосередньо з його картки профілю. Аддон перевіряє результат після оновлення ростера."] = "Change a player's rank directly from their profile card. The addon verifies the result after the roster updates.",
+    ["Для ГМа та офіцерів: змінюйте ранг гравця прямо з його картки профілю в ростері."] = "For GM and officers: change a player's rank directly from their roster profile card.",
     ["Керування резервом статика"] = "Static Reserve Management",
-    ["Переводьте учасників між основним складом і резервом. Якщо основний склад заповнений, прийняту заявку можна додати до резерву."] = "Move members between the main roster and reserve. When the main roster is full, an accepted application can be added to the reserve.",
+    ["РЛ може переводити учасників між основою та резервом, а якщо основа заповнена — прийняти нову заявку одразу в резерв."] = "The RL can move members between main and reserve, and when the main roster is full, accept a new application directly into reserve.",
 }
 
 local language = 'ukUA'
