@@ -235,3 +235,16 @@ for test in tests/test_*.py; do python "$test" || exit 1; done
 - **Компактні звіти:** не надавай покроковий журнал роботи. Показуй тільки підсумок, результати тестів і невирішені питання.
 - **Збереження контексту:** фіксуй важливі рішення та результати у передбачених workflow-документах.
 - **Якість понад економію:** не пропускай аналіз ризиків, перевірку WoW Forever 1.60.1 та необхідні тести.
+
+
+## 19. Test evidence and Live QA — mandatory
+
+Every task report must distinguish:
+
+1. **Static/code checks** — exact commands and results (syntax, TOC, diff checks).
+2. **Automated tests** — exact test files/commands and results. Lupa, mocked APIs and simulated clients prove only the covered code paths.
+3. **In-client single-client QA** — actual WoW Forever client, exact client build, addon commit, steps and observed result.
+4. **Multi-client Live QA** — actual delivery/synchronization between running clients; record participants, client builds, addon commits, scenario and observations.
+5. **Field validation** — scale, long-offline recovery and real raid usage; report separately.
+
+The realistic pre-release test pool is the owner plus at most one friend. Prepare a minimal two-client plan; do not assume a larger tester pool. If manual QA is not performed, mark it `NOT RUN` / `BLOCKED` and provide concise steps for the owner. GitHub Actions and automated tests are not Live QA. Never claim in-game behavior or Live QA success without actual client evidence. Report commit/push and test completion accurately; do not leave stale contradictory statements in Agent 1 reports.
