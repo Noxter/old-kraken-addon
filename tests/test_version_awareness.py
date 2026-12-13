@@ -107,6 +107,12 @@ def make_runtime(local_version='0.5.4'):
     for name in ('Database.lua', 'Locale.lua', 'UIHub.lua', 'Communication.lua'):
         lua.execute((ROOT / name).read_text(encoding='utf-8'))
     lua.execute('''
+        -- Historical Gate behavior is configured explicitly by each test. The
+        -- production release defaults are covered by the dedicated statics test.
+        OldKraken.Communication.COMPATIBILITY_GATE_ENABLED = false
+        OldKraken.Communication.GATE_RECEIVER_ENABLED = true
+        OldKraken.Communication.GATE_PUBLISHER_ENABLED = false
+        OldKraken.Communication.MIN_SUPPORTED_VERSION = nil
         OldKraken.Database.Initialize()
         OldKraken.InitializeLocale(OldKraken.DB)
         OldKraken:Fire('INITIALIZED', OldKraken.DB)
@@ -519,4 +525,96 @@ lua_remote_gate.execute('''
     if C_AddOns then C_AddOns.GetAddOnMetadata = _origCAddOns end
 ''')
 
+# 13. Gate publisher retries on roster availability and is throttled; only GM/officer may publish.
+lua_publisher = make_runtime('0.5.15')
+lua_publisher.execute('''
+    local comm = OldKraken.Communication
+    comm.GATE_PUBLISHER_ENABLED = true
+    comm.COMPATIBILITY_GATE_ENABLED = true
+    comm.MIN_SUPPORTED_VERSION = '0.5.15'
+    local roster = {}
+    function GetNumGuildMembers() return #roster end
+    function GetGuildRosterInfo(i)
+        local member = roster[i]
+        if not member then return nil end
+        return member.name, 'Rank', member.rank
+    end
+
+    local eventFrame
+    for _, frame in ipairs(frames) do
+        if frame.events.PLAYER_LOGIN and frame.events.GUILD_ROSTER_UPDATE then
+            eventFrame = frame
+            break
+        end
+    end
+    assert(eventFrame and eventFrame.scripts.OnEvent, 'Communication event frame must be registered')
+
+    -- Login happens before the guild roster is available: do not publish prematurely.
+    eventFrame.scripts.OnEvent(eventFrame, 'PLAYER_LOGIN')
+    local function gateCount()
+        local count = 0
+        for _, item in ipairs(comm.queue) do
+            if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then
+                count = count + 1
+                assert(item.message == 'OKP^GATE^0.5.15^0.5.15')
+            end
+        end
+        return count
+    end
+    assert(gateCount() == 0, 'Publisher must wait until the local guild rank is available')
+
+    -- The subsequent roster event provides the missing authorization context.
+    roster = {{name = 'Tester Player-Forever', rank = 1}}
+    eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+    assert(gateCount() == 1, 'Authorized officer must publish the gate after roster update')
+    local hereIndex, gateIndex
+    for i, item in ipairs(comm.queue) do
+        if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
+        if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
+    end
+    assert(hereIndex and gateIndex and hereIndex < gateIndex,
+        'Publisher must queue its version presence before the gate policy')
+
+    -- Repeated roster notifications inside the cooldown must not flood GUILD.
+    eventFrame.scripts.OnEvent(eventFrame, 'GUILD_ROSTER_UPDATE')
+    assert(gateCount() == 1, 'Gate publisher cooldown must suppress duplicate broadcasts')
+
+    -- A regular member cannot publish, even when force bypasses the cooldown.
+    roster[1].rank = 2
+    comm.lastGatePublish = nil
+    assert(comm:PublishCompatibilityGate(true) == false, 'Rank 2 member must not publish a gate')
+    assert(gateCount() == 1, 'Unauthorized publisher must not queue a gate')
+''')
+
+
+# The publisher also sends immediately when the guild roster is already available at login.
+lua_publisher_ready = make_runtime('0.5.15')
+lua_publisher_ready.execute('''
+    local comm = OldKraken.Communication
+    comm.GATE_PUBLISHER_ENABLED = true
+    comm.COMPATIBILITY_GATE_ENABLED = true
+    comm.MIN_SUPPORTED_VERSION = '0.5.15'
+    function GetNumGuildMembers() return 1 end
+    function GetGuildRosterInfo(i)
+        if i == 1 then return 'Tester Player-Forever', 'Rank', 0 end
+    end
+    local eventFrame
+    for _, frame in ipairs(frames) do
+        if frame.events.PLAYER_LOGIN and frame.scripts.OnEvent then eventFrame = frame; break end
+    end
+    assert(eventFrame, 'Communication login event frame must exist')
+    eventFrame.scripts.OnEvent(eventFrame, 'PLAYER_LOGIN')
+    local count = 0
+    for _, item in ipairs(comm.queue) do
+        if type(item.message) == 'string' and item.message:sub(1, 9) == 'OKP^GATE^' then count = count + 1 end
+    end
+    assert(count == 1, 'Authorized GM must publish the gate during login when roster is ready')
+    local hereIndex, gateIndex
+    for i, item in ipairs(comm.queue) do
+        if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
+        if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
+    end
+    assert(hereIndex and gateIndex and hereIndex < gateIndex,
+        'Login publisher must queue version presence before the gate policy')
+''')
 print('Version awareness checks passed')

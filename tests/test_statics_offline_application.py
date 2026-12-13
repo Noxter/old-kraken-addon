@@ -157,8 +157,72 @@ def test_relayed_static_application_waits_for_direct_sync_and_delivers():
 
 
 
+def test_stresp_requires_sender_at_static_protocol_floor():
+    owner = make_env('Лідер')
+    player = make_env('Гравець')
+    owner.execute("OldKraken.version = '0.5.14'")
+    player.execute("OldKraken.version = '0.5.15'")
+    owner.execute('''
+        local S = OldKraken.GuildStatics
+        local s = S:SaveStatic({name='Raid',size=10,style='progress',loot='MS',days={'Пн'},
+            timeStart='20:00',timeEnd='23:00',open=true,needs={T=1,H=1,D=5},desc='',roster={}})
+        assert(s ~= nil)
+        staticId = s.id
+        staticPayload = S._encodeStatic(s)
+    ''')
+    player.globals().staticId = owner.globals().staticId
+    player.globals().staticPayload = owner.globals().staticPayload
+    player.execute('''
+        local S, C = OldKraken.GuildStatics, OldKraken.Communication
+        C.handlers.STNEW('Лідер', nil, staticPayload)
+        C.rosterVersions['Лідер-Forever'] = '0.5.14'
+        local ok, appId = S:SubmitApplication(staticId, {applicant='Гравець',classFile='MAGE',level=60,
+            role='D',attendance='full',note='protocol floor'})
+        assert(ok and appId)
+        local app = S:GetMyAppFor(staticId, 'Гравець')
+        assert(app and app.status == 'pending' and app.delivery == 'sent')
+        local response = OldKraken.GroupFinder._pack({app.id, staticId, app.applicant, 'accepted', '1700000001'})
+        local rejectedOk = S:SubmitApplication(staticId, {applicant='Другий',classFile='MAGE',level=60,
+            role='D',attendance='full',note='rejected response'})
+        assert(rejectedOk)
+        local rejectedApp = S:GetMyAppFor(staticId, 'Другий')
+        local rejectedResponse = OldKraken.GroupFinder._pack({rejectedApp.id, staticId, rejectedApp.applicant,
+            'rejected', '1700000001'})
+        S.PROTOCOL_ENFORCEMENT_ENABLED = true
+        S.MIN_PROTOCOL_VERSION = '0.5.15'
+
+        -- A non-RL sender must be rejected before the ingress guard can enqueue a presence lookup.
+        -- Unknown versions are relevant only after the static's RL identity has been established.
+        C.rosterVersions['Сторонній-Forever'] = nil
+        C.pendingUnknownSyncSenders = {}
+        C.handlers.STRESP('Сторонній', nil, response)
+        assert(next(C.pendingUnknownSyncSenders) == nil,
+            'non-RL STRESP sender must not enter pendingUnknownSyncSenders')
+        assert(app.status == 'pending' and app.delivery == 'sent')
+
+        -- Unknown sender version fails closed for acceptance and leaves the application pending.
+        C.rosterVersions['Лідер-Forever'] = nil
+        C.handlers.STRESP('Лідер', nil, response)
+        assert(app.status == 'pending' and app.delivery == 'sent')
+
+        -- A known 0.5.14 RL is below the floor: its acceptance cannot claim roster membership.
+        C.rosterVersions['Лідер-Forever'] = '0.5.14'
+        C.handlers.STRESP('Лідер', nil, response)
+        assert(app.status == 'pending' and app.delivery == 'sent')
+
+        -- A rejection does not mutate the static roster and remains safe to accept from 0.5.14.
+        C.handlers.STRESP('Лідер', nil, rejectedResponse)
+        assert(rejectedApp.status == 'rejected' and rejectedApp.delivery == 'delivered')
+
+        -- Once the same RL reports the supported version, its acceptance is accepted.
+        C.rosterVersions['Лідер-Forever'] = '0.5.15'
+        C.handlers.STRESP('Лідер', nil, response)
+        assert(app.status == 'accepted' and app.delivery == 'delivered')
+    ''')
+
 if __name__=='__main__':
     test_offline_queue_survives_reload_and_sends_privately()
     test_online_status_uses_actual_roster()
     test_relayed_static_application_waits_for_direct_sync_and_delivers()
+    test_stresp_requires_sender_at_static_protocol_floor()
     print('Offline application queue checks passed')

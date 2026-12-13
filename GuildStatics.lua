@@ -53,7 +53,12 @@ local seq = 0
 local lastSyncQueryAt = -SYNC_THROTTLE
 local lastSyncReplyAt = -10
 local pendingStaticRelays = {}
+local pendingUnknownSyncSenders = {}
 local nextApplicationAttempt = {}
+
+Statics.PROTOCOL_ENFORCEMENT_ENABLED = true
+Statics.MIN_PROTOCOL_VERSION = nil
+Statics.USE_GLOBAL_GATE_FLOOR = true
 
 local function nowTime()
     return type(GetServerTime) == 'function' and GetServerTime() or os.time()
@@ -179,6 +184,10 @@ local function ensureStorage()
     if type(bucket.inboxApps) ~= 'table' then bucket.inboxApps = {} end
     if type(bucket.appDecisions) ~= 'table' then bucket.appDecisions = {} end
     if type(bucket.announceCooldowns) ~= 'table' then bucket.announceCooldowns = {} end
+    if scopeKey ~= key then
+        pendingStaticRelays = {}
+        pendingUnknownSyncSenders = {}
+    end
     active = true
     scopeKey = key
     storage = bucket
@@ -254,7 +263,12 @@ local function cloneRoster(roster)
         local m = roster[i]
         if type(m) == 'table' and validText(m.name, 1, 64) and VALID_ROLES[m.role] then
             local cf = validText(m.classFile, 1, 24) and m.classFile or 'WARRIOR'
-            out[#out + 1] = { name = m.name, classFile = cf, role = m.role }
+            out[#out + 1] = {
+                name = m.name,
+                classFile = cf,
+                role = m.role,
+                reserve = m.reserve == true and true or nil,
+            }
         end
     end
     return out
@@ -262,6 +276,8 @@ end
 
 local function encodeStatic(s)
     if type(s) ~= 'table' then return nil end
+    local roster = s.roster or {}
+    local count = math.min(#roster, MAX_ROSTER)
     local fields = {
         s.id,
         s.name,
@@ -279,21 +295,24 @@ local function encodeStatic(s)
         s.desc or '',
         tostring(s.rev or 1),
         tostring(s.updatedAt or 0),
-        tostring(#(s.roster or {})),
+        tostring(count),
     }
-    for i = 1, math.min(#(s.roster or {}), MAX_ROSTER) do
-        local m = s.roster[i]
+    local reserveBits = {}
+    for i = 1, count do
+        local m = roster[i]
         fields[#fields + 1] = m.name
         fields[#fields + 1] = CLASS_TO_CODE[m.classFile] or m.classFile or 'WR'
         fields[#fields + 1] = m.role
+        reserveBits[i] = (m.reserve == true) and '1' or '0'
     end
+    fields[#fields + 1] = table.concat(reserveBits)
     local payload = codec._pack(fields)
     if #payload > 2560 then return nil end
     return payload
 end
 
 local function decodeStatic(payload)
-    local fields = codec._unpackFields(payload, 17 + MAX_ROSTER * 3)
+    local fields = codec._unpackFields(payload, 18 + MAX_ROSTER * 3)
     if not fields or #fields < 17 then return nil end
     local id, name, rl = fields[1], fields[2], fields[3]
     local size = tonumber(fields[4])
@@ -321,7 +340,17 @@ local function decodeStatic(payload)
     if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
     if not updatedAt or updatedAt < 0 then return nil end
     if not rosterCount or rosterCount < 0 or rosterCount > MAX_ROSTER or math.floor(rosterCount) ~= rosterCount then return nil end
-    if #fields ~= 17 + rosterCount * 3 then return nil end
+
+    local legacyCount = 17 + rosterCount * 3
+    local modernCount = 18 + rosterCount * 3
+    if #fields ~= legacyCount and #fields ~= modernCount then return nil end
+    local isLegacy = (#fields == legacyCount)
+
+    local reserveBits = nil
+    if not isLegacy then
+        reserveBits = fields[modernCount]
+        if type(reserveBits) ~= 'string' or #reserveBits ~= rosterCount then return nil end
+    end
 
     local roster = {}
     for i = 1, rosterCount do
@@ -330,10 +359,17 @@ local function decodeStatic(payload)
         if not validText(mName, 1, 64) or not validText(mClass, 1, 24) or not VALID_ROLES[mRole] then
             return nil
         end
+        local isReserve = false
+        if reserveBits then
+            local ch = reserveBits:sub(i, i)
+            if ch ~= '0' and ch ~= '1' then return nil end
+            isReserve = (ch == '1')
+        end
         roster[i] = {
             name = mName,
             classFile = CODE_TO_CLASS[mClass] or mClass,
             role = mRole,
+            reserve = isReserve and true or nil,
         }
     end
 
@@ -353,7 +389,7 @@ local function decodeStatic(payload)
         roster = roster,
         rev = rev,
         updatedAt = updatedAt,
-    }
+    }, isLegacy
 end
 
 Statics._encodeStatic = encodeStatic
@@ -442,9 +478,69 @@ local function markRemovedFromRoster(staticId, staticName, memberName, updatedAt
     end
 end
 
+function Statics:GetEffectiveMinProtocolVersion()
+    if self.PROTOCOL_ENFORCEMENT_ENABLED ~= true then return nil end
+    local minVer = nil
+    if type(self.MIN_PROTOCOL_VERSION) == 'string' and self.MIN_PROTOCOL_VERSION ~= '' then
+        if comm and type(comm.CompareVersions) == 'function' and comm:CompareVersions(self.MIN_PROTOCOL_VERSION, self.MIN_PROTOCOL_VERSION) == 0 then
+            minVer = self.MIN_PROTOCOL_VERSION
+        end
+    end
+    if self.USE_GLOBAL_GATE_FLOOR == true and comm and type(comm.GetCompatibilityGateState) == 'function' then
+        local gate = comm:GetCompatibilityGateState()
+        if type(gate) == 'table' and type(gate.minVersion) == 'string' and gate.minVersion ~= '' then
+            if not minVer or (type(comm.CompareVersions) == 'function' and comm:CompareVersions(gate.minVersion, minVer) == 1) then
+                minVer = gate.minVersion
+            end
+        end
+    end
+    return minVer
+end
+
+function Statics._GetPendingUnknownSyncSenders()
+    return pendingUnknownSyncSenders
+end
+
+local function isStaticIngressAllowed(sender)
+    local minVer = Statics:GetEffectiveMinProtocolVersion()
+    if not minVer then return true end
+    if identity and sender == identity then return true end
+    local senderVer = comm and type(comm.GetRosterVersion) == 'function' and comm:GetRosterVersion(sender) or nil
+    if type(senderVer) ~= 'string' or senderVer == '' then
+        if type(sender) == 'string' and sender ~= '' then
+            pendingUnknownSyncSenders[sender] = true
+            if comm and type(comm.RequestRosterPresence) == 'function' then
+                comm:RequestRosterPresence()
+            end
+        end
+        return false, 'unknown_version'
+    end
+    local cmp = comm and type(comm.CompareVersions) == 'function' and comm:CompareVersions(senderVer, minVer) or nil
+    if cmp == nil then return false, 'invalid_version' end
+    if cmp == -1 then return false, 'old_version' end
+    return true
+end
+
+local function preserveLegacyReserve(newStatic, existingStatic)
+    if not newStatic or not existingStatic or type(existingStatic.roster) ~= 'table' then return end
+    local existingReserve = {}
+    for _, m in ipairs(existingStatic.roster) do
+        if m.name and m.reserve == true then
+            existingReserve[m.name] = true
+        end
+    end
+    if not next(existingReserve) then return end
+    for _, m in ipairs(newStatic.roster or {}) do
+        if existingReserve[m.name] then
+            m.reserve = true
+        end
+    end
+end
+
 local function applyIncomingStatic(sender, payload)
     if not ensureStorage() then return end
-    local s = decodeStatic(payload)
+    if not isStaticIngressAllowed(sender) then return end
+    local s, isLegacy = decodeStatic(payload)
     if not s or sender ~= s.rl then return end
     local tomb = storage.tombstones[s.id]
     if tomb and s.rev <= (tomb.rev or 0) then return end
@@ -456,6 +552,9 @@ local function applyIncomingStatic(sender, payload)
         if s.rev == existing.rev and s.updatedAt <= (existing.updatedAt or 0) then return end
     elseif not existing and countItems(storage.items) >= MAX_STATICS then
         return
+    end
+    if isLegacy and existing then
+        preserveLegacyReserve(s, existing)
     end
     if tomb and s.rev > (tomb.rev or 0) then
         storage.tombstones[s.id] = nil
@@ -480,7 +579,8 @@ end
 
 local function applyRelayedStatic(sender, payload)
     if not ensureStorage() then return end
-    local s = decodeStatic(payload)
+    if not isStaticIngressAllowed(sender) then return end
+    local s, isLegacy = decodeStatic(payload)
     if not s or type(sender) ~= 'string' or sender == '' or sender == s.rl then return end
     pendingStaticRelays[s.id] = nil
     if storage.tombstones[s.id] then return end
@@ -495,6 +595,7 @@ local function applyRelayedStatic(sender, payload)
         if not existing.relayed then return end
         if existing.rl ~= s.rl or s.rev < existing.rev then return end
         if s.rev == existing.rev and s.updatedAt <= (existing.updatedAt or 0) then return end
+        if isLegacy then preserveLegacyReserve(s, existing) end
     elseif countItems(storage.items) >= MAX_STATICS then return end
     s.relayed = true
     storage.items[s.id] = s
@@ -518,6 +619,7 @@ end
 
 local function applyIncomingDelete(sender, payload)
     if not ensureStorage() then return end
+    if not isStaticIngressAllowed(sender) then return end
     local fields = codec._unpackFields(payload, 4)
     if not fields or #fields ~= 4 then return end
     local id, rl = fields[1], fields[2]
@@ -528,7 +630,7 @@ local function applyIncomingDelete(sender, payload)
     if tomb and rev <= (tomb.rev or 0) then return end
     local existing = storage.items[id]
     if existing then
-        if existing.rl ~= sender or (not existing.relayed and rev < existing.rev) then return end
+        if existing.rl ~= sender or (not existing.relayed and rev <= existing.rev) then return end
         storage.items[id] = nil
     end
     pendingStaticRelays[id] = nil
@@ -647,6 +749,7 @@ local function applyIncomingResponse(sender, payload)
 
     local s = storage.items[staticId]
     if not s or sender ~= s.rl then return end
+    if decision == 'accepted' and not isStaticIngressAllowed(sender) then return end
 
     local appKey = staticId .. '\001' .. applicant
     local myApp = storage.myApps[appKey]
@@ -694,6 +797,23 @@ if type(OldKraken.On) == 'function' then
     OldKraken:On('INITIALIZED', function()
         if ensureStorage() then
             pruneTombstones(nowTime())
+        end
+    end)
+
+    OldKraken:On('ROSTER_ADDON_CHANGED', function()
+        if not ensureStorage() or not next(pendingUnknownSyncSenders) then return end
+        local resolved = {}
+        for sender in pairs(pendingUnknownSyncSenders) do
+            local ver = comm and type(comm.GetRosterVersion) == 'function' and comm:GetRosterVersion(sender) or nil
+            if type(ver) == 'string' and ver ~= '' then
+                resolved[#resolved + 1] = sender
+            end
+        end
+        if #resolved == 0 then return end
+        if Statics:RequestSync(false) then
+            for i = 1, #resolved do
+                pendingUnknownSyncSenders[resolved[i]] = nil
+            end
         end
     end)
 end
@@ -777,6 +897,79 @@ function Statics:IsInRoster(staticId, charName)
         if m.name == charName then return true end
     end
     return false
+end
+
+function Statics:GetRosterCounts(sOrId)
+    local s = type(sOrId) == 'table' and sOrId or (type(sOrId) == 'string' and self:GetStatic(sOrId)) or nil
+    if not s or type(s.roster) ~= 'table' then return 0, 0, 0 end
+    local mainCount, reserveCount = 0, 0
+    for _, m in ipairs(s.roster) do
+        if m.reserve == true then
+            reserveCount = reserveCount + 1
+        else
+            mainCount = mainCount + 1
+        end
+    end
+    return mainCount, reserveCount, mainCount + reserveCount
+end
+
+function Statics:IsReserveMember(staticId, charName)
+    local s = self:GetStatic(staticId)
+    if not s or type(charName) ~= 'string' then return false end
+    for _, m in ipairs(s.roster or {}) do
+        if m.name == charName then return m.reserve == true end
+    end
+    return false
+end
+
+function Statics:SetRosterMemberReserve(staticId, memberName, inReserve)
+    if not ensureStorage() or not identity then return false, 'unavailable' end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return false, 'forbidden' end
+    if type(memberName) ~= 'string' or memberName == '' then return false, 'invalid' end
+    local target = nil
+    for _, m in ipairs(s.roster or {}) do
+        if m.name == memberName then
+            target = m
+            break
+        end
+    end
+    if not target then return false, 'not_found' end
+    local wantReserve = (inReserve == true)
+    local wasReserve = (target.reserve == true)
+    if wasReserve == wantReserve then return true end
+    if not wantReserve then
+        local mainCount = self:GetRosterCounts(s)
+        if mainCount >= (tonumber(s.size) or 20) then
+            return false, 'main_full'
+        end
+    end
+    target.reserve = wantReserve and true or nil
+    if type(s.needs) ~= 'table' then
+        s.needs = { T = 0, H = 0, D = 0 }
+    end
+    local role = target.role
+    if VALID_ROLES[role] then
+        if wantReserve then
+            local size = tonumber(s.size) or 20
+            local otherSum = 0
+            for _, k in ipairs({ 'T', 'H', 'D' }) do
+                if k ~= role then otherSum = otherSum + (tonumber(s.needs[k]) or 0) end
+            end
+            local maxForThis = math.max(0, size - otherSum)
+            s.needs[role] = math.min(maxForThis, (tonumber(s.needs[role]) or 0) + 1)
+        else
+            s.needs[role] = math.max(0, (tonumber(s.needs[role]) or 0) - 1)
+        end
+    end
+    s.rev = (s.rev or 1) + 1
+    s.updatedAt = nowTime()
+    local payload = encodeStatic(s)
+    if payload and comm and comm.ready then
+        comm:SendProtocol('STUPD', payload)
+    end
+    fireChanged()
+    return true
 end
 
 function Statics:SaveStatic(data)
@@ -1045,16 +1238,19 @@ function Statics:DecideApplication(appId, decision)
     decisions[app.id]={sentBy=app.sentBy,staticId=app.staticId,applicant=app.applicant,status=decision,updatedAt=now}
 
     if decision == 'accepted' then
+        local mainCount = self:GetRosterCounts(s)
+        local isReserve = (app.attendance == 'reserve') or (mainCount >= (tonumber(s.size) or 20))
         local addedToRoster = false
         if not self:IsInRoster(s.id, app.applicant) and #s.roster < MAX_ROSTER then
             s.roster[#s.roster + 1] = {
                 name = app.applicant,
                 classFile = app.classFile,
                 role = app.role,
+                reserve = isReserve and true or nil,
             }
             addedToRoster = true
         end
-        if addedToRoster and (s.needs[app.role] or 0) > 0 then
+        if addedToRoster and not isReserve and (s.needs[app.role] or 0) > 0 then
             s.needs[app.role] = s.needs[app.role] - 1
         end
         s.rev = (s.rev or 1) + 1
@@ -1095,10 +1291,11 @@ function Statics:AnnounceStatic(staticId)
     if not s.open then return false, 'closed' end
     if self:GetAnnounceCooldownRemaining(staticId) > 0 then return false, 'cooldown' end
 
+    local mainCount = self:GetRosterCounts(s)
     local daysText = table.concat(s.days, '/')
     local totalNeed = (s.needs.T or 0) + (s.needs.H or 0) + (s.needs.D or 0)
     local slotsText
-    if #s.roster >= s.size or totalNeed == 0 then
+    if mainCount >= s.size or totalNeed == 0 then
         slotsText = T('набір у резерв')
     else
         local parts = {}
@@ -1152,7 +1349,7 @@ end
 local function isInStaticRoster(s, name)
     if not s or type(s.roster) ~= 'table' or type(name) ~= 'string' or name == '' then return false end
     for _, m in ipairs(s.roster) do
-        if m.name == name then return true end
+        if m.name == name then return m.reserve ~= true end
     end
     return false
 end
@@ -1170,7 +1367,7 @@ function Statics:HasInvitableMembers(staticId)
     local s = storage.items[staticId]
     if not s or s.rl ~= identity or type(s.roster) ~= 'table' then return false end
     for _, m in ipairs(s.roster) do
-        if m.name and m.name ~= identity and isMemberOnline(m.name) and not alreadyGrouped(m.name) then
+        if m.reserve ~= true and m.name and m.name ~= identity and isMemberOnline(m.name) and not alreadyGrouped(m.name) then
             return true
         end
     end
@@ -1185,7 +1382,7 @@ function Statics:GetInvitableMembers(staticId)
     local seen = {}
     for _, m in ipairs(s.roster) do
         local name = m.name
-        if name and not seen[name] and name ~= identity and isMemberOnline(name) and not alreadyGrouped(name) then
+        if m.reserve ~= true and name and not seen[name] and name ~= identity and isMemberOnline(name) and not alreadyGrouped(name) then
             seen[name] = true
             out[#out + 1] = name
         end

@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У `0.5.14-alpha.1` приймач `OKP^GATE^` активний пасивно (`GATE_RECEIVER_ENABLED = true`, `COMPATIBILITY_GATE_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`), не розсилає `OKP^GATE^` і не блокує інтерфейс.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.15` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.15'`; UI Gate блокує сторінки `UIHub` для клієнтів, що локально застосовують цю політику. Окремий статичний ingress guard працює з ефективним порогом `0.5.15` через `USE_GLOBAL_GATE_FLOOR = true`. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
 
 ### Ідентичність — найризикованіше місце
 
@@ -310,10 +310,10 @@ for test in tests/test_*.py; do python "$test" || exit 1; done
 | Воркфлоу | Тригер | Що робить |
 |---|---|---|
 | `validate-pr.yml` | PR + push у `main`/`alpha` | Python 3.12, `lupa==2.8`, перевірка існування файлів з TOC через `awk`, потім цикл по `tests/test_*.py` |
-| `package-alpha.yml` | push у `alpha` + manual | Збирає ZIP з TOC-файлів + `Media/OldKrakenKraken.tga`, `OldKrakenEmblem.tga`, `RoleSlot.tga`, `StatusOnline.tga`, `StatusOffline.tga` |
+| `package-alpha.yml` | лише manual (`workflow_dispatch`) | За запитом збирає інсталяційний ZIP для тих, кому потрібна alpha без Git; автоматично на push не запускається |
 | `package-release.yml` | релізний | Те саме для релізу |
 
-**Усі воркфлоу парсять TOC через `awk`** — файл, доданий у TOC і відсутній на диску, валить CI і пакування.
+**`validate-pr.yml` і packaging-воркфлоу парсять TOC через `awk`** — файл, доданий у TOC і відсутній на диску, валить CI або пакування. Alpha ZIP не є частиною звичайного циклу інтеграції: власник оновлює локальну копію `alpha` через Git і розгортає її локальним deploy-скриптом. Ручне пакування залишається доступним для зовнішніх тестувальників або передачі ZIP без Git.
 
 ---
 

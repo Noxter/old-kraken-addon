@@ -146,6 +146,7 @@ def test_guild_statics_ui_fixes():
         function methods:SetWidth(w) self.width = w end
         function methods:SetHeight(h) self.height = h end
         function methods:SetPoint(...) self.points[#self.points + 1] = {...} end
+        function methods:SetParent(p) self.parent = p end
         function methods:ClearAllPoints() self.points = {} end
         function methods:SetText(v) self.text = v end
         function methods:GetText() return self.text or '' end
@@ -258,6 +259,7 @@ def test_guild_statics_ui_fixes():
             },
             GuildStatics = {
                 GetPlayerIdentity = function() return 'Noxter' end,
+                GetPreferredRole = function() return 'T' end,
                 IsPlayerOnline = function() return true end,
                 ListStatics = function()
                     return {{
@@ -359,6 +361,7 @@ def test_guild_statics_ui_followups():
         function methods:SetWidth(w) self.width = w end
         function methods:SetHeight(h) self.height = h end
         function methods:SetPoint(...) self.points[#self.points + 1] = {...} end
+        function methods:SetParent(p) self.parent = p end
         function methods:ClearAllPoints() self.points = {} end
         function methods:SetText(v) self.text = v end
         function methods:GetText() return self.text or '' end
@@ -474,6 +477,7 @@ def test_guild_statics_ui_followups():
             },
             GuildStatics = {
                 GetPlayerIdentity = function() return 'Noxter' end,
+                GetPreferredRole = function() return 'T' end,
                 IsPlayerOnline = function() return true end,
                 ListStatics = function() return { savedStatic } end,
                 GetStatic = function(_, id) return id == 's1' and savedStatic or nil end,
@@ -775,10 +779,290 @@ def test_roster_search_clear_button():
     ''')
 
 
+def test_statics_reserve_role_needs_ui_r3():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(r'''
+        UIParent = {}
+        UISpecialFrames = {}
+        SlashCmdList = {}
+        StaticPopupDialogs = {}
+        RAID_CLASS_COLORS = {
+            WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
+            MAGE = { r = 0.25, g = 0.78, b = 0.92 },
+            PRIEST = { r = 1.0, g = 1.0, b = 1.0 },
+        }
+        C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+        function IsShiftKeyDown() return false end
+        function UnitName() return 'Noxter', nil end
+        function UnitClass() return 'Warrior', 'WARRIOR' end
+        function UnitLevel() return 60 end
+        function GetTime() return 1000 end
+        function GetServerTime() return 1700000000 end
+        function GetRealmName() return 'Forever' end
+        function GetGuildInfo() return 'Old Kraken' end
+        function IsInGuild() return true end
+        function GetNormalizedRealmName() return 'Forever' end
+        function GetCVar() return 'Forever' end
+        function UIDropDownMenu_SetWidth() end
+        function UIDropDownMenu_SetText() end
+        function UIDropDownMenu_Initialize() end
+        function UIDropDownMenu_CreateInfo() return {} end
+        function UIDropDownMenu_AddButton() end
+
+        local methods = {}
+        function methods:SetSize(w, h) self.width, self.height = w, h end
+        function methods:SetWidth(w) self.width = w end
+        function methods:SetHeight(h) self.height = h end
+        function methods:SetPoint(...) self.points[#self.points + 1] = {...} end
+        function methods:SetParent(p)
+            if self.parent and self.parent.children then
+                for i = #self.parent.children, 1, -1 do
+                    if self.parent.children[i] == self then
+                        table.remove(self.parent.children, i)
+                        break
+                    end
+                end
+            end
+            self.parent = p
+        end
+        function methods:ClearAllPoints() self.points = {} end
+        function methods:SetText(v) self.text = v end
+        function methods:GetText() return self.text or '' end
+        function methods:SetEnabled(v) self.enabled = v end
+        function methods:Enable() self.enabled = true end
+        function methods:Disable() self.enabled = false end
+        function methods:SetScript(ev, fn) self.scripts[ev] = fn end
+        function methods:GetScript(ev) return self.scripts[ev] end
+        function methods:Show() self.shown = true end
+        function methods:Hide() self.shown = false end
+        function methods:IsShown() return self.shown ~= false end
+        function methods:SetScrollChild(ch) self.scrollChild = ch end
+        function methods:GetFontString() return self.fontString end
+        function methods:GetStringHeight() return 20 end
+        function methods:CreateTexture()
+            local t = CreateFrame('Texture', nil, self)
+            return t
+        end
+        function methods:CreateFontString()
+            local fs = CreateFrame('FontString', nil, self)
+            self.fontStrings[#self.fontStrings + 1] = fs
+            return fs
+        end
+        local meta = { __index = function(_, key)
+            return methods[key] or function() end
+        end }
+        function CreateFrame(kind, name, parent, template)
+            local f = setmetatable({
+                _kind = kind, _name = name, _template = template, parent = parent,
+                children = {}, fontStrings = {}, points = {}, scripts = {},
+                shown = true, enabled = true,
+            }, meta)
+            if kind == 'Button' then
+                f.fontString = f:CreateFontString()
+            end
+            if parent and parent.children then
+                parent.children[#parent.children + 1] = f
+            end
+            if name then _G[name] = f end
+            return f
+        end
+
+        local pages = {}
+        local listeners = {}
+        local savedStatic = {
+            id = 's1', name = 'Alpha Raid', rl = 'Noxter', size = 20, style = 'progress',
+            days = {'Ср', 'Чт'}, timeStart = '20:00', timeEnd = '23:00', loot = 'MS > OS',
+            open = true, needs = { T = 1, H = 2, D = 3 }, desc = 'Test desc',
+            roster = {
+                { name = 'Noxter', classFile = 'WARRIOR', role = 'T' },
+                { name = 'Healer1', classFile = 'PRIEST', role = 'H' },
+            },
+        }
+        OldKraken = {
+            name = 'OldKraken',
+            version = '0.5.15-alpha.1',
+            DB = { settings = { staticsPreferredRole = 'T' } },
+            On = function(_, ev, fn)
+                listeners[ev] = listeners[ev] or {}
+                listeners[ev][#listeners[ev] + 1] = fn
+            end,
+            Fire = function(_, ev, ...)
+                for _, fn in ipairs(listeners[ev] or {}) do fn(...) end
+            end,
+            UIHub = {
+                RegisterPage = function(_, key, _, _, fn) pages[key] = fn end,
+            },
+            GroupFinder = {
+                PreferredRole = function() return 'tank' end,
+            },
+            UIStyle = {
+                Colors = {
+                    bg = {0,0,0}, panel = {0,0,0}, panelEdge = {0,0,0}, text = {1,1,1},
+                    mutedText = {0.5,0.5,0.5}, brandGold = {0.88,0.69,0.32},
+                    primaryBtn = {0.2,0.3,0.5}, primaryButton = {0.2,0.3,0.5},
+                    primaryButtonEdge = {0.33,0.47,0.76,1},
+                    dangerButton = {0.38,0.12,0.13,1}, dangerButtonEdge = {0.82,0.32,0.30,1},
+                    selEdge = {0.4,0.5,0.9},
+                    online = {0.2,0.8,0.2}, offline = {0.5,0.5,0.5},
+                    danger = {0.8,0.2,0.2}, border = {0.2,0.25,0.35},
+                },
+                Panel = function() end,
+                StyleScrollBar = function() end,
+                Input = function() end,
+                MakeRoleIcon = function(parent, _, w, h)
+                    local tex = parent:CreateTexture()
+                    tex:SetSize(w, h)
+                    return tex
+                end,
+                PanelFrame = function(parent) return CreateFrame('Frame', nil, parent) end,
+                Button = function() end,
+            },
+            GuildStatics = {
+                GetPlayerIdentity = function() return 'Noxter' end,
+                GetPreferredRole = function() return 'T' end,
+                IsPlayerOnline = function() return true end,
+                ListStatics = function() return { savedStatic } end,
+                GetStatic = function(_, id) return id == 's1' and savedStatic or nil end,
+                GetMyApplications = function() return {} end,
+                GetPendingInboxCount = function() return 0 end,
+                GetInboxForStatic = function() return {} end,
+                GetAnnounceCooldownRemaining = function() return 0 end,
+                IsInRoster = function(_, _, name) return name == 'Noxter' or name == 'Healer1' end,
+                GetMyAppFor = function() return nil end,
+                TrimUtf8 = function(_, s) return s end,
+                BuildArmoryUrl = function(_, n) return 'https://example.com/' .. tostring(n) end,
+                RequestSync = function() end,
+                SetRosterMemberReserve = function(_, id, memberName, inReserve)
+                    if id ~= 's1' then return false end
+                    for _, m in ipairs(savedStatic.roster) do
+                        if m.name == memberName then
+                            local want = (inReserve == true)
+                            local was = (m.reserve == true)
+                            if was == want then return true end
+                            m.reserve = want and true or nil
+                            if want then
+                                savedStatic.needs[m.role] = savedStatic.needs[m.role] + 1
+                            else
+                                savedStatic.needs[m.role] = math.max(0, savedStatic.needs[m.role] - 1)
+                            end
+                            OldKraken:Fire('GUILD_STATICS_CHANGED')
+                            return true
+                        end
+                    end
+                    return false
+                end,
+                SaveStatic = function(_, draft)
+                    _G._LAST_SAVED = draft
+                    return savedStatic
+                end,
+            },
+        }
+        _G.GetPages = function() return pages end
+    ''')
+    lua.execute((ROOT / 'GuildStaticsUI.lua').read_text(encoding='utf-8'))
+    lua.execute(r'''
+        local function walk(f, fn)
+            if fn(f) then return f end
+            for _, ch in ipairs(f.children or {}) do
+                local res = walk(ch, fn)
+                if res then return res end
+            end
+        end
+        local function findAll(f, pred, out)
+            out = out or {}
+            if pred(f) then out[#out + 1] = f end
+            for _, ch in ipairs(f.children or {}) do
+                findAll(ch, pred, out)
+            end
+            return out
+        end
+        local function findButtonByText(f, text)
+            return walk(f, function(n) return n._kind == 'Button' and n.text == text end)
+        end
+        local function readNeeds(scrollChild)
+            local plusBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == '+' end)
+            assert(#plusBtns == 3, 'Expected 3 role stepper pairs')
+            local vals = {}
+            for i = 1, 3 do
+                vals[i] = tonumber(plusBtns[i].parent.fontStrings[2].text)
+            end
+            return vals[1], vals[2], vals[3]
+        end
+
+        local pageFrame = GetPages()['statics'](CreateFrame('Frame'))
+        local scrollChild = OldKrakenStaticsScroll.scrollChild
+
+        -- 1. New-static draft UI path: RL starts in main with role T -> needs = 0/2/5
+        local newBtn = findButtonByText(pageFrame, '+ Новий статик')
+        assert(newBtn)
+        newBtn.scripts.OnClick(newBtn)
+        local t, h, d = readNeeds(scrollChild)
+        assert(t == 0 and h == 2 and d == 5, 'Expected initial draft needs 0/2/5')
+
+        -- Toggle RL main -> reserve: needs.T increments to 1
+        local toRes = findButtonByText(scrollChild, 'В резерв')
+        assert(toRes)
+        toRes.scripts.OnClick(toRes)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 1 and h == 2 and d == 5, 'Expected 1/2/5 after draft main->reserve, got ' .. t .. '/' .. h .. '/' .. d)
+
+        -- Toggle RL reserve -> main: needs.T decrements back to 0
+        local toMain = findButtonByText(scrollChild, 'В основу')
+        assert(toMain)
+        toMain.scripts.OnClick(toMain)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 0 and h == 2 and d == 5, 'Expected 0/2/5 after draft reserve->main, got ' .. t .. '/' .. h .. '/' .. d)
+
+        -- Repeated toggle back to reserve, then decrement T stepper to 0 while in reserve,
+        -- then move back to main -> zero-floor must keep T == 0
+        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes.scripts.OnClick(toRes)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 1)
+        local minusBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == '-' end)
+        minusBtns[1].scripts.OnClick(minusBtns[1])
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 0)
+        toMain = findButtonByText(scrollChild, 'В основу')
+        toMain.scripts.OnClick(toMain)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 0 and h == 2 and d == 5, 'Zero floor in draft UI failed: ' .. t)
+
+        -- Save draft and verify persisted draft.needs matches
+        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes.scripts.OnClick(toRes)
+        local saveBtn = findButtonByText(scrollChild, 'Створити й опублікувати')
+        saveBtn.scripts.OnClick(saveBtn)
+        assert(_G._LAST_SAVED.needs.T == 1 and _G._LAST_SAVED.needs.H == 2 and _G._LAST_SAVED.needs.D == 5)
+
+        -- 2. Existing-static edit UI path: no double adjustment when GUILD_STATICS_CHANGED + refreshUI run
+        local editBtn = findButtonByText(scrollChild, 'Керувати')
+        assert(editBtn, 'Expected Керувати button on browse card')
+        editBtn.scripts.OnClick(editBtn)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 1 and h == 2 and d == 3, 'Expected existing static needs 1/2/3')
+
+        local resBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == 'В резерв' end)
+        assert(#resBtns == 2)
+        -- Click В резерв on first member (Noxter, T): must increment T by exactly 1 (to 2), not 2
+        resBtns[1].scripts.OnClick(resBtns[1])
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 2 and h == 2 and d == 3, 'Expected 2/2/3 (no double adjust), got ' .. t .. '/' .. h .. '/' .. d)
+
+        -- Click В основу on Noxter: must decrement T by exactly 1 (to 1), not 2
+        local mainBtn = findButtonByText(scrollChild, 'В основу')
+        assert(mainBtn)
+        mainBtn.scripts.OnClick(mainBtn)
+        t, h, d = readNeeds(scrollChild)
+        assert(t == 1 and h == 2 and d == 3, 'Expected 1/2/3 (no double adjust), got ' .. t .. '/' .. h .. '/' .. d)
+    ''')
+
+
 if __name__ == '__main__':
     test_icon_gear_tga()
     test_uihub_settings_gear_icon()
     test_guild_statics_ui_fixes()
     test_guild_statics_ui_followups()
     test_roster_search_clear_button()
+    test_statics_reserve_role_needs_ui_r3()
     print('Live QA UI fixes tests passed')

@@ -78,6 +78,15 @@ def make_env(player_name='Noxter', server_time=1700000000, enable_timers=False):
     for fname in ('Database.lua', 'Locale.lua', 'Communication.lua', 'GroupFinder.lua', 'GroupFinderChat.lua', 'GuildStatics.lua'):
         lua.execute((ROOT / fname).read_text(encoding='utf-8'))
     lua.execute('''
+        -- Unit tests isolate the dormant/active policies explicitly; release defaults
+        -- are verified by test_release_policy_configuration_and_effective_floor.
+        OldKraken.Communication.COMPATIBILITY_GATE_ENABLED = false
+        OldKraken.Communication.GATE_RECEIVER_ENABLED = true
+        OldKraken.Communication.GATE_PUBLISHER_ENABLED = false
+        OldKraken.Communication.MIN_SUPPORTED_VERSION = nil
+        OldKraken.GuildStatics.PROTOCOL_ENFORCEMENT_ENABLED = false
+        OldKraken.GuildStatics.MIN_PROTOCOL_VERSION = nil
+        OldKraken.GuildStatics.USE_GLOBAL_GATE_FLOOR = false
         OldKraken.Database.Initialize()
         OldKraken.Communication.ready = true
         OldKraken.Communication.presenceGuild = 'Old Kraken'

@@ -84,6 +84,18 @@ local function colorWrap(text, col)
     return '|c' .. hex .. tostring(text or '') .. '|r'
 end
 
+local function getRosterCounts(s)
+    if Statics and type(Statics.GetRosterCounts) == 'function' then
+        return Statics:GetRosterCounts(s)
+    end
+    local roster = type(s) == 'table' and type(s.roster) == 'table' and s.roster or {}
+    local mainCount, reserveCount = 0, 0
+    for _, m in ipairs(roster) do
+        if m.reserve == true then reserveCount = reserveCount + 1 else mainCount = mainCount + 1 end
+    end
+    return mainCount, reserveCount, mainCount + reserveCount
+end
+
 local function makeLabel(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
     if UIStyle.Font then UIStyle.Font(fs, size or 13, bold) end
@@ -394,8 +406,13 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local rlOnline = (previewMode and not (opts and opts.compact)) or Statics:IsPlayerOnline(s.rl)
     dot:SetTexture(rlOnline and ONLINE_TEX or OFFLINE_TEX)
 
-    local filled = #(s.roster or {})
+    local mainCount, reserveCount = getRosterCounts(s)
+    local filled = mainCount
     local size = tonumber(s.size) or 20
+    local rosterSummary = string.format('%d / %d', filled, size)
+    if reserveCount > 0 then
+        rosterSummary = rosterSummary .. ' ' .. colorWrap(string.format('(+%d)', reserveCount), c.brandGold)
+    end
     local rlText = makeLabel(card, 12, false, c.mutedText)
     rlText:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
     rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size) .. (s.relayed and (' · ' .. T('неперевірена копія')) or ''))
@@ -410,7 +427,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local metaRows = {
         { T('Розклад:'), schedValText },
         { T('Лут:'), s.loot or 'MS > OS' },
-        { T('Склад:'), string.format('%d / %d', filled, size) },
+        { T('Склад:'), rosterSummary },
     }
     for idx, mr in ipairs(metaRows) do
         local ry = -8 - (idx - 1) * 18
@@ -802,7 +819,9 @@ local function renderAuthor()
     local rosterCntRef
     local function updateRosterHeader()
         if rosterCntRef then
-            rosterCntRef:SetText(string.format('%d / %d', #draft.roster, tonumber(draft.size) or 20))
+            local mainCount, reserveCount = getRosterCounts(draft)
+            local sz = tonumber(draft.size) or 20
+            rosterCntRef:SetText(reserveCount > 0 and string.format('%d / %d (+%d)', mainCount, sz, reserveCount) or string.format('%d / %d', mainCount, sz))
         end
     end
 
@@ -879,7 +898,8 @@ local function renderAuthor()
     local function updateNeedsLabel()
         if not needsLbl then return end
         local sz = tonumber(draft.size) or 20
-        if #(draft.roster or {}) >= sz then
+        local mainCount = getRosterCounts(draft)
+        if mainCount >= sz then
             needsLbl:SetText(T('Потреба в ролях (резерв)'))
         else
             needsLbl:SetText(T('Потреба в ролях (Т / Х / Д)'))
@@ -1505,9 +1525,10 @@ local function renderAuthor()
                         Statics:RemoveRosterMember(editing.id, m.name)
                         refreshUI()
                     else
+                        local wasReserve = m.reserve == true
                         local removedRole = m.role
                         table.remove(draft.roster, idx)
-                        if removedRole and draft.needs[removedRole] ~= nil then
+                        if not wasReserve and removedRole and draft.needs[removedRole] ~= nil then
                             local otherSum = 0
                             for _, k in ipairs({ 'T', 'H', 'D' }) do
                                 if k ~= removedRole then otherSum = otherSum + (tonumber(draft.needs[k]) or 0) end
@@ -1525,11 +1546,54 @@ local function renderAuthor()
                 local armBtn = makeArmoryButton(mCard, m.name)
                 armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
 
-                local rightAnchor = armBtn
+                local resBtn = makeButton(mCard, m.reserve == true and 'primary' or nil)
+                resBtn:SetSize(74, 20)
+                resBtn:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                resBtn:SetText(m.reserve == true and T('В основу') or T('В резерв'))
+                if m.reserve == true and not editing then
+                    local mainCount = getRosterCounts(draft)
+                    setBtnEnabled(resBtn, mainCount < (tonumber(draft.size) or 20))
+                elseif m.reserve == true and editing then
+                    local mainCount = getRosterCounts(draft)
+                    setBtnEnabled(resBtn, mainCount < (tonumber(draft.size) or 20))
+                end
+                resBtn:SetScript('OnClick', function()
+                    if editing then
+                        if Statics:SetRosterMemberReserve(editing.id, m.name, m.reserve ~= true) then
+                            refreshUI()
+                        end
+                    else
+                        if m.reserve == true then
+                            local mainCount = getRosterCounts(draft)
+                            if mainCount >= (tonumber(draft.size) or 20) then return end
+                            m.reserve = nil
+                            if m.role and draft.needs[m.role] ~= nil then
+                                draft.needs[m.role] = math.max(0, (tonumber(draft.needs[m.role]) or 0) - 1)
+                                if roleSyncers[m.role] then roleSyncers[m.role]() end
+                            end
+                        else
+                            m.reserve = true
+                            if m.role and draft.needs[m.role] ~= nil then
+                                local otherSum = 0
+                                for _, k in ipairs({ 'T', 'H', 'D' }) do
+                                    if k ~= m.role then otherSum = otherSum + (tonumber(draft.needs[k]) or 0) end
+                                end
+                                local maxForThis = math.max(0, maxNeedsBudget() - otherSum)
+                                draft.needs[m.role] = math.min(maxForThis, (tonumber(draft.needs[m.role]) or 0) + 1)
+                                if roleSyncers[m.role] then roleSyncers[m.role]() end
+                            end
+                        end
+                        updateNeedsLabel()
+                        rebuildRosterCards()
+                        refreshPreview()
+                    end
+                end)
+
+                local rightAnchor = resBtn
                 if m.name ~= me then
                     local wBtn = makeButton(mCard, nil)
                     wBtn:SetSize(68, 20)
-                    wBtn:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
+                    wBtn:SetPoint('RIGHT', resBtn, 'LEFT', -4, 0)
                     wBtn:SetText(T('Шепнути'))
                     setBtnEnabled(wBtn, Statics:IsPlayerOnline(m.name))
                     wBtn:SetScript('OnClick', function()
@@ -1540,7 +1604,8 @@ local function renderAuthor()
 
                 local dot = attachOnlineDot(mCard, m.name, 10)
                 local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
-                local lineText = string.format('%s · %s', coloredName(m.name, m.classFile), roleColored)
+                local resTag = m.reserve == true and (' · ' .. colorWrap(T('Резерв'), c.brandGold)) or ''
+                local lineText = string.format('%s · %s%s', coloredName(m.name, m.classFile), roleColored, resTag)
                 if m.name == me then
                     local roleBtn = CreateFrame('Button', nil, mCard)
                     roleBtn:SetPoint('TOPLEFT', dot, 'RIGHT', 6, 10)
@@ -1564,13 +1629,15 @@ local function renderAuthor()
                         local oldRole = m.role or 'D'
                         local newRole = NEXT_ROLE[oldRole] or 'T'
                         m.role = newRole
-                        if draft.needs[oldRole] ~= nil then
-                            draft.needs[oldRole] = (tonumber(draft.needs[oldRole]) or 0) + 1
+                        if m.reserve ~= true then
+                            if draft.needs[oldRole] ~= nil then
+                                draft.needs[oldRole] = (tonumber(draft.needs[oldRole]) or 0) + 1
+                            end
+                            if draft.needs[newRole] ~= nil then
+                                draft.needs[newRole] = math.max(0, (tonumber(draft.needs[newRole]) or 0) - 1)
+                            end
+                            clampNeedsToSize()
                         end
-                        if draft.needs[newRole] ~= nil then
-                            draft.needs[newRole] = math.max(0, (tonumber(draft.needs[newRole]) or 0) - 1)
-                        end
-                        clampNeedsToSize()
                         markDirty()
                         rebuildRosterCards()
                     end)
@@ -1603,13 +1670,14 @@ local function renderDetails()
     local leftCard, leftCardH = createStaticCard(scrollChild, s, 0, -8, function() end, true, { compact = true })
     track(leftCard)
     local leftY = -8 - (leftCardH or CARD_H) - 14
-    local filled = #(s.roster or {})
+    local mainCount, reserveCount, totalCount = getRosterCounts(s)
+    local filled = mainCount
     local rosterHdr = track(makeLabel(scrollChild, 14, true, c.brandGold))
     rosterHdr:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
-    rosterHdr:SetText(string.format(T('Склад (%d/%d)'), filled, s.size))
+    rosterHdr:SetText(reserveCount > 0 and string.format(T('Склад (%d/%d · резерв: %d)'), mainCount, s.size, reserveCount) or string.format(T('Склад (%d/%d)'), mainCount, s.size))
     leftY = leftY - 24
 
-    if filled == 0 then
+    if totalCount == 0 then
         local emptyRoster = track(CreateFrame('Frame', nil, scrollChild))
         emptyRoster:SetSize(CARD_W, 56)
         emptyRoster:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
@@ -1629,7 +1697,8 @@ local function renderDetails()
             local dot = attachOnlineDot(row, m.name, 10)
             local lbl = makeLabel(row, 12, true, c.text)
             lbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
-            lbl:SetText(string.format('%s · %s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД')))
+            local resSuffix = m.reserve == true and (' · ' .. colorWrap(T('Резерв'), c.brandGold)) or ''
+            lbl:SetText(string.format('%s · %s%s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД'), resSuffix))
 
             local armBtn = makeArmoryButton(row, m.name)
             armBtn:SetPoint('RIGHT', row, 'RIGHT', -8, 0)

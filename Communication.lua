@@ -52,7 +52,8 @@ local function EnsurePresenceGuild(self)
         self.rosterPresence, self.rosterVersions, self.rosterSpecs = {}, {}, {}
         seenSenders = {}
         self.presenceGuild = guild
-        self.lastPresenceQuery, self.lastSpecReply, self.lastBroadcastSpecID, self.lastBroadcastSpecPayload = nil, nil, nil, nil
+        self.lastPresenceQuery, self.lastPresenceReply, self.lastSpecReply, self.lastBroadcastSpecID, self.lastBroadcastSpecPayload = nil, nil, nil, nil, nil
+        self.lastGatePublish = nil
         self.pendingSpecBroadcast, self.pendingSpecForce = false, false
     end
 end
@@ -765,10 +766,12 @@ function Communication:CompareVersions(left, right)
     return 0
 end
 Communication.UPDATE_URL = 'https://www.curseforge.com/wow/addons/old-kraken'
-Communication.COMPATIBILITY_GATE_ENABLED = false
+Communication.COMPATIBILITY_GATE_ENABLED = true
 Communication.GATE_RECEIVER_ENABLED = true
-Communication.MIN_SUPPORTED_VERSION = nil
+Communication.GATE_PUBLISHER_ENABLED = true
+Communication.MIN_SUPPORTED_VERSION = '0.5.15'
 local GATE_POLICY_TTL = 14 * 86400
+local GATE_PUBLISH_COOLDOWN = 60
 
 local function ResolveRealmScope()
     if OldKraken.Database and type(OldKraken.Database.GetRealmScope) == 'function' then
@@ -932,6 +935,45 @@ function Communication:GetCompatibilityGateState()
         localVersion = localVersion,
         minVersion = minVersion,
     }
+end
+local function IsLocalGateAuthorAuthorized()
+    local fullKey, shortKey = PresenceKey(FullPlayerName()), PresenceKey(PlayerName())
+    if fullKey == '' and shortKey == '' then return false end
+    local numMembers = GetNumGuildMembers and GetNumGuildMembers() or 0
+    if numMembers <= 0 or type(GetGuildRosterInfo) ~= 'function' then return false end
+    for i = 1, numMembers do
+        local name, _, rankIndex = GetGuildRosterInfo(i)
+        local key = PresenceKey(name)
+        if key ~= '' and (key == fullKey or key == shortKey) then
+            return type(rankIndex) == 'number' and rankIndex <= 1
+        end
+    end
+    return false
+end
+function Communication:PublishCompatibilityGate(force)
+    if self.GATE_PUBLISHER_ENABLED ~= true or self.COMPATIBILITY_GATE_ENABLED ~= true then return false end
+    if not self.ready or not IsInGuild or not IsInGuild() then return false end
+    EnsurePresenceGuild(self)
+    if self.presenceGuild == '' then return false end
+    local minVersion = self.MIN_SUPPORTED_VERSION
+    if type(minVersion) ~= 'string' or not self:IsStableVersion(minVersion) then return false end
+    local localVersion = self:GetLocalVersion()
+    if not self:IsStableVersion(localVersion) then return false end
+    if self:CompareVersions(minVersion, localVersion) == 1 then return false end
+    if not IsLocalGateAuthorAuthorized() then return false end
+    local now = GetTime and GetTime() or 0
+    if not force and self.lastGatePublish and (now - self.lastGatePublish) < GATE_PUBLISH_COOLDOWN then
+        return false
+    end
+    if not self.lastPresenceReply or (now - self.lastPresenceReply) >= 10 then
+        if not self:QueueMessage('OKP^HERE^' .. localVersion) then return false end
+        self.lastPresenceReply = now
+    end
+    if self:QueueMessage('OKP^GATE^' .. localVersion .. '^' .. minVersion) then
+        self.lastGatePublish = now
+        return true
+    end
+    return false
 end
 function Communication:IsStableVersion(version)
     local parts = VersionParts(version)
@@ -1416,6 +1458,7 @@ local function receiveAddonMessage(self, message, sender)
         if not self.lastPresenceReply or now - self.lastPresenceReply >= 10 then
             if self:QueueMessage('OKP^HERE^' .. self:GetLocalVersion()) then self.lastPresenceReply = now end
         end
+        self:PublishCompatibilityGate(false)
         return
     elseif message == 'OKP^HERE' then
         recordTraffic(self, rxKind, 'rxLogical', 1)
@@ -1773,6 +1816,7 @@ local function handleCommFrameEvent(event, ...)
             Print(T("Префікс OLDKRKN зареєстровано."))
             Communication:RequestRosterPresence()
             Communication:SendLocalSpec(true)
+            Communication:PublishCompatibilityGate(false)
         else
             Print(T("Не вдалося зареєструвати префікс OLDKRKN: ") .. tostring(registered))
         end
@@ -1801,6 +1845,7 @@ local function handleCommFrameEvent(event, ...)
         Communication:CheckVersionNotification()
     elseif event == 'GUILD_ROSTER_UPDATE' then
         Communication:ScheduleRosterPresencePrune()
+        Communication:PublishCompatibilityGate(false)
     elseif event == 'CHAT_MSG_SYSTEM' then
         Communication:OnSystemMessage(...)
     end
