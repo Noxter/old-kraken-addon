@@ -174,7 +174,7 @@ def inject_protocol(dst_lua, kind, payload_lua_expr, sender, channel='GUILD'):
 
 def test_release_policy_configuration_and_effective_floor():
     toc = (ROOT / 'OldKraken.toc').read_text(encoding='utf-8')
-    match = re.search(r'^## Version:\\s*(\\S+)\\s*$', toc, flags=re.MULTILINE)
+    match = re.search(r'^## Version:\s*(\S+)\s*$', toc, flags=re.MULTILINE)
     assert match, 'OldKraken.toc must declare a version'
     version = match.group(1)
     lua = make_env(
