@@ -53,6 +53,7 @@ local function EnsurePresenceGuild(self)
         seenSenders = {}
         self.presenceGuild = guild
         self.lastPresenceQuery, self.lastSpecReply, self.lastBroadcastSpecID, self.lastBroadcastSpecPayload = nil, nil, nil, nil
+        self.lastGatePublish = nil
         self.pendingSpecBroadcast, self.pendingSpecForce = false, false
     end
 end
@@ -952,6 +953,7 @@ end
 function Communication:PublishCompatibilityGate(force)
     if self.GATE_PUBLISHER_ENABLED ~= true or self.COMPATIBILITY_GATE_ENABLED ~= true then return false end
     if not self.ready or not IsInGuild or not IsInGuild() then return false end
+    EnsurePresenceGuild(self)
     local minVersion = self.MIN_SUPPORTED_VERSION
     if type(minVersion) ~= 'string' or not self:IsStableVersion(minVersion) then return false end
     local localVersion = self:GetLocalVersion()
@@ -1809,6 +1811,7 @@ local function handleCommFrameEvent(event, ...)
             Print(T("Префікс OLDKRKN зареєстровано."))
             Communication:RequestRosterPresence()
             Communication:SendLocalSpec(true)
+            Communication:PublishCompatibilityGate(false)
         else
             Print(T("Не вдалося зареєструвати префікс OLDKRKN: ") .. tostring(registered))
         end
@@ -1837,6 +1840,7 @@ local function handleCommFrameEvent(event, ...)
         Communication:CheckVersionNotification()
     elseif event == 'GUILD_ROSTER_UPDATE' then
         Communication:ScheduleRosterPresencePrune()
+        Communication:PublishCompatibilityGate(false)
     elseif event == 'CHAT_MSG_SYSTEM' then
         Communication:OnSystemMessage(...)
     end
