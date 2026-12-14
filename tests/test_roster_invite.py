@@ -54,6 +54,7 @@ row.cellHovers[1].scripts.OnEnter(row.cellHovers[1]); assert(tooltipText==nil)
 row.cells[1].IsTruncated=function() return true end
 row.cellHovers[1].scripts.OnEnter(row.cellHovers[1]); assert(tooltipText=='Online Member')
 row.cells[1].IsTruncated=function() return false end
+tooltipText=nil
 row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText==nil)
 row.cells[2].IsTruncated=function() return true end
 row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText=='Member')
