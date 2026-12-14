@@ -187,33 +187,33 @@ def test_release_policy_configuration_and_effective_floor():
     lua.execute('''
         local comm = OldKraken.Communication
         local S = OldKraken.GuildStatics
-        if _release_version == '0.5.15' then
+        if _release_version == '0.5.16' then
             assert(comm.COMPATIBILITY_GATE_ENABLED == true)
             assert(comm.GATE_RECEIVER_ENABLED == true)
             assert(comm.GATE_PUBLISHER_ENABLED == true)
-            assert(comm.MIN_SUPPORTED_VERSION == '0.5.15')
+            assert(comm.MIN_SUPPORTED_VERSION == '0.5.16')
             assert(S.PROTOCOL_ENFORCEMENT_ENABLED == true)
             assert(S.USE_GLOBAL_GATE_FLOOR == true)
             assert(S.MIN_PROTOCOL_VERSION == nil)
-            assert(S:GetEffectiveMinProtocolVersion() == '0.5.15',
+            assert(S:GetEffectiveMinProtocolVersion() == '0.5.16',
                 'Static protocol floor must inherit the exact UI Gate floor')
-            assert(comm:CompareVersions('0.5.15-alpha.1', '0.5.15') == -1,
+            assert(comm:CompareVersions('0.5.16-alpha.1', '0.5.16') == -1,
                 'A prerelease must remain below the stable floor')
 
             assert(comm:PublishCompatibilityGate(true) == true)
             local hereIndex, gateIndex
             for i, item in ipairs(comm.queue) do
-                if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
-                if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
+                if item.message == 'OKP^HERE^0.5.16' then hereIndex = i end
+                if item.message == 'OKP^GATE^0.5.16^0.5.16' then gateIndex = i end
             end
             assert(hereIndex and gateIndex and hereIndex < gateIndex,
                 'Stable publisher must queue presence before policy')
 
-            comm:RecordRosterPresence('Офіцер-Forever', '0.5.16')
-            assert(comm:RecordCompatibilityGate('Офіцер', '0.5.16', '0.5.16') == true)
-            assert(S:GetEffectiveMinProtocolVersion() == '0.5.16',
+            comm:RecordRosterPresence('Офіцер-Forever', '0.5.17')
+            assert(comm:RecordCompatibilityGate('Офіцер', '0.5.17', '0.5.17') == true)
+            assert(S:GetEffectiveMinProtocolVersion() == '0.5.17',
                 'Static ingress must follow a newer accepted global Gate floor')
-        elseif _release_version:match('^0.5.15%-alpha%.') then
+        elseif _release_version:match('^0.5.16%-alpha%.') then
             assert(comm.COMPATIBILITY_GATE_ENABLED == false)
             assert(comm.GATE_RECEIVER_ENABLED == true)
             assert(comm.GATE_PUBLISHER_ENABLED == false)

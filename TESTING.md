@@ -1,8 +1,8 @@
 # Перевірка Old Kraken — актуальна alpha та історичні регресійні сценарії
 
-Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71346)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Стабільний реліз `main` має версію `0.5.15` у `OldKraken.toc` (гілка `alpha` — `0.5.15-alpha.1`) і схему SavedVariables `v6`. Розділи з позначкою `0.5.12`–`0.5.14` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
+Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71346)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Кандидат релізу `0.5.16` використовує схему `SavedVariables` `v7` (`roster.observations`). Розділи з позначкою `0.5.12`–`0.5.15` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
 
-Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версія `0.5.15` (і `0.5.15-alpha.1`) використовує схему SavedVariables v6. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версія `0.5.16` використовує схему SavedVariables `v7`. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
 
 ## Зміна рангів учасників (`0.5.15`)
 
@@ -14,7 +14,7 @@
 
 - У вікні РЛа перевірити переведення учасників між основним складом і резервом із коректним перерахунком зайнятих місць та потреб у ролях.
 - За заповненого основного складу перевірити прийняття нової заявки одразу до резерву.
-- На стабільному `0.5.15` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.15'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.15-alpha.1`) ці production-прапорці лишаються вимкненими.
+- На релізі `0.5.16` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`).
 - Автоматизована перевірка: `python3 tests/test_statics_reserve_and_compat.py`.
 
 ## Вікно «Що нового» (`0.5.15`)
@@ -212,7 +212,7 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 84 тестові файли. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 95 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
 
 | Область | Що перевіряється автоматично |
 |---|---|
@@ -356,3 +356,10 @@ CI підтверджує поведінку тестової UI-моделі, �
 - Реальні рейдові сценарії, включно з фактичним складом рейду та довготривалим використанням розкладу.
 
 Не позначайте ці сценарії як перевірені без фактичного польового тесту. Автоматизовані тести, двоклієнтний Live QA та post-release field validation — окремі результати й мають звітуватися окремо.
+
+## Group Finder — UBRS picker та рівні власних персонажів (`0.5.16`)
+
+- У формі створення оголошення перевірити, що UBRS не відображається серед карток вибору активності. Не видаляти UBRS із `ActivityCatalog`: ID потрібен для розпізнавання наявних/legacy-оголошень.
+- Для popup-сповіщень перевірити діапазон UBRS `58–60` як для `raid`, так і для legacy `dungeon`: персонаж/власний алт у межах діапазону може отримати сповіщення; рівень поза діапазоном — ні.
+- Перевірити, що рівень власного персонажа береться до уваги разом із `GuildRosterAlts:GetOwnCharacters()`, поточний персонаж не рахується повторно як алт, а відсутній/некоректний `UnitLevel()` не дозволяє обійти фільтр через відповідного альта.
+- Автоматизовані перевірки: `python3 tests/test_activity_picker.py` та `python3 tests/test_group_alert_level_range.py`; інтеграційний CI для alpha commit `89efdbc6497b79308568a48a1809a5c03fe22642` — `Validate addon` run `49260089651`, success.

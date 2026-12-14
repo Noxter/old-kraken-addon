@@ -95,5 +95,63 @@ assert(fireGroup({dungeon = 'excavation', minLevel = 26, maxLevel = nil}, 29), '
 -- 14. Category mismatch (e.g. raid with dungeon ID) -> ignores mismatched catalog range, uses group range
 assert(fireGroup({category = 'raid', dungeon = 'excavation', minLevel = 24, maxLevel = 60}, 42), '14a. Raid with dungeon ID must use group range')
 assert(not fireGroup({category = 'dungeon', dungeon = 'onyxia', minLevel = 20, maxLevel = 30}, 60), '14b. Dungeon with raid ID must use group range')
+
+-- 15. UBRS (58-60) in both raid and legacy dungeon category suppresses level 15 when no alt matches
+assert(not fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '15a. Raid UBRS 1-60 level 15 must hide')
+assert(not fireGroup({category = 'dungeon', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '15b. Legacy dungeon UBRS 1-60 level 15 must hide')
+assert(fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 58), '15c. Raid UBRS 1-60 level 58 must show')
+assert(fireGroup({category = 'dungeon', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 60), '15d. Legacy dungeon UBRS 1-60 level 60 must show')
+
+-- 16. Own alt level matching via GuildRosterAlts:GetOwnCharacters
+local origAlts = OldKraken.GuildRosterAlts
+local origUnitName = UnitName
+UnitName = function() return 'CurrentAlt' end
+OldKraken.GuildRosterAlts = {
+    GetOwnCharacters = function()
+        return {
+            { name = 'MainSixty', level = 60, isMain = true },
+            { name = 'CurrentAlt', level = 15, isMain = false },
+        }
+    end
+}
+assert(fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '16a. Level 15 with level 60 alt must show UBRS')
+assert(fireGroup({category = 'dungeon', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '16b. Level 15 with level 60 alt must show legacy UBRS')
+assert(not fireGroup({category = 'dungeon', dungeon = 'excavation', minLevel = 24, maxLevel = 29}, 15), '16c. Level 15 with level 60 alt must hide ESW 24-29')
+assert(not fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 0), '16d. Invalid UnitLevel must still hide even with matching alt')
+
+OldKraken.GuildRosterAlts = {
+    GetOwnCharacters = function()
+        return {
+            { name = 'CurrentAlt', level = 60, isMain = false },
+        }
+    end
+}
+assert(not fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '16e. Stale current-character entry in GetOwnCharacters must not self-match')
+
+-- 17. Full-name (first + surname) matching excludes own character even when another alt shares first name
+UnitName = function() return 'Hok', 'Mon' end
+OldKraken.GuildRosterAlts = {
+    GetOwnCharacters = function()
+        return {
+            { name = 'Hok Mon', level = 18, isMain = false },
+        }
+    end
+}
+assert(not fireGroup({category = 'dungeon', dungeon = 'deadmines', minLevel = 17, maxLevel = 20}, 60),
+    '17a. Stale Hok Mon (18) must be excluded when player is Hok Mon (60)')
+
+OldKraken.GuildRosterAlts = {
+    GetOwnCharacters = function()
+        return {
+            { name = 'Hok Mon', level = 60, isMain = true },
+            { name = 'Hok Moon', level = 18, isMain = false },
+        }
+    end
+}
+assert(fireGroup({category = 'dungeon', dungeon = 'deadmines', minLevel = 17, maxLevel = 20}, 60),
+    '17b. Alt Hok Moon (18) with same first name must still match when player is Hok Mon (60)')
+
+OldKraken.GuildRosterAlts = origAlts
+UnitName = origUnitName
 ''')
 print('PASS: group alert activity level range intersection checks passed')

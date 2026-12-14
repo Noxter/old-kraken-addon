@@ -18,6 +18,7 @@ function CloseDropDownMenus() end
 function ChatFrame_SendTell(name) whispered=name end
 function UnitName() return 'Online Member' end
 OldKraken.Communication={RequestRosterPresence=function() end, HasRosterAddon=function(_,name) return name=='Online Member' end}
+OldKraken.Communication.GetRosterSpec=function(_,name) if name=='Online Member' then return {name='Arms'} end end
 function OldKraken.Communication:GetLocalVersion() return '0.4.0' end
 function OldKraken.Communication:GetRosterVersion(name) if name=='Online Member' then return '0.4.0-alpha.2' end end
 function OldKraken.Communication:CompareVersions() return -1 end
@@ -45,7 +46,35 @@ OldKrakenRosterMemberMenu.buttons[3].scripts.OnClick(); assert(whispered=='Onlin
 row.scripts.OnClick(row,'RightButton')
 OldKrakenRosterMemberMenu.buttons[4].scripts.OnClick(); assert(OldKrakenCopyNameFrame.edit.text=='Online Member')
 row.scripts.OnClick(row,'RightButton'); assert(#OldKrakenRosterMemberMenu.items==4)
+row.cells[1].IsTruncated=function() return false end
+row.cells[2].IsTruncated=function() return false end
+row.cells[5].IsTruncated=function() return false end
+tooltipText=nil
+row.cellHovers[1].scripts.OnEnter(row.cellHovers[1]); assert(tooltipText==nil)
+row.cells[1].IsTruncated=function() return true end
+row.cellHovers[1].scripts.OnEnter(row.cellHovers[1]); assert(tooltipText=='Online Member')
+row.cells[1].IsTruncated=function() return false end
+tooltipText=nil
+row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText==nil)
+row.cells[2].IsTruncated=function() return true end
 row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText=='Member')
+tooltipText=nil
+row.cellHovers[5].scripts.OnEnter(row.cellHovers[5]); assert(tooltipText==nil)
+row.cells[5].IsTruncated=function() return true end
+row.cellHovers[5].scripts.OnEnter(row.cellHovers[5]); assert(tooltipText=='Dun Morogh')
+tooltipText=nil
+row.cellHovers[4].onlyIfTruncated=false -- the mock returns generic functions for unset fields
+row.cellHovers[4].scripts.OnEnter(row.cellHovers[4]); assert(tooltipText and tooltipText:find('Arms',1,true))
+OldKraken.Communication.GetRosterSpec=function() return nil end
+OldKraken.GuildRoster:Render()
+tooltipText=nil
+row.cellHovers[4].scripts.OnEnter(row.cellHovers[4]); assert(tooltipText==nil)
+OldKraken.Communication.GetRosterSpec=function(_,name) if name=='Online Member' then return {name='Arms'} end end
+OldKraken.GuildRoster:Render()
+tooltipText=nil
+row.cellHovers[7].onlyIfTruncated=false -- addon tooltip remains unconditional
+row.cellHovers[7].scripts.OnEnter(row.cellHovers[7]); assert(tooltipText==row.cellHovers[7].fullText)
+row.cells[2].IsTruncated=function() return false end
 local offline=assert(rows['Offline Member'])
 offline.cellHovers[1].scripts.OnClick(); assert(OldKrakenRosterMemberMenu.items[2].disabled and OldKrakenRosterMemberMenu.items[3].disabled and not OldKrakenRosterMemberMenu.items[4].disabled)
 for _,frame in ipairs(createdFrames) do assert(frame.text~='Учасники' and frame.text~='Аддон') end

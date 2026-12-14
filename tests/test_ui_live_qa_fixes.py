@@ -316,7 +316,7 @@ def test_guild_statics_ui_fixes():
                 if found then return found end
             end
         end
-        local backBtn = findButtonByText(pageFrame, '← До вітрини')
+        local backBtn = findButtonByText(pageFrame, '< До вітрини')
         assert(backBtn and backBtn.scripts.OnClick, 'backBtn must exist in details view')
         backBtn.scripts.OnClick(backBtn)
         local newBtn = findButtonByText(pageFrame, '+ Новий статик')
@@ -600,7 +600,7 @@ def test_guild_statics_ui_followups():
         assert(t == 9, 'Removing RL from roster must restore +1 to T')
 
         -- Save new static with RL re-entered? Create fresh to verify UnitClass classFile='MAGE' on SaveStatic
-        local backBtn = findButtonByText(pageFrame, '← До вітрини')
+        local backBtn = findButtonByText(pageFrame, '< До вітрини')
         assert(backBtn)
         backBtn.scripts.OnClick(backBtn)
         newBtn = findButtonByText(pageFrame, '+ Новий статик')
@@ -642,7 +642,7 @@ def test_guild_statics_ui_followups():
         assert(altOpt, 'charMenu option for alt must exist')
         altOpt.scripts.OnClick(altOpt)
         assert(submitBtn.text == 'Подати заявку' and submitBtn.enabled == true, 'Selecting alt must enable submitBtn')
-        local detailsBack = findButtonByText(pageFrame, '← До вітрини')
+        local detailsBack = findButtonByText(pageFrame, '< До вітрини')
         assert(detailsBack)
         detailsBack.scripts.OnClick(detailsBack)
         assert(findButtonByText(pageFrame, '+ Новий статик') ~= nil, 'Back from details must return to browse')
@@ -1000,14 +1000,14 @@ def test_statics_reserve_role_needs_ui_r3():
         assert(t == 0 and h == 2 and d == 5, 'Expected initial draft needs 0/2/5')
 
         -- Toggle RL main -> reserve: needs.T increments to 1
-        local toRes = findButtonByText(scrollChild, 'В резерв')
+        local toRes = findButtonByText(scrollChild, 'Р')
         assert(toRes)
         toRes.scripts.OnClick(toRes)
         t, h, d = readNeeds(scrollChild)
         assert(t == 1 and h == 2 and d == 5, 'Expected 1/2/5 after draft main->reserve, got ' .. t .. '/' .. h .. '/' .. d)
 
         -- Toggle RL reserve -> main: needs.T decrements back to 0
-        local toMain = findButtonByText(scrollChild, 'В основу')
+        local toMain = findButtonByText(scrollChild, 'Р')
         assert(toMain)
         toMain.scripts.OnClick(toMain)
         t, h, d = readNeeds(scrollChild)
@@ -1015,7 +1015,7 @@ def test_statics_reserve_role_needs_ui_r3():
 
         -- Repeated toggle back to reserve, then decrement T stepper to 0 while in reserve,
         -- then move back to main -> zero-floor must keep T == 0
-        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes = findButtonByText(scrollChild, 'Р')
         toRes.scripts.OnClick(toRes)
         t, h, d = readNeeds(scrollChild)
         assert(t == 1)
@@ -1023,13 +1023,13 @@ def test_statics_reserve_role_needs_ui_r3():
         minusBtns[1].scripts.OnClick(minusBtns[1])
         t, h, d = readNeeds(scrollChild)
         assert(t == 0)
-        toMain = findButtonByText(scrollChild, 'В основу')
+        toMain = findButtonByText(scrollChild, 'Р')
         toMain.scripts.OnClick(toMain)
         t, h, d = readNeeds(scrollChild)
         assert(t == 0 and h == 2 and d == 5, 'Zero floor in draft UI failed: ' .. t)
 
         -- Save draft and verify persisted draft.needs matches
-        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes = findButtonByText(scrollChild, 'Р')
         toRes.scripts.OnClick(toRes)
         local saveBtn = findButtonByText(scrollChild, 'Створити й опублікувати')
         saveBtn.scripts.OnClick(saveBtn)
@@ -1042,19 +1042,633 @@ def test_statics_reserve_role_needs_ui_r3():
         t, h, d = readNeeds(scrollChild)
         assert(t == 1 and h == 2 and d == 3, 'Expected existing static needs 1/2/3')
 
-        local resBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == 'В резерв' end)
+        local resBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == 'Р' end)
         assert(#resBtns == 2)
-        -- Click В резерв on first member (Noxter, T): must increment T by exactly 1 (to 2), not 2
+        -- Click Р on first member (Noxter, T): must increment T by exactly 1 (to 2), not 2
         resBtns[1].scripts.OnClick(resBtns[1])
         t, h, d = readNeeds(scrollChild)
         assert(t == 2 and h == 2 and d == 3, 'Expected 2/2/3 (no double adjust), got ' .. t .. '/' .. h .. '/' .. d)
 
-        -- Click В основу on Noxter: must decrement T by exactly 1 (to 1), not 2
-        local mainBtn = findButtonByText(scrollChild, 'В основу')
+        -- Click Р on Noxter: must decrement T by exactly 1 (to 1), not 2
+        local mainBtn = findButtonByText(scrollChild, 'Р')
         assert(mainBtn)
         mainBtn.scripts.OnClick(mainBtn)
         t, h, d = readNeeds(scrollChild)
         assert(t == 1 and h == 2 and d == 3, 'Expected 1/2/3 (no double adjust), got ' .. t .. '/' .. h .. '/' .. d)
+    ''')
+
+
+def test_statics_rl_roster_polish():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(r'''
+        UIParent = {}
+        UISpecialFrames = {}
+        SlashCmdList = {}
+        StaticPopupDialogs = {}
+        RAID_CLASS_COLORS = {
+            WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
+            MAGE = { r = 0.25, g = 0.78, b = 0.92 },
+            PRIEST = { r = 1.00, g = 1.00, b = 1.00 },
+        }
+        C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+        function UnitName() return 'Noxter', nil end
+        function UnitClass() return 'Warrior', 'WARRIOR' end
+        function UnitLevel() return 60 end
+        function GetTime() return 1000 end
+        function GetServerTime() return 1700000000 end
+        function GetRealmName() return 'Forever' end
+        function GetGuildInfo() return 'Old Kraken' end
+        function IsInGuild() return true end
+        function GetNormalizedRealmName() return 'Forever' end
+        function GetCVar() return 'Forever' end
+        function UIDropDownMenu_SetWidth() end
+        function UIDropDownMenu_SetText() end
+        function UIDropDownMenu_Initialize() end
+        function UIDropDownMenu_CreateInfo() return {} end
+        function UIDropDownMenu_AddButton() end
+        function strsplit(sep, str)
+            local out, pos = {}, 1
+            while true do
+                local s, e = str:find(sep, pos, true)
+                if not s then out[#out + 1] = str:sub(pos); break end
+                out[#out + 1] = str:sub(pos, s - 1)
+                pos = e + 1
+            end
+            return unpack(out)
+        end
+
+        GameTooltip = {
+            shown = false,
+            owner = nil,
+            anchor = nil,
+            text = nil,
+            SetOwner = function(self, owner, anchor)
+                self.owner = owner
+                self.anchor = anchor
+            end,
+            SetText = function(self, text)
+                self.text = text
+            end,
+            Show = function(self)
+                self.shown = true
+            end,
+            Hide = function(self)
+                self.shown = false
+            end,
+        }
+
+        local methods = {}
+        function methods:SetSize(w, h)
+            assert(type(w) == 'number' and type(h) == 'number', 'SetSize requires numbers')
+            self.width, self.height = w, h
+        end
+        function methods:SetWidth(w) self.width = w end
+        function methods:SetHeight(h) self.height = h end
+        function methods:SetPoint(...) self.points[#self.points + 1] = {...} end
+        function methods:SetAllPoints(target) self.allPointsTarget = target end
+        function methods:ClearAllPoints() self.points = {} end
+        function methods:SetText(v) self.text = v end
+        function methods:GetText() return self.text or '' end
+        function methods:SetTextColor(...) self.textColor = {...} end
+        function methods:SetColorTexture(...) self.color = {...} end
+        function methods:SetTexture(...) self.textureArgs = {...} end
+        function methods:SetEnabled(v) self.enabled = v end
+        function methods:SetShown(v) self.shown = v and true or false end
+        function methods:Show() self.shown = true end
+        function methods:Hide() self.shown = false end
+        function methods:IsShown() return self.shown == true end
+        function methods:SetParent(p)
+            if self.parent and self.parent.children then
+                for i = #self.parent.children, 1, -1 do
+                    if self.parent.children[i] == self then
+                        table.remove(self.parent.children, i)
+                        break
+                    end
+                end
+            end
+            self.parent = p
+        end
+        function methods:GetChildren() return unpack(self.children) end
+        function methods:GetRegions() return unpack(self.regions) end
+        function methods:SetScript(n, fn) self.scripts[n] = fn end
+        function methods:RegisterEvent() end
+        function methods:SetScrollChild(c) self.scrollChild = c end
+        function methods:GetFontString() return self.fontString end
+        function methods:CreateFontString()
+            local fs = CreateFrame('FontString', nil, self)
+            self.fontStrings[#self.fontStrings + 1] = fs
+            return fs
+        end
+        function methods:CreateTexture(_, layer)
+            local t = CreateFrame('Texture', nil, self)
+            t._layer = layer
+            self.regions[#self.regions + 1] = t
+            return t
+        end
+        local meta = {__index = function(_, key)
+            return methods[key] or function() end
+        end}
+        function CreateFrame(kind, name, parent, template)
+            local f = setmetatable({
+                _kind = kind, _template = template, parent = parent,
+                points = {}, children = {}, regions = {}, fontStrings = {}, scripts = {}, shown = false,
+            }, meta)
+            if kind == 'Button' and template == 'UIPanelButtonTemplate' then
+                f.fontString = CreateFrame('FontString', nil, f)
+            end
+            if parent and parent.children then
+                parent.children[#parent.children + 1] = f
+            end
+            if name then _G[name] = f end
+            return f
+        end
+
+        local listeners, pages = {}, {}
+        local savedStatic = {
+            id = 's1', name = 'Alpha Raid', rl = 'Noxter', size = 20, style = 'progress',
+            days = {'Ср', 'Чт'}, timeStart = '20:00', timeEnd = '23:00', loot = 'MS > OS',
+            open = true, needs = { T = 0, H = 1, D = 4 }, desc = 'Test desc',
+            roster = {
+                { name = 'Noxter', classFile = 'WARRIOR', role = 'T' },
+                { name = 'Healer1', classFile = 'PRIEST', role = 'H' },
+                { name = 'Dps1', classFile = 'MAGE', role = 'D' },
+            },
+        }
+        OldKraken = {
+            name = 'OldKraken',
+            version = '0.5.16-alpha.1',
+            DB = { settings = { staticsPreferredRole = 'T' } },
+            On = function(_, ev, fn)
+                listeners[ev] = listeners[ev] or {}
+                listeners[ev][#listeners[ev] + 1] = fn
+            end,
+            Fire = function(_, ev, ...)
+                for _, fn in ipairs(listeners[ev] or {}) do fn(...) end
+            end,
+            UIHub = {
+                RegisterPage = function(_, key, _, _, fn) pages[key] = fn end,
+            },
+            GroupFinder = {
+                PreferredRole = function() return 'tank' end,
+            },
+            UIStyle = {
+                Colors = {
+                    window = {0.025, 0.035, 0.055, 1},
+                    header = {0.075, 0.085, 0.11, 1},
+                    panel = {0.055, 0.07, 0.095, 0.96},
+                    panelEdge = {0.33, 0.26, 0.14, 0.68},
+                    button = {0.08, 0.095, 0.125, 1},
+                    buttonEdge = {0.20, 0.23, 0.29, 0.85},
+                    primaryButton = {0.20, 0.31, 0.56, 1},
+                    primaryButtonEdge = {0.33, 0.47, 0.76, 1},
+                    dangerButton = {0.38, 0.12, 0.13, 1},
+                    dangerButtonEdge = {0.82, 0.32, 0.30, 1},
+                    brandGold = {0.88, 0.69, 0.32, 1},
+                    selEdge = {0.478, 0.541, 0.980, 1},
+                    text = {0.93, 0.94, 0.96},
+                    mutedText = {0.63, 0.67, 0.73},
+                },
+                Font = function() end,
+                Input = function() end,
+                Dropdown = function() end,
+                Window = function() end,
+                ScrollBar = function() end,
+                Panel = function(frame) frame._panelStyled = true end,
+                PanelFrame = function(parent) return CreateFrame('Frame', nil, parent) end,
+                Button = function(btn, variant, options)
+                    btn._variant = variant
+                    btn._options = options
+                end,
+                MakeRoleIcon = function(parent, _, w, h)
+                    local tex = parent:CreateTexture()
+                    tex:SetSize(w, h)
+                    return tex
+                end,
+            },
+            GuildStatics = {
+                GetPlayerIdentity = function() return 'Noxter' end,
+                GetPreferredRole = function() return 'T' end,
+                IsPlayerOnline = function(_, name) return name ~= 'Dps1' end,
+                ListStatics = function() return { savedStatic } end,
+                GetStatic = function(_, id) return id == 's1' and savedStatic or nil end,
+                GetMyApplications = function() return {} end,
+                GetPendingInboxCount = function() return 1 end,
+                GetInboxForStatic = function()
+                    return {{ id = 'a1', applicant = 'Гість', classFile = 'WARRIOR', role = 'D', attendance = 'full', note = 'hi', status = 'pending' }}
+                end,
+                GetAnnounceCooldownRemaining = function() return 0 end,
+                IsInRoster = function(_, _, name) return name == 'Noxter' or name == 'Healer1' or name == 'Dps1' end,
+                GetMyAppFor = function() return nil end,
+                TrimUtf8 = function(_, s) return s end,
+                BuildArmoryUrl = function(_, n) return 'https://example.com/' .. tostring(n) end,
+                RequestSync = function() end,
+                SetRosterMemberReserve = function(_, id, memberName, inReserve)
+                    if id ~= 's1' then return false end
+                    for _, m in ipairs(savedStatic.roster) do
+                        if m.name == memberName then
+                            local want = (inReserve == true)
+                            local was = (m.reserve == true)
+                            if was == want then return true end
+                            m.reserve = want and true or nil
+                            if want then
+                                savedStatic.needs[m.role] = savedStatic.needs[m.role] + 1
+                            else
+                                savedStatic.needs[m.role] = math.max(0, savedStatic.needs[m.role] - 1)
+                            end
+                            OldKraken:Fire('GUILD_STATICS_CHANGED')
+                            return true
+                        end
+                    end
+                    return false
+                end,
+            },
+        }
+        _G.GetPages = function() return pages end
+    ''')
+    lua.execute((ROOT / 'GuildStaticsUI.lua').read_text(encoding='utf-8'))
+    lua.execute(r'''
+        local function walk(f, fn)
+            if fn(f) then return f end
+            for _, ch in ipairs(f.children or {}) do
+                local res = walk(ch, fn)
+                if res then return res end
+            end
+        end
+        local function findAll(f, pred, out)
+            out = out or {}
+            if pred(f) then out[#out + 1] = f end
+            for _, ch in ipairs(f.children or {}) do
+                findAll(ch, pred, out)
+            end
+            return out
+        end
+        local function findButtonByText(f, text)
+            return walk(f, function(n) return n._kind == 'Button' and n.text == text end)
+        end
+        local function colorEq(c1, c2)
+            return c1 and c2
+                and math.abs(c1[1] - c2[1]) < 1e-6
+                and math.abs(c1[2] - c2[2]) < 1e-6
+                and math.abs(c1[3] - c2[3]) < 1e-6
+        end
+
+        local pageFrame = GetPages()['statics'](CreateFrame('Frame'))
+        local scrollChild = OldKrakenStaticsScroll.scrollChild
+        local editBtn = walk(scrollChild, function(n)
+            return n._kind == 'Button' and type(n.text) == 'string' and n.text:find('Керувати', 1, true) ~= nil
+        end)
+        assert(editBtn, 'Expected Керувати button on browse card')
+        editBtn.scripts.OnClick(editBtn)
+
+        local muted = OldKraken.UIStyle.Colors.mutedText
+        local gold = OldKraken.UIStyle.Colors.brandGold
+
+        -- 6. descPanel is created via makeRecessedBox (BACKGROUND texture, no UIStyle.Panel border)
+        local descBox = walk(scrollChild, function(n) return n._kind == 'EditBox' and n.text == 'Test desc' end)
+        assert(descBox and descBox.parent, 'Expected descBox inside descPanel')
+        local descPanel = descBox.parent
+        assert(rawget(descPanel, '_panelStyled') == nil, 'descPanel must use makeRecessedBox, not UIStyle.Panel')
+        assert(descPanel.height == 72, 'Expected descPanel height 72')
+        local descBg = descPanel.regions[1]
+        assert(descBg and descBg._layer == 'BACKGROUND' and descBg.allPointsTarget == descPanel,
+            'descPanel must have BACKGROUND texture filling it')
+        assert(descBg.color and descBg.color[1] == 0.025 and descBg.color[2] == 0.032
+            and descBg.color[3] == 0.048 and descBg.color[4] == 0.85,
+            'descPanel must use makeRecessedBox color/alpha')
+
+        -- 4. Reject button has neutral normal state and red hover
+        local rejBtn = findButtonByText(scrollChild, 'Відхилити')
+        assert(rejBtn, 'Expected Відхилити button in inbox')
+        assert(rawget(rejBtn, '_variant') == nil and rejBtn._options and rejBtn._options.rounded == true,
+            'Відхилити must use neutral rounded button variant')
+        local rejFs = rejBtn:GetFontString()
+        assert(colorEq(rejFs.textColor, muted), 'Відхилити normal textColor must be mutedText')
+        rejBtn.scripts.OnEnter(rejBtn)
+        assert(colorEq(rejFs.textColor, {1, 0.48, 0.43}), 'Відхилити hover textColor must be red')
+        rejBtn.scripts.OnLeave(rejBtn)
+        assert(colorEq(rejFs.textColor, muted), 'Відхилити OnLeave textColor must restore mutedText')
+
+        -- 7. mCard rows have frameless zebra styling (3 rows: odd 0.90, even 0.55, odd 0.90)
+        local xBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == '×' end)
+        assert(#xBtns == 3, 'Expected 3 roster rows with × buttons, got ' .. #xBtns)
+        local expectedAlphas = { 0.90, 0.55, 0.90 }
+        for i, xBtn in ipairs(xBtns) do
+            local mCard = xBtn.parent
+            assert(mCard and rawget(mCard, '_panelStyled') == nil, 'mCard must be frameless (no UIStyle.Panel)')
+            local rowBg = mCard.regions[1]
+            assert(rowBg and rowBg._layer == 'BACKGROUND' and rowBg.allPointsTarget == mCard,
+                'mCard must have BACKGROUND zebra texture')
+            assert(rowBg.color and rowBg.color[1] == 0.025 and rowBg.color[2] == 0.032
+                and rowBg.color[3] == 0.048 and math.abs(rowBg.color[4] - expectedAlphas[i]) < 1e-6,
+                'Unexpected zebra alpha on row ' .. i)
+        end
+
+        -- 1. Four action buttons in a non-self roster row have size 22x22
+        local healerCard = xBtns[2].parent
+        local wBtn = findButtonByText(healerCard, 'Ш')
+        local resBtn = findButtonByText(healerCard, 'Р')
+        local armBtn = findButtonByText(healerCard, 'A')
+        local xBtn = findButtonByText(healerCard, '×')
+        assert(wBtn and resBtn and armBtn and xBtn, 'Expected all 4 action buttons (Ш, Р, A, ×) on Healer1 row')
+        for _, btn in ipairs({ wBtn, resBtn, armBtn, xBtn }) do
+            assert(btn.width == 22 and btn.height == 22,
+                'Action button ' .. tostring(btn.text) .. ' must be 22x22, got ' .. tostring(btn.width) .. 'x' .. tostring(btn.height))
+        end
+
+        -- 2. Tooltip texts and hover handlers for Ш, Р, A, ×
+        wBtn.scripts.OnEnter(wBtn)
+        assert(GameTooltip.shown and GameTooltip.owner == wBtn and GameTooltip.anchor == 'ANCHOR_TOP'
+            and GameTooltip.text == 'Шепнути', 'Expected online whisper tooltip')
+        wBtn.scripts.OnLeave(wBtn)
+        assert(not GameTooltip.shown, 'Tooltip must hide on OnLeave for Ш')
+
+        local dpsOfflineWBtn = findButtonByText(xBtns[3].parent, 'Ш')
+        assert(dpsOfflineWBtn, 'Expected Ш button on offline Dps1 row')
+        dpsOfflineWBtn.scripts.OnEnter(dpsOfflineWBtn)
+        assert(GameTooltip.shown and GameTooltip.text == 'Гравець офлайн', 'Expected offline whisper tooltip')
+        dpsOfflineWBtn.scripts.OnLeave(dpsOfflineWBtn)
+        assert(not GameTooltip.shown)
+
+        resBtn.scripts.OnEnter(resBtn)
+        assert(GameTooltip.shown and GameTooltip.owner == resBtn and GameTooltip.anchor == 'ANCHOR_TOP'
+            and GameTooltip.text == 'Перевести в резерв', 'Expected main->reserve tooltip')
+        resBtn.scripts.OnLeave(resBtn)
+        assert(not GameTooltip.shown, 'Tooltip must hide on OnLeave for Р')
+
+        armBtn.scripts.OnEnter(armBtn)
+        assert(GameTooltip.shown and GameTooltip.owner == armBtn and GameTooltip.anchor == 'ANCHOR_TOP'
+            and GameTooltip.text == 'Armory', 'Expected Armory tooltip')
+        assert(colorEq(armBtn:GetFontString().textColor, gold), 'Expected gold hover on A')
+        armBtn.scripts.OnLeave(armBtn)
+        assert(not GameTooltip.shown, 'Tooltip must hide on OnLeave for A')
+        assert(colorEq(armBtn:GetFontString().textColor, muted), 'Expected mutedText restore on A')
+
+        -- 3. × button has muted normal state, red hover, and tooltip
+        assert(rawget(xBtn, '_variant') == nil and xBtn._options and xBtn._options.rounded == true,
+            '× must use neutral rounded button variant')
+        local xFs = xBtn:GetFontString()
+        assert(colorEq(xFs.textColor, muted), '× normal textColor must be mutedText')
+        xBtn.scripts.OnEnter(xBtn)
+        assert(colorEq(xFs.textColor, {1, 0.48, 0.43}), '× hover textColor must be red')
+        assert(GameTooltip.shown and GameTooltip.owner == xBtn and GameTooltip.anchor == 'ANCHOR_TOP'
+            and GameTooltip.text == 'Виключити зі складу статика', 'Expected kick tooltip for ×')
+        xBtn.scripts.OnLeave(xBtn)
+        assert(colorEq(xFs.textColor, muted), '× OnLeave textColor must restore mutedText')
+        assert(not GameTooltip.shown, 'Tooltip must hide on OnLeave for ×')
+
+        -- 5. Reserve counter: zero reserve has no suffix; >0 wraps only (+N) in brandGold
+        local rosterPanel = xBtns[1].parent.parent
+        local zeroCnt = walk(rosterPanel, function(n) return n._kind == 'FontString' and n.text == '3 / 20' end)
+        assert(zeroCnt, 'Expected "3 / 20" without reserve suffix when reserveCount == 0')
+
+        resBtn.scripts.OnClick(resBtn)
+        local xBtnsAfter = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == '×' end)
+        local rosterPanelAfter = xBtnsAfter[1].parent.parent
+        local resCnt = walk(rosterPanelAfter, function(n)
+            return n._kind == 'FontString' and n.text == '2 / 20 |cffe0af51(+1)|r'
+        end)
+        assert(resCnt, 'Expected "2 / 20 |cffe0af51(+1)|r" with only (+1) wrapped in brandGold')
+
+        local healerResBtnAfter = findButtonByText(xBtnsAfter[2].parent, 'Р')
+        assert(healerResBtnAfter)
+        healerResBtnAfter.scripts.OnEnter(healerResBtnAfter)
+        assert(GameTooltip.shown and GameTooltip.text == 'Повернути в основу',
+            'Expected reserve->main tooltip when member is in reserve')
+        healerResBtnAfter.scripts.OnLeave(healerResBtnAfter)
+
+        -- Free agent modal noteBox must preserve trailing spaces while typing
+        UISpecialFrames = UISpecialFrames or {}
+        local faTabBtn = findButtonByText(pageFrame, 'Вільні агенти (0)')
+        assert(faTabBtn, 'Expected Вільні агенти tab button')
+        faTabBtn.scripts.OnClick(faTabBtn)
+        local myFaBtn = findButtonByText(pageFrame, '+ Моя анкета')
+        assert(myFaBtn, 'Expected + Моя анкета button')
+        myFaBtn.scripts.OnClick(myFaBtn)
+        assert(OldKrakenStaticsFaAuthorDialog, 'Expected OldKrakenStaticsFaAuthorDialog')
+        local specialCount = 0
+        for _, n in ipairs(UISpecialFrames or {}) do
+            if n == 'OldKrakenStaticsFaAuthorDialog' then specialCount = specialCount + 1 end
+        end
+        assert(specialCount == 1, 'OldKrakenStaticsFaAuthorDialog must be registered once in UISpecialFrames')
+        local faNoteBox = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'EditBox' end)
+        assert(faNoteBox and faNoteBox.scripts and faNoteBox.scripts.OnTextChanged, 'Expected noteBox in FA modal')
+        faNoteBox.text = 'Шукаю '
+        faNoteBox.scripts.OnTextChanged(faNoteBox)
+        assert(faNoteBox:GetText() == 'Шукаю ', 'Trailing space must not be stripped while typing: got ' .. tostring(faNoteBox:GetText()))
+        faNoteBox.text = 'Шукаю \nрейд'
+        faNoteBox.scripts.OnTextChanged(faNoteBox)
+        assert(faNoteBox:GetText() == 'Шукаю  рейд', 'Newlines must still be sanitized to spaces: got ' .. tostring(faNoteBox:GetText()))
+        local pubBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Опублікувати анкету')
+        assert(pubBtn and pubBtn.enabled == true, 'Publish button for new profile must be enabled')
+
+        -- Editing existing free-agent profile disables Save Changes until a field actually changes
+        OldKraken.GuildStatics.GetMyFreeAgents = function()
+            return {{
+                name = 'Noxter',
+                classFile = 'WARRIOR',
+                level = 60,
+                roles = { 'D' },
+                days = { 'Сб', 'Нд' },
+                timeStart = '19:00',
+                timeEnd = '23:00',
+                style = 'progress',
+                note = 'Початково',
+            }}
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        local saveBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Зберегти зміни')
+        assert(saveBtn, 'Expected Зберегти зміни button when editing existing profile')
+        assert(saveBtn.enabled == false, 'Save Changes must be disabled when no changes were made')
+        local editNoteBox = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'EditBox' end)
+        editNoteBox.text = 'Оновлено'
+        editNoteBox.scripts.OnTextChanged(editNoteBox)
+        assert(saveBtn.enabled == true, 'Save Changes must be enabled after note edit')
+        editNoteBox.text = 'Початково'
+        editNoteBox.scripts.OnTextChanged(editNoteBox)
+        assert(saveBtn.enabled == false, 'Save Changes must disable again when reverted to original')
+        local tankBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Танк')
+        assert(tankBtn, 'Expected role pill button Танк')
+        tankBtn.scripts.OnClick(tankBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when role is toggled')
+        tankBtn.scripts.OnClick(tankBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when role is toggled back')
+
+        local dayBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Пн')
+        assert(dayBtn, 'Expected day pill button Пн')
+        dayBtn.scripts.OnClick(dayBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when day is toggled')
+        dayBtn.scripts.OnClick(dayBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when day is toggled back')
+
+        local styleBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Казуал')
+        assert(styleBtn, 'Expected style pill button Казуал')
+        styleBtn.scripts.OnClick(styleBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when style changes')
+        local progBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Прогрес')
+        assert(progBtn, 'Expected style pill button Прогрес')
+        progBtn.scripts.OnClick(progBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when style reverts')
+
+        local chBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Noxter (60 WARRIOR)')
+        assert(chBtn, 'Expected character picker button')
+        local prevGetOwnChars = OldKraken.GuildRosterAlts and OldKraken.GuildRosterAlts.GetOwnCharacters
+        OldKraken.GuildRosterAlts = OldKraken.GuildRosterAlts or {}
+        OldKraken.GuildRosterAlts.GetOwnCharacters = function()
+            return {
+                { name = 'Noxter', level = 60, classFile = 'WARRIOR', isMain = true },
+                { name = 'AltNoxter', level = 60, classFile = 'MAGE', isMain = false },
+            }
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        local saveBtn2 = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Зберегти зміни')
+        local chBtn2 = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Noxter (60 WARRIOR)')
+        assert(saveBtn2 and chBtn2 and saveBtn2.enabled == false)
+        chBtn2.scripts.OnClick(chBtn2)
+        assert(saveBtn2.enabled == true, 'Save Changes must enable when character changes')
+        chBtn2.scripts.OnClick(chBtn2)
+        assert(saveBtn2.enabled == false, 'Save Changes must disable when character reverts')
+
+        local time20Lbl = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'FontString' and n.text == '20:00' end)
+        local time20Btn = time20Lbl and time20Lbl.parent
+        local time19Lbl = time20Btn and walk(time20Btn.parent, function(n) return n._kind == 'FontString' and n.text == '19:00' end)
+        local time19Btn = time19Lbl and time19Lbl.parent
+        assert(time20Btn and time19Btn, 'Expected time menu option buttons')
+        time20Btn.scripts.OnClick(time20Btn)
+        assert(saveBtn2.enabled == true, 'Save Changes must enable when start time changes')
+        time19Btn.scripts.OnClick(time19Btn)
+        assert(saveBtn2.enabled == false, 'Save Changes must disable when start time reverts')
+        OldKraken.GuildRosterAlts.GetOwnCharacters = prevGetOwnChars
+        OldKrakenStaticsFaAuthorDialog:Hide()
+
+        -- Free agent card comment tooltip only appears when noteLbl:IsTruncated() is true
+        OldKraken.GuildStatics.GetFreeAgents = function()
+            return {
+                {
+                    name = 'Noxter',
+                    classFile = 'WARRIOR',
+                    level = 60,
+                    roles = { 'D' },
+                    days = { 'Сб', 'Нд' },
+                    timeStart = '19:00',
+                    timeEnd = '23:00',
+                    style = 'progress',
+                    note = 'Короткий коментар',
+                },
+                {
+                    name = 'OtherPlayer',
+                    classFile = 'PRIEST',
+                    level = 60,
+                    roles = { 'H' },
+                    days = { 'Сб', 'Нд' },
+                    timeStart = '19:00',
+                    timeEnd = '23:00',
+                    style = 'progress',
+                    note = 'Інший гравець',
+                },
+            }
+        end
+        faTabBtn.scripts.OnClick(faTabBtn)
+        local faNoteLbl = walk(scrollChild, function(n) return n._kind == 'FontString' and n.text == 'Короткий коментар' end)
+        assert(faNoteLbl and faNoteLbl.parent, 'Expected free-agent note label inside noteBox')
+        local faCardNoteBox = faNoteLbl.parent
+        GameTooltip.shown = false
+        GameTooltip.AddLine = GameTooltip.AddLine or function() end
+        faNoteLbl.IsTruncated = function() return false end
+        faCardNoteBox.scripts.OnEnter(faCardNoteBox)
+        assert(not GameTooltip.shown, 'Tooltip must not show when free-agent note is not truncated')
+        faNoteLbl.IsTruncated = function() return true end
+        faCardNoteBox.scripts.OnEnter(faCardNoteBox)
+        assert(GameTooltip.shown and GameTooltip.text == 'Noxter', 'Tooltip must show when free-agent note is truncated')
+        faCardNoteBox.scripts.OnLeave(faCardNoteBox)
+
+        -- Free agent modal inherits UIHub scale when opened
+        OldKraken.UIHub = OldKraken.UIHub or {}
+        OldKraken.UIHub.frame = { GetScale = function() return 1.25 end }
+        local origCreateFrame = CreateFrame
+        CreateFrame = function(...)
+            local f = origCreateFrame(...)
+            function f:SetScale(v) self.scale = v end
+            return f
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        assert(OldKrakenStaticsFaAuthorDialog.scale == 1.25,
+            'Expected OldKrakenStaticsFaAuthorDialog to inherit UIHub scale 1.25')
+        OldKrakenStaticsFaAuthorDialog:Hide()
+
+        OldKraken.GuildStatics.GetRosterCounts = OldKraken.GuildStatics.GetRosterCounts or function() return 2, 0, 20 end
+        OldKraken.GuildStatics.GetSentFreeAgentInvite = OldKraken.GuildStatics.GetSentFreeAgentInvite or function() return nil end
+        local invBtn = findButtonByText(scrollChild, 'Запросити в статик')
+        assert(invBtn, 'Expected Запросити в статик button on free-agent card')
+        invBtn.scripts.OnClick(invBtn)
+        assert(OldKrakenStaticsFaInviteDialog, 'Expected OldKrakenStaticsFaInviteDialog')
+        assert(OldKrakenStaticsFaInviteDialog.scale == 1.25,
+            'Expected OldKrakenStaticsFaInviteDialog to inherit UIHub scale 1.25')
+        invBtn.scripts.OnClick(invBtn)
+        local invSpecialCount = 0
+        for _, n in ipairs(UISpecialFrames or {}) do
+            if n == 'OldKrakenStaticsFaInviteDialog' then invSpecialCount = invSpecialCount + 1 end
+        end
+        assert(invSpecialCount == 1, 'OldKrakenStaticsFaInviteDialog must be registered once in UISpecialFrames')
+        OldKrakenStaticsFaInviteDialog:Hide()
+
+        OldKraken.UIHub.frame = nil
+        CreateFrame = origCreateFrame
+
+        -- F3: Relayed Free Agent card shows unverified label and disables invite;
+        -- relayed own Free Agent shows Confirm/Dismiss actions.
+        local confirmedName, dismissedName = nil, nil
+        local faListState = {
+            {
+                name = 'Noxter',
+                owner = 'Noxter',
+                classFile = 'WARRIOR',
+                level = 60,
+                roles = { 'D' },
+                days = { 'Сб' },
+                timeStart = '19:00',
+                timeEnd = '23:00',
+                style = 'progress',
+                note = 'Own relayed',
+                relayed = true,
+            },
+            {
+                name = 'RelayOther',
+                owner = 'RelayOther',
+                classFile = 'PRIEST',
+                level = 60,
+                roles = { 'H' },
+                days = { 'Сб' },
+                timeStart = '19:00',
+                timeEnd = '23:00',
+                style = 'progress',
+                note = 'Other relayed',
+                relayed = true,
+            },
+        }
+        OldKraken.GuildStatics.GetFreeAgents = function() return faListState end
+        OldKraken.GuildStatics.ConfirmRelayedFreeAgent = function(_, name)
+            confirmedName = name
+            faListState[1].relayed = nil
+            return faListState[1]
+        end
+        OldKraken.GuildStatics.DismissRelayedFreeAgent = function(_, name)
+            dismissedName = name
+            return true
+        end
+        faTabBtn.scripts.OnClick(faTabBtn)
+        local unverifiedName = walk(scrollChild, function(n)
+            return n._kind == 'FontString' and type(n.text) == 'string' and string.find(n.text, 'неперевірена копія', 1, true) ~= nil
+        end)
+        assert(unverifiedName, 'Expected unverified copy label on relayed Free Agent card')
+        local blockedInvBtn = findButtonByText(scrollChild, 'Неперевірена копія')
+        assert(blockedInvBtn and blockedInvBtn.enabled == false, 'Relayed third-party Free Agent invite button must be disabled')
+        local confirmBtn = findButtonByText(scrollChild, 'Підтвердити анкету')
+        local dismissBtn = findButtonByText(scrollChild, 'Відхилити')
+        assert(confirmBtn and confirmBtn.enabled ~= false, 'Relayed own Free Agent must offer Confirm button')
+        assert(dismissBtn and dismissBtn.enabled ~= false, 'Relayed own Free Agent must offer Dismiss button')
+        confirmBtn.scripts.OnClick(confirmBtn)
+        assert(confirmedName == 'Noxter', 'Confirm button must invoke ConfirmRelayedFreeAgent')
+        assert(findButtonByText(scrollChild, 'Редагувати анкету') ~= nil, 'After confirmation, own card must switch to Edit profile')
     ''')
 
 
@@ -1065,4 +1679,5 @@ if __name__ == '__main__':
     test_guild_statics_ui_followups()
     test_roster_search_clear_button()
     test_statics_reserve_role_needs_ui_r3()
+    test_statics_rl_roster_polish()
     print('Live QA UI fixes tests passed')

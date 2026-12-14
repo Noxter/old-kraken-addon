@@ -6,6 +6,7 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 
 lua.execute('''
 OldKraken = { version = "0.5.10-alpha.1", Translate = function(s) return s end }
+UISpecialFrames = {}
 local listeners = {}
 function OldKraken:On(ev, fn)
     listeners[ev] = listeners[ev] or {}
@@ -282,6 +283,12 @@ copyBtn._scripts.OnClick(copyBtn)
 local copyDlg = OldKrakenGuildChatCopyDialog
 local copyScroll = OldKrakenGuildChatCopyScroll
 assert(copyDlg ~= nil and copyDlg.edit ~= nil, 'copy dialog and editBox must exist')
+copyBtn._scripts.OnClick(copyBtn)
+local copySpecialCount = 0
+for _, n in ipairs(UISpecialFrames or {}) do
+    if n == 'OldKrakenGuildChatCopyDialog' then copySpecialCount = copySpecialCount + 1 end
+end
+assert(copySpecialCount == 1, 'OldKrakenGuildChatCopyDialog must be registered once in UISpecialFrames')
 assert(copyDlg.edit.height >= 1901 * 15, 'copy EditBox height must expand for 1901+ messages')
 assert(copyScroll._scrollRectUpdates >= 1, 'ScrollFrame UpdateScrollChildRect must be called')
 
@@ -336,7 +343,7 @@ assert(copyDlg.edit:GetText() == '', 'Copy export must be empty after ClearHisto
 -- Incremental update with active search
 local searchBox, countLabel
 for _, f in ipairs(_G._createdFrames) do
-    if f._kind == 'EditBox' and f.width == 280 then searchBox = f end
+    if f._kind == 'EditBox' and f.width == 400 then searchBox = f end
     if f._kind == 'FontString' and string.find(f._text or '', 'Показано', 1, true) then countLabel = f end
 end
 assert(searchBox ~= nil and countLabel ~= nil, 'searchBox and countLabel must exist')
@@ -991,6 +998,129 @@ composeBox:SetText(prefix)
 linkFeed._scripts.OnHyperlinkClick(linkFeed, 'item:19019', itemLink, 'LeftButton')
 assert(composeBox:GetText() == prefix, 'feed Shift+Click must also respect 255-byte limit')
 IsShiftKeyDown = function() return false end
+
+-- 7) Personal Guild Mention Highlighting
+local origUnitName = UnitName
+local origNumMembers = GetNumGuildMembers
+local origRosterInfo2 = GetGuildRosterInfo
+local origRosterEventFrame
+for _, f in ipairs(_G._createdFrames) do
+    if f._events and f._events.GUILD_ROSTER_UPDATE then origRosterEventFrame = f; break end
+end
+
+local function fireRosterUpdate()
+    if origRosterEventFrame and origRosterEventFrame._scripts and origRosterEventFrame._scripts.OnEvent then
+        origRosterEventFrame._scripts.OnEvent(origRosterEventFrame, 'GUILD_ROSTER_UPDATE')
+    end
+end
+
+UnitName = function(unit)
+    if unit == 'player' then return 'Noxter', 'Moon' end
+    return nil
+end
+GetNumGuildMembers = function() return 3, 2 end
+GetGuildRosterInfo = function(i)
+    if i == 1 then return 'Noxter Moon-Forever', nil, nil, 60, nil, nil, nil, nil, true, nil, 'WARRIOR' end
+    if i == 2 then return 'Noxter Sun-Forever', nil, nil, 60, nil, nil, nil, nil, true, nil, 'PALADIN' end
+    return 'Veles-Forever', nil, nil, 60, nil, nil, nil, nil, true, nil, 'MAGE'
+end
+fireRosterUpdate()
+
+local mentionBaseTime = GetServerTime()
+chat:ClearHistory()
+chat:RecordMessage('Привіт, noxter!', 'Veles-Forever', 'Player-2', mentionBaseTime + 10)
+chat:RecordMessage('Гайда, Noxter Moon у данж', 'Veles-Forever', 'Player-2', mentionBaseTime + 11)
+chat:RecordMessage('Лінк |cffa335ee|Hitem:12345|h[Меч]|h|r для Noxter', 'Veles-Forever', 'Player-2', mentionBaseTime + 12)
+chat:RecordMessage('Noxterity не твінк', 'Veles-Forever', 'Player-2', mentionBaseTime + 13)
+chat:RecordMessage('Noxterу привіт', 'Veles-Forever', 'Player-2', mentionBaseTime + 14)
+chat:RecordMessage('Moon тут?', 'Veles-Forever', 'Player-2', mentionBaseTime + 15)
+chat:RecordMessage('Привіт, Noxter Sun!', 'Veles-Forever', 'Player-2', mentionBaseTime + 16)
+chat:RecordMessage('Noxter Sun і Noxter, го!', 'Veles-Forever', 'Player-2', mentionBaseTime + 17)
+chat:RecordMessage('Я сам собі Noxter пишу', 'Noxter Moon-Forever', 'Player-1', mentionBaseTime + 18)
+local embeddedMentionLink = '|cffa335ee|Hitem:12345|h[Noxter Blade]|h|r'
+local embeddedMentionTexture = '|TInterface\\Icons\\INV_Misc_QuestionMark:16|t'
+chat:RecordMessage('До ' .. embeddedMentionLink .. ' після Noxter ' .. embeddedMentionTexture, 'Veles-Forever', 'Player-2', mentionBaseTime + 19)
+
+chat:MarkDirty()
+local function lastMessages(n)
+    local out = {}
+    for i = #linkFeed._messages - n + 1, #linkFeed._messages do
+        table.insert(out, linkFeed._messages[i])
+    end
+    return out
+end
+local m = lastMessages(10)
+assert(string.find(m[1], '|cffffd966Привіт, |cff5ef2e4noxter|r|cffffd966!|r', 1, true) ~= nil, 'first-name mention must be highlighted case-insensitively')
+assert(string.find(m[2], '|cffffd966Гайда, |cff5ef2e4Noxter Moon|r|cffffd966 у данж|r', 1, true) ~= nil, 'full-name mention must be highlighted')
+assert(string.find(m[3], '|cffffd966Лінк |cffa335ee|Hitem:12345|h[Меч]|h|r|cffffd966 для |cff5ef2e4Noxter|r|cffffd966|r', 1, true) ~= nil, 'item link color must be preserved and highlight restored after |r')
+assert(string.find(m[4], '|cffffd966', 1, true) == nil, 'substring inside Noxterity must not highlight')
+assert(string.find(m[5], '|cffffd966', 1, true) == nil, 'Latin+Cyrillic suffix Noxterу must not highlight')
+assert(string.find(m[6], '|cffffd966', 1, true) == nil, 'second name Moon alone must not highlight')
+assert(string.find(m[7], '|cffffd966', 1, true) == nil, 'mention of another guild member Noxter Sun must not highlight for Noxter Moon')
+assert(string.find(m[8], '|cffffd966Noxter Sun і |cff5ef2e4Noxter|r|cffffd966, го!|r', 1, true) ~= nil, 'message mentioning both Noxter Sun and standalone Noxter must highlight only Noxter')
+assert(string.find(m[9], '|cffffd966', 1, true) == nil, 'own message must not highlight')
+assert(string.find(m[10], embeddedMentionLink, 1, true) ~= nil, 'WoW item link after plain text must remain byte-for-byte unchanged')
+assert(string.find(m[10], '|cffffd966 після |cff5ef2e4Noxter|r|cffffd966 ', 1, true) ~= nil, 'mention after a link must still be highlighted')
+assert(string.find(m[10], embeddedMentionTexture, 1, true) ~= nil, 'texture escape after plain text must remain unchanged')
+assert(string.find(m[10], '|cff5ef2e4Noxter Blade', 1, true) == nil, 'mention text inside item-link display name must not be highlighted')
+
+-- Raw stored message must remain untouched (local-only highlight)
+local rawEntries = chat:GetEntries()
+assert(rawEntries[1].m == 'Привіт, noxter!', 'stored entry.m must not be mutated by mention highlight')
+
+-- Cyrillic character name + Cyrillic word-boundary check
+UnitName = function(unit)
+    if unit == 'player' then return 'Богдан' end
+    return nil
+end
+chat:ClearHistory()
+chat:RecordMessage('богдан, го в рейд', 'Veles-Forever', 'Player-2', mentionBaseTime + 20)
+chat:RecordMessage('богдану вже дали лут', 'Veles-Forever', 'Player-2', mentionBaseTime + 21)
+chat:MarkDirty()
+local cm = lastMessages(2)
+assert(string.find(cm[1], '|cffffd966|cff5ef2e4богдан|r|cffffd966, го в рейд|r', 1, true) ~= nil, 'Cyrillic mention must highlight case-insensitively')
+assert(string.find(cm[2], '|cffffd966', 1, true) == nil, 'Cyrillic inflected word богдану must not highlight')
+
+-- UTF-8 word boundaries across scripts and Unicode punctuation/symbols.
+UnitName = function(unit)
+    if unit == 'player' then return 'Noxter', 'Moon' end
+    return nil
+end
+chat:ClearHistory()
+chat:RecordMessage('αNoxter is prefixed by a Greek letter', 'Veles-Forever', 'Player-2', mentionBaseTime + 30)
+chat:RecordMessage('Noxterα has a Greek-letter suffix', 'Veles-Forever', 'Player-2', mentionBaseTime + 31)
+chat:RecordMessage('NoxterԱ has an Armenian-letter suffix', 'Veles-Forever', 'Player-2', mentionBaseTime + 32)
+chat:RecordMessage('Noxter; is followed by Greek punctuation', 'Veles-Forever', 'Player-2', mentionBaseTime + 33)
+chat:RecordMessage('Noxter— is followed by an em dash', 'Veles-Forever', 'Player-2', mentionBaseTime + 34)
+chat:RecordMessage('Noxter🙂 is followed by an emoji', 'Veles-Forever', 'Player-2', mentionBaseTime + 35)
+chat:RecordMessage('Noxter' .. string.char(208) .. ' is followed by malformed UTF-8', 'Veles-Forever', 'Player-2', mentionBaseTime + 36)
+chat:RecordMessage(string.char(208) .. 'Noxter has malformed UTF-8 before it', 'Veles-Forever', 'Player-2', mentionBaseTime + 37)
+chat:MarkDirty()
+local um = lastMessages(8)
+assert(string.find(um[1], '|cffffd966', 1, true) == nil, 'Greek letter before the name must prevent a word boundary')
+assert(string.find(um[2], '|cffffd966', 1, true) == nil, 'Greek letter after the name must prevent a word boundary')
+assert(string.find(um[3], '|cffffd966', 1, true) == nil, 'Armenian letter after the name must prevent a word boundary')
+assert(string.find(um[4], '|cffffd966|cff5ef2e4Noxter|r|cffffd966; is followed by Greek punctuation|r', 1, true) ~= nil, 'Unicode punctuation must create a word boundary')
+assert(string.find(um[5], '|cffffd966|cff5ef2e4Noxter|r|cffffd966— is followed by an em dash|r', 1, true) ~= nil, 'supplemental punctuation must create a word boundary')
+assert(string.find(um[6], '|cffffd966|cff5ef2e4Noxter|r|cffffd966🙂 is followed by an emoji|r', 1, true) ~= nil, 'emoji must create a word boundary')
+assert(string.find(um[7], '|cffffd966', 1, true) == nil, 'malformed UTF-8 after the name must fail closed')
+assert(string.find(um[8], '|cffffd966', 1, true) == nil, 'malformed UTF-8 before the name must fail closed')
+
+-- F6: Mention text appearing ONLY inside a WoW hyperlink visible label must NOT trigger mention highlighting;
+-- mention outside the hyperlink alongside the hyperlink MUST trigger highlighting.
+chat:ClearHistory()
+chat:RecordMessage('Дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r впав', 'Veles-Forever', 'Player-2', mentionBaseTime + 40)
+chat:RecordMessage('Noxter, дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r впав', 'Veles-Forever', 'Player-2', mentionBaseTime + 41)
+chat:MarkDirty()
+local lm = lastMessages(2)
+assert(string.find(lm[1], '|cffffd966', 1, true) == nil, 'mention only inside hyperlink label must not trigger highlight')
+assert(string.find(lm[2], '|cffffd966|cff5ef2e4Noxter|r|cffffd966, дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r|cffffd966 впав|r', 1, true) ~= nil,
+    'mention outside hyperlink alongside hyperlink must highlight only outside text')
+
+UnitName = origUnitName
+GetNumGuildMembers = origNumMembers
+GetGuildRosterInfo = origRosterInfo2
+fireRosterUpdate()
 ''')
 
 print('GuildChat checks passed')

@@ -76,6 +76,15 @@ local function stripWowFormatting(text)
     return clean
 end
 
+local function stripWowFormattingForMention(text)
+    if not isUsableString(text) then return '' end
+    local clean = string.gsub(text, '|H[^|]*|h.-|h', ' ')
+    clean = string.gsub(clean, '|c%x%x%x%x%x%x%x%x', '')
+    clean = string.gsub(clean, '|r', '')
+    clean = string.gsub(clean, '|T[^|]*|t', '')
+    return clean
+end
+
 local pendingItemIds = nil
 local itemRefreshPending = false
 
@@ -155,12 +164,12 @@ local function currentScopeKey()
     return realm .. '\001' .. guild
 end
 
-local classCache, levelCache, lastCacheScope = {}, {}, nil
+local classCache, levelCache, rosterNamesCache, lastCacheScope = {}, {}, nil, nil
 
 local function ensureScopeBucket(createIfMissing)
     local key = currentScopeKey()
     if key ~= lastCacheScope then
-        classCache, levelCache, lastCacheScope = {}, {}, key
+        classCache, levelCache, rosterNamesCache, lastCacheScope = {}, {}, nil, key
     end
     local db = OldKraken.DB
     if not key or type(db) ~= 'table' then return nil, nil end
@@ -211,12 +220,14 @@ local function pruneEntries(entries, now)
 end
 
 local function scanRosterCache(author)
-    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and isUsableString(author) then
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        rosterNamesCache = {}
         local total = GetNumGuildMembers() or 0
         for i = 1, total do
             local name, _, _, level, _, _, _, _, _, _, classFileName = GetGuildRosterInfo(i)
             local short = name and shortName(name) or ''
             if isUsableString(short) then
+                rosterNamesCache[utf8Lower(short)] = true
                 if isUsableString(classFileName) then
                     classCache[short] = classFileName
                 end
@@ -225,9 +236,17 @@ local function scanRosterCache(author)
                 end
             end
         end
-        if classCache[author] == nil then classCache[author] = false end
-        if levelCache[author] == nil then levelCache[author] = false end
+        if isUsableString(author) then
+            if classCache[author] == nil then classCache[author] = false end
+            if levelCache[author] == nil then levelCache[author] = false end
+        end
     end
+end
+
+local function getRosterNamesCache()
+    if rosterNamesCache ~= nil then return rosterNamesCache end
+    scanRosterCache(nil)
+    return rosterNamesCache or {}
 end
 
 local function resolveClassFile(guid, author)
@@ -528,6 +547,13 @@ local function ensureCopyDialog()
     d.scroll = scroll
     d.edit = edit
     d:Hide()
+    if type(UISpecialFrames) == 'table' then
+        local exists = false
+        for i = 1, #UISpecialFrames do
+            if UISpecialFrames[i] == 'OldKrakenGuildChatCopyDialog' then exists = true; break end
+        end
+        if not exists then table.insert(UISpecialFrames, 'OldKrakenGuildChatCopyDialog') end
+    end
     pageState.copyDialog = d
     return d
 end
@@ -544,8 +570,17 @@ end
 local function showCopyDialog(titleText, bodyText)
     local d = ensureCopyDialog()
     local text = bodyText or ''
+    local isSingleLine = not string.find(text, '\n', 1, true) and #text <= 80
+    if type(d.SetSize) == 'function' then
+        d:SetSize(isSingleLine and 360 or 600, isSingleLine and 120 or 360)
+    end
+    if type(d.edit.SetWidth) == 'function' then
+        d.edit:SetWidth(isSingleLine and 300 or 540)
+    end
     d.title:SetText(titleText)
-    if d.edit.SetHeight then d.edit:SetHeight(estimateTextHeight(text)) end
+    if d.edit.SetHeight then
+        d.edit:SetHeight(isSingleLine and 32 or estimateTextHeight(text))
+    end
     d.edit:SetText(text)
     if d.scroll and d.scroll.UpdateScrollChildRect then d.scroll:UpdateScrollChildRect() end
     d:Show()
@@ -558,6 +593,11 @@ local function openAuthorMenu(author)
     pageState.ctxAuthor = author
     if not pageState.ctxMenu then
         pageState.ctxMenu = CreateFrame('Frame', 'OldKrakenGuildChatAuthorMenu', UIParent, 'UIDropDownMenuTemplate')
+        if UIStyle and type(UIStyle.PrepareContextMenu) == 'function' then
+            UIStyle.PrepareContextMenu(pageState.ctxMenu)
+        else
+            pageState.ctxMenu.oldKrakenStyled = true
+        end
         UIDropDownMenu_Initialize(pageState.ctxMenu, function(_, level)
             local target = pageState.ctxAuthor
             if not target then return end
@@ -595,7 +635,25 @@ local function openAuthorMenu(author)
         end, 'MENU')
     end
     if type(ToggleDropDownMenu) == 'function' then
+        if UIStyle and type(UIStyle.PrepareContextMenu) == 'function' then
+            UIStyle.PrepareContextMenu(pageState.ctxMenu)
+        end
         ToggleDropDownMenu(1, nil, pageState.ctxMenu, 'cursor', 0, 0)
+        local list = _G and _G.DropDownList1
+        if list and list.IsShown and list:IsShown() then
+            if UIStyle and type(UIStyle.StyleDropDownList) == 'function' then
+                UIStyle.StyleDropDownList(list)
+            end
+            if type(GetCursorPosition) == 'function' and type(list.ClearAllPoints) == 'function'
+                and type(list.SetPoint) == 'function' and type(list.GetEffectiveScale) == 'function' then
+                local cx, cy = GetCursorPosition()
+                local eff = tonumber((list:GetEffectiveScale())) or 1
+                if cx and cy and eff > 0 then
+                    list:ClearAllPoints()
+                    list:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', cx / eff, cy / eff)
+                end
+            end
+        end
     end
 end
 
@@ -618,6 +676,285 @@ local function syncScrollbar()
     pageState.syncingScroll = false
 end
 
+local MENTION_HIGHLIGHT_HEX = 'ffd966'
+local MENTION_NAME_HEX = '5ef2e4'
+
+local function isAsciiWordByte(b)
+    return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+end
+
+local function decodeUtf8Codepoint(str, pos)
+    local first = string.byte(str, pos)
+    if not first then return nil end
+    if first < 128 then return first, pos + 1 end
+
+    local count, codepoint, minimum
+    if first >= 194 and first <= 223 then
+        count, codepoint, minimum = 2, first - 192, 128
+    elseif first >= 224 and first <= 239 then
+        count, codepoint, minimum = 3, first - 224, 2048
+    elseif first >= 240 and first <= 244 then
+        count, codepoint, minimum = 4, first - 240, 65536
+    else
+        return nil
+    end
+
+    for offset = 1, count - 1 do
+        local byte = string.byte(str, pos + offset)
+        if not byte or byte < 128 or byte > 191 then return nil end
+        codepoint = codepoint * 64 + byte - 128
+    end
+
+    if codepoint < minimum or codepoint > 1114111
+        or (codepoint >= 55296 and codepoint <= 57343) then
+        return nil
+    end
+    return codepoint, pos + count
+end
+
+local function isUnicodeSeparatorOrPunctuation(codepoint)
+    if codepoint == 160 or codepoint == 5760
+        or (codepoint >= 8192 and codepoint <= 8202)
+        or codepoint == 8232 or codepoint == 8233 or codepoint == 8239
+        or codepoint == 8287 or codepoint == 12288 then
+        return true
+    end
+
+    if codepoint == 161 or codepoint == 167 or codepoint == 171
+        or codepoint == 182 or codepoint == 183 or codepoint == 187
+        or codepoint == 191 or codepoint == 894 or codepoint == 903
+        or (codepoint >= 1370 and codepoint <= 1375)
+        or codepoint == 1417 or codepoint == 1418
+        or codepoint == 1470 or codepoint == 1472 or codepoint == 1475 or codepoint == 1478
+        or (codepoint >= 1545 and codepoint <= 1546)
+        or (codepoint >= 1548 and codepoint <= 1549)
+        or (codepoint >= 1563 and codepoint <= 1567)
+        or (codepoint >= 1642 and codepoint <= 1645)
+        or codepoint == 1748 or (codepoint >= 2404 and codepoint <= 2405)
+        or codepoint == 3663 or (codepoint >= 3674 and codepoint <= 3675)
+        or (codepoint >= 3841 and codepoint <= 3851)
+        or (codepoint >= 4170 and codepoint <= 4175)
+        or (codepoint >= 4960 and codepoint <= 4968)
+        or (codepoint >= 6094 and codepoint <= 6095)
+        or (codepoint >= 7124 and codepoint <= 7130)
+        or (codepoint >= 8208 and codepoint <= 8303)
+        or (codepoint >= 11776 and codepoint <= 11903)
+        or (codepoint >= 12289 and codepoint <= 12351)
+        or (codepoint >= 65104 and codepoint <= 65135)
+        or (codepoint >= 65281 and codepoint <= 65295)
+        or (codepoint >= 65306 and codepoint <= 65312)
+        or (codepoint >= 65339 and codepoint <= 65344)
+        or (codepoint >= 65371 and codepoint <= 65381)
+        or (codepoint >= 9728 and codepoint <= 10175)
+        or (codepoint >= 127744 and codepoint <= 129791) then
+        return true
+    end
+    return false
+end
+
+local function isWordCodepoint(codepoint)
+    if codepoint < 128 then return isAsciiWordByte(codepoint) end
+    -- Unknown non-ASCII codepoints are treated as word characters (fail closed).
+    return not isUnicodeSeparatorOrPunctuation(codepoint)
+end
+
+local function isWordBoundaryBefore(str, pos)
+    if pos <= 1 then return true end
+    local startPos = pos - 1
+    local byte = string.byte(str, startPos)
+    local continuationCount = 0
+    while byte and byte >= 128 and byte <= 191 and continuationCount < 3 do
+        startPos = startPos - 1
+        continuationCount = continuationCount + 1
+        byte = string.byte(str, startPos)
+    end
+    if not byte then return true end
+
+    local codepoint, nextPos = decodeUtf8Codepoint(str, startPos)
+    if not codepoint or nextPos ~= pos then return false end
+    return not isWordCodepoint(codepoint)
+end
+
+local function isWordBoundaryAfter(str, endPos)
+    if endPos >= #str then return true end
+    local codepoint = decodeUtf8Codepoint(str, endPos + 1)
+    if not codepoint then return false end
+    return not isWordCodepoint(codepoint)
+end
+
+local function getCurrentPlayerNameParts()
+    if type(UnitName) ~= 'function' then return nil, nil end
+    local ok, first, second = pcall(UnitName, 'player')
+    if not ok or not isUsableString(first) then return nil, nil end
+    first = shortName(first)
+    first = string.gsub(first, '^%s*(.-)%s*$', '%1')
+    if first == '' then return nil, nil end
+    if isUsableString(second) then
+        second = shortName(second)
+        second = string.gsub(second, '^%s*(.-)%s*$', '%1')
+        if second ~= '' and not string.find(first, '%s') then
+            return utf8Lower(first .. ' ' .. second), utf8Lower(first)
+        end
+    end
+    local spaceFirst = string.match(first, '^(%S+)%s+%S')
+    if spaceFirst then
+        return utf8Lower(first), utf8Lower(spaceFirst)
+    end
+    return utf8Lower(first), utf8Lower(first)
+end
+
+local function isMentionOfCurrentPlayer(entry)
+    local fullLower, firstLower = getCurrentPlayerNameParts()
+    if not fullLower or not firstLower then return false end
+    local authorLower = utf8Lower(shortName(entry and entry.a or ''))
+    if authorLower ~= '' and authorLower == fullLower then
+        return false
+    end
+    local rawMsg = entry and entry.m or ''
+    if not isUsableString(rawMsg) then return false end
+    local cleanMsg = utf8Lower(stripWowFormattingForMention(localizeLinks(rawMsg)))
+    if cleanMsg == '' then return false end
+
+    local hasSurname = fullLower ~= firstLower
+    local rosterNames = hasSurname and getRosterNamesCache() or nil
+    local searchFrom = 1
+    local fullLen = #fullLower
+    while true do
+        local s, e = string.find(cleanMsg, firstLower, searchFrom, true)
+        if not s then break end
+        if isWordBoundaryBefore(cleanMsg, s) then
+            if hasSurname and string.sub(cleanMsg, s, s + fullLen - 1) == fullLower and isWordBoundaryAfter(cleanMsg, s + fullLen - 1) then
+                return true
+            end
+            if isWordBoundaryAfter(cleanMsg, e) then
+                local suppressed = false
+                if rosterNames then
+                    local afterSpace, nextWord = string.match(cleanMsg, '^(%s+)([^%s%c%p]+)', e + 1)
+                    if afterSpace and nextWord then
+                        local candidateFull = firstLower .. ' ' .. nextWord
+                        if candidateFull ~= fullLower and rosterNames[candidateFull] then
+                            suppressed = true
+                        end
+                    end
+                end
+                if not suppressed then
+                    return true
+                end
+            end
+        end
+        searchFrom = e + 1
+    end
+    return false
+end
+
+local function highlightPlainSegment(segment, fullLower, firstLower, rosterNames)
+    if segment == '' then return '', false end
+    local lowerSeg = utf8Lower(segment)
+    local hasSurname = fullLower ~= firstLower
+    local fullLen = #fullLower
+    local out = {}
+    local cursor = 1
+    local searchFrom = 1
+    local matched = false
+
+    while true do
+        local s, e = string.find(lowerSeg, firstLower, searchFrom, true)
+        if not s then break end
+        local matchEnd = nil
+        if isWordBoundaryBefore(lowerSeg, s) then
+            if hasSurname and string.sub(lowerSeg, s, s + fullLen - 1) == fullLower and isWordBoundaryAfter(lowerSeg, s + fullLen - 1) then
+                matchEnd = s + fullLen - 1
+            elseif isWordBoundaryAfter(lowerSeg, e) then
+                local suppressed = false
+                if rosterNames then
+                    local afterSpace, nextWord = string.match(lowerSeg, '^(%s+)([^%s%c%p]+)', e + 1)
+                    if afterSpace and nextWord then
+                        local candidateFull = firstLower .. ' ' .. nextWord
+                        if candidateFull ~= fullLower and rosterNames[candidateFull] then
+                            suppressed = true
+                        end
+                    end
+                end
+                if not suppressed then
+                    matchEnd = e
+                end
+            end
+        end
+        if matchEnd then
+            matched = true
+            if s > cursor then
+                out[#out + 1] = string.sub(segment, cursor, s - 1)
+            end
+            out[#out + 1] = '|cff' .. MENTION_NAME_HEX .. string.sub(segment, s, matchEnd) .. '|r|cff' .. MENTION_HIGHLIGHT_HEX
+            cursor = matchEnd + 1
+            searchFrom = matchEnd + 1
+        else
+            searchFrom = e + 1
+        end
+    end
+
+    if not matched then return segment, false end
+    if cursor <= #segment then
+        out[#out + 1] = string.sub(segment, cursor)
+    end
+    return table.concat(out), true
+end
+
+local function highlightMentionText(msg)
+    if not isUsableString(msg) then return msg end
+    local fullLower, firstLower = getCurrentPlayerNameParts()
+    if not fullLower or not firstLower then
+        local colored = string.gsub(msg, '|r', '|r|cff' .. MENTION_HIGHLIGHT_HEX)
+        return '|cff' .. MENTION_HIGHLIGHT_HEX .. colored .. '|r'
+    end
+    local rosterNames = (fullLower ~= firstLower) and getRosterNamesCache() or nil
+    local out = {}
+    local pos = 1
+    local len = #msg
+    while pos <= len do
+        local pipe = string.find(msg, '|', pos, true)
+        if not pipe then
+            local seg = highlightPlainSegment(string.sub(msg, pos), fullLower, firstLower, rosterNames)
+            out[#out + 1] = seg
+            break
+        end
+        if pipe > pos then
+            local seg = highlightPlainSegment(string.sub(msg, pos, pipe - 1), fullLower, firstLower, rosterNames)
+            out[#out + 1] = seg
+        end
+        local nextChar = string.sub(msg, pipe + 1, pipe + 1)
+        if nextChar == 'r' then
+            out[#out + 1] = '|r|cff' .. MENTION_HIGHLIGHT_HEX
+            pos = pipe + 2
+        elseif nextChar == 'c' and string.match(msg, '|c%x%x%x%x%x%x%x%x', pipe) then
+            out[#out + 1] = string.sub(msg, pipe, pipe + 9)
+            pos = pipe + 10
+        elseif nextChar == 'H' then
+            local _, hEnd = string.find(msg, '|H[^|]*|h.-|h', pipe)
+            if hEnd then
+                out[#out + 1] = string.sub(msg, pipe, hEnd)
+                pos = hEnd + 1
+            else
+                out[#out + 1] = '|'
+                pos = pipe + 1
+            end
+        elseif nextChar == 'T' then
+            local _, tEnd = string.find(msg, '|T[^|]*|t', pipe)
+            if tEnd then
+                out[#out + 1] = string.sub(msg, pipe, tEnd)
+                pos = tEnd + 1
+            else
+                out[#out + 1] = '|'
+                pos = pipe + 1
+            end
+        else
+            out[#out + 1] = '|'
+            pos = pipe + 1
+        end
+    end
+    return '|cff' .. MENTION_HIGHLIGHT_HEX .. table.concat(out) .. '|r'
+end
+
 local function formatFeedLine(e)
     local author = e.a or '?'
     local lvl = type(e.l) == 'number' and e.l > 0 and e.l or nil
@@ -629,6 +966,9 @@ local function formatFeedLine(e)
         if type(formatted) == 'string' and formatted ~= '' then
             msg = formatted
         end
+    end
+    if isMentionOfCurrentPlayer(e) then
+        msg = highlightMentionText(msg)
     end
     return string.format(
         '|cff8b96a8%s|r  %s|cff%s|Hplayer:%s|h[%s]|h:|r %s',
@@ -764,13 +1104,16 @@ local function createPage(parent)
     local g = OldKraken.UIHub and OldKraken.UIHub.geometry
     page:SetSize(g and g.pageWidth or 900, g and g.pageHeight or 608)
 
-    local sub = UIStyle.Label(page, T('Історія гільдійського чату за останні 7 днів: пошук, ПКМ-меню, відповідь, копіювання'), 12, 'mutedText')
-    sub:SetPoint('TOPLEFT', page, 'TOPLEFT', 4, -46)
+    local pageW = (g and g.pageWidth or 900) - 4
+
+    local toolbar = UIStyle.PanelFrame(page, 'panelEdge')
+    toolbar:SetSize(pageW, 44)
+    toolbar:SetPoint('TOPLEFT', page, 'TOPLEFT', 0, -46)
 
     local searchBox = CreateFrame('EditBox', nil, page, 'InputBoxTemplate')
     UIStyle.Input(searchBox, {rounded = true})
-    searchBox:SetSize(280, 32)
-    searchBox:SetPoint('TOPLEFT', sub, 'BOTTOMLEFT', 0, -10)
+    searchBox:SetSize(400, 28)
+    searchBox:SetPoint('LEFT', toolbar, 'LEFT', 10, 0)
     searchBox:SetAutoFocus(false)
     local searchHint = UIStyle.Label(searchBox, T("Пошук у чаті: ім'я чи слово..."), 11, 'mutedText')
     searchHint:SetPoint('LEFT', searchBox, 'LEFT', 12, 0)
@@ -780,9 +1123,8 @@ local function createPage(parent)
     searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
 
     local copyBtn = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
-    copyBtn:SetSize(112, 32)
-    copyBtn:SetPoint('TOP', searchBox, 'TOP', 0, 0)
-    copyBtn:SetPoint('RIGHT', page, 'RIGHT', -4, 0)
+    copyBtn:SetSize(112, 28)
+    copyBtn:SetPoint('RIGHT', toolbar, 'RIGHT', -10, 0)
     copyBtn:SetText(T('Копіювати'))
     UIStyle.Button(copyBtn, 'secondary', {rounded = true})
     copyBtn:SetScript('OnClick', function()
@@ -795,15 +1137,25 @@ local function createPage(parent)
         showCopyDialog(T('Копіювання історії чату (Ctrl+C)'), text)
     end)
 
-    local onlineLabel = UIStyle.Label(page, '', 12, 'mutedText')
+    local onlineLabel = UIStyle.Label(toolbar, '', 12, 'mutedText')
     onlineLabel:SetPoint('RIGHT', copyBtn, 'LEFT', -14, 0)
 
     local feedPanel = UIStyle.PanelFrame(page, 'panelEdge')
-    feedPanel:SetPoint('TOPLEFT', searchBox, 'BOTTOMLEFT', 0, -10)
+    feedPanel:SetPoint('TOPLEFT', toolbar, 'BOTTOMLEFT', 0, -10)
     feedPanel:SetPoint('BOTTOMRIGHT', page, 'BOTTOMRIGHT', -4, 68)
+    if feedPanel.fill and type(feedPanel.fill.SetColorTexture) == 'function' then
+        feedPanel.fill:SetColorTexture(0.025, 0.032, 0.048, 0.85)
+    end
+    if type(feedPanel.borderEdges) == 'table' then
+        for _, edge in ipairs(feedPanel.borderEdges) do
+            if type(edge.SetColorTexture) == 'function' then
+                edge:SetColorTexture(0.20, 0.23, 0.29, 0.22)
+            end
+        end
+    end
 
     local feed = CreateFrame('ScrollingMessageFrame', 'OldKrakenGuildChatFeed', feedPanel)
-    feed:SetPoint('TOPLEFT', feedPanel, 'TOPLEFT', 14, -12)
+    feed:SetPoint('TOPLEFT', feedPanel, 'TOPLEFT', 16, -12)
     feed:SetPoint('BOTTOMRIGHT', feedPanel, 'BOTTOMRIGHT', -22, 12)
     if feed.SetFont then feed:SetFont(UIStyle.FontPath('regular'), 13, '') end
     if feed.SetSpacing then feed:SetSpacing(5) end
@@ -1048,6 +1400,7 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
     elseif event == 'GUILD_ROSTER_UPDATE' then
         classCache = {}
         levelCache = {}
+        rosterNamesCache = nil
         if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
             updateOnlineCount()
         end

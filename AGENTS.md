@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.15-alpha.1`, схема SavedVariables — `v6`, у TOC завантажуються 27 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
+> **Версія в `OldKraken.toc` — `0.5.16`, схема SavedVariables — `v7`, у TOC завантажуються 28 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-27 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
+28 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
 
 ---
 
@@ -47,7 +47,9 @@
 - У звітах описуй фактичні відмінності за змістом. Якщо відсутні коміти не потрібні `alpha`, прямо зазначай: **синхронізація не потрібна**.
 
 
-**Стандартний цикл інтеграції в `alpha`:** Agent 1 працює в окремій task-гілці від перевіреного актуального `alpha`; після явного погодження scope може комітити й пушити лише цю task-гілку. Agent 2 перевіряє фактичний diff, докази тестів і відповідність погодженому scope. Після окремого дозволу власника Agent 2 інтегрує зміни безпосередньо в `alpha`, без PR. Перед інтеграцією перевіряється актуальний SHA `alpha`; чужі коміти не перезаписуються. Після push у `alpha` запускається `validate-pr.yml`. **PR не створювати й не використовувати**; змінити це правило можна лише окремим явним рішенням власника. Agent 1 ніколи не пушить безпосередньо в `alpha` або `main`.
+**Стандартний цикл інтеграції через GitHub Actions runner:** Agent 1 працює в окремій task-гілці від перевіреного актуального `alpha`; після явного погодження scope може комітити й пушити лише цю task-гілку. Agent 2 перевіряє фактичний diff, докази тестів і відповідність погодженому scope. Після окремого дозволу власника Agent 2 інтегрує зміни безпосередньо в `alpha`, без PR. Перед інтеграцією перевіряється актуальний SHA `alpha`; чужі коміти не перезаписуються. Після push у `alpha` запускається `validate-pr.yml`. **PR не створювати й не використовувати**; змінити це правило можна лише окремим явним рішенням власника. У цьому стандартному runner-процесі Agent 1 не пушить безпосередньо в `alpha` або `main`.
+
+Якщо власник працює з Agent 1 напряму в IDE, це окремий канал роботи: не приписуй його дії GitHub Actions runner і оцінюй їх за прямими вказівками власника та фактичним diff. Незалежно від каналу, прямі зміни в `alpha` або `main` потребують явного дозволу власника.
 
 **Перед початком роботи завжди:** перевіряй `git status -sb` + `git log --oneline -1` у поточній робочій копії. Не роби `git reset --hard`, `git checkout .`, `git stash` без підтвердження користувача.
 
@@ -60,7 +62,7 @@
 ```
 Database.lua          Locale.lua          Core.lua            UIHub.lua
 Communication.lua     GuildRoster.lua     GuildRosterHistory.lua
-GuildRosterAlts.lua   GuildChat.lua         ActivityCatalog.lua
+GuildRosterAlts.lua   GuildRosterObservations.lua  GuildChat.lua  ActivityCatalog.lua
 GroupFinder.lua       GroupFinderIntegration.lua   GroupFinderChat.lua
 ItemLinkLocale.lua    GroupFinderUI.lua     GroupFinderAPI.lua
 GuildEvents.lua       Workshop.lua          WorkshopRecipes.lua
@@ -76,7 +78,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 - `WorkshopDeliveries.lua` на file scope робить `local orders = OldKraken.WorkshopOrders` → **мусить вантажитися після `WorkshopOrders.lua`**.
 - `UIHub.lua` вантажиться **до** сторінок: кожна сторінка реєструється через `UIHub:RegisterPage(key, title, shortcut, create)` на file scope, і **порядок реєстрації = порядок вкладок**.
 - `ActivityCatalog.lua` вантажиться до `GuildEvents.lua` і `GroupFinderUI.lua`, які читають його на file scope.
-- `GuildRosterHistory.lua` і `GuildChat.lua` вантажаться відразу після `GuildRoster.lua`; `WhatsNew.lua` — останнім, після `ChatLayoutSwitcher.lua`.
+- `GuildRosterHistory.lua` вантажиться відразу після `GuildRoster.lua`; `GuildRosterAlts.lua` і `GuildRosterObservations.lua` — після історії; `GuildChat.lua` — після спостережень. `WhatsNew.lua` — останнім, після `ChatLayoutSwitcher.lua`.
 - **Файли, які додаєш у `OldKraken.toc`, мають існувати** — CI (`validate-pr.yml`) і обидва packaging-воркфлоу парсять TOC через `awk` і падають, якщо файлу немає.
 
 ---
@@ -100,9 +102,9 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 `## SavedVariables: OldKrakenDB` — один глобальний SavedVariables, `OldKraken.DB` — живий хендл.
 
-**`SCHEMA_VERSION = 6`** у `Database.lua`.
+**`SCHEMA_VERSION = 7`** у `Database.lua`.
 
-Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6:
+Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6 → 7:
 
 | Порог | Що додає |
 |---|---|
@@ -112,6 +114,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 | `< 4` | `guildChat` |
 | `< 5` | `roster.altLinks` та секції альтів |
 | `< 6` | `statics` для постійних рейдових складів |
+| `< 7` | `roster.observations` для локальних спостережень ростера |
 
 Правила:
 - **Ніколи не видаляй і не перейменовуй поля** в міграціях — «Schema migrations must preserve existing SavedVariables wherever possible». Додавай `EnsureTable` для нової секції + новий `schemaVersion`.
@@ -134,7 +137,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`, `_perfBootOnce`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 

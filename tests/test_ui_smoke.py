@@ -210,7 +210,7 @@ assert(not ui.tabs[2].button.activeMark:IsShown())
 assert(ui.rows[1].art.width == 64 and ui.rows[1].art.height == 64)
 assert(ui.rows[1].art.texCoord[2] - ui.rows[1].art.texCoord[1]
     == ui.rows[1].art.texCoord[4] - ui.rows[1].art.texCoord[3])
-assert(ui.alertButton.width == 168 and ui.alertButton.height == 31)
+assert(ui.alertButton.width == 168 and ui.alertButton.height == 26)
 assert(ui.searchFilter.width == 170)
 assert(ui.minLevelFilter.width == 44 and ui.maxLevelFilter.width == 44)
 assert(ui.resetFilterButton.width == 63 and ui.resetFilterButton.height == 28)

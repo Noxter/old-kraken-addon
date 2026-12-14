@@ -53,7 +53,8 @@ for _, source in ipairs({
             dungeonLabels[entry.value] = entry.label
             if entry.min and entry.max then
                 dungeonLevels[entry.value] = entry
-                dungeonCategories[entry.value] = source.category
+                dungeonCategories[entry.value] = dungeonCategories[entry.value] or {}
+                dungeonCategories[entry.value][source.category] = true
             end
         end
     end
@@ -1109,14 +1110,14 @@ refresh=function()
     end
     if tab == 'create' and requestsWindow then requestsWindow:Hide() end
     local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
-    window.detailPanel:SetShown(tab ~= 'create')
-    window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests)
-    local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     local g
     if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
         g = Finder.groups[selected]
         if type(g) ~= 'table' then g = nil end
     end
+    window.detailPanel:SetShown(tab ~= 'create' and (g ~= nil or showingRequests))
+    window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests and g ~= nil)
+    local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     if type(detailsScrollBar) == 'table' and detailsScrollBar.SetShown then
         detailsScrollBar:SetShown(g ~= nil and type(g.members) == 'table' and #g.members > 3)
     end
@@ -1538,7 +1539,7 @@ local function createWindow(parent)
     f.alertButton = button(f, T('Сповіщення: увімк.'), 732, 0, 168, function()
         if Finder:SetGroupAlertsEnabled(not Finder:GroupAlertsEnabled()) then refresh()
         else chatError(T('Old Kraken: не вдалося зберегти налаштування сповіщень.')) end
-    end, 31)
+    end, 26)
     local alertLabel = f.alertButton:GetFontString()
     if alertLabel then
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(alertLabel, 12) end
@@ -1618,12 +1619,12 @@ local function createWindow(parent)
     end
 
     f.emptyList = f:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
-    f.emptyList:SetPoint('TOP', f.listScroll, 'TOP', 0, -135)
-    f.emptyList:SetWidth(460); f.emptyList:SetJustifyH('CENTER')
+    f.emptyList:SetPoint('TOP', f, 'TOP', 0, -295)
+    f.emptyList:SetWidth(520); f.emptyList:SetJustifyH('CENTER')
     if type(f.emptyList.SetSpacing) == 'function' then f.emptyList:SetSpacing(5) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.emptyList, 14) end
     f.emptyList:SetText(T('Доступних груп поки немає.\nСтворіть перше оголошення для гільдії.'))
-    f.emptyAction = button(f, T('Створити оголошення'), 182, -365, 190, function()
+    f.emptyAction = button(f, T('Створити оголошення'), 0, -355, 190, function()
         local hasFilters = filterCategory ~= 'all' or filterRole ~= '' or filterFree or filterDungeon ~= ''
             or (f.searchFilter:GetText() or '') ~= '' or (f.minLevelFilter:GetText() or '') ~= '' or (f.maxLevelFilter:GetText() or '') ~= ''
         if tab == 'all' and hasFilters then
@@ -2003,7 +2004,7 @@ local function createWindow(parent)
         local firstFit,selectedIndex
         local items = {{value='', label=emptyActivityText(), isAny=true}}
         for _,entry in ipairs(catalog[category] or catalog.dungeon) do
-            if entry.value~='' then
+            if entry.value~='' and entry.value~='ubrs' then
                 local fits=(not isDungeonCat) or level==0 or (entry.min and entry.max and level>=entry.min-2 and level<=entry.max+2)
                 if (not filterByLevel) or fits or entry.value==dungeon then
                     items[#items+1]=entry
@@ -3051,16 +3052,50 @@ OldKraken:On('GUILD_EVENTS_ALERT_SETTING', function()
 end)
 OldKraken:On('WORKSHOP_ALERT_SETTING', function() Finder:SyncAlertVisibility('workshop') end)
 
+local function stripRealmSuffix(name)
+    if type(name) ~= 'string' or name == '' then return nil end
+    local dash = string.find(name, '-', 1, true)
+    if dash then name = string.sub(name, 1, dash - 1) end
+    return name ~= '' and name or nil
+end
+
+local function currentFullPlayerName()
+    if type(UnitName) ~= 'function' then return nil end
+    local first, second = UnitName('player')
+    if type(first) ~= 'string' or first == '' then return nil end
+    local realm = type(GetRealmName) == 'function' and GetRealmName() or nil
+    if type(second) == 'string' and second ~= '' and second ~= realm then
+        return stripRealmSuffix(first .. ' ' .. second)
+    end
+    return stripRealmSuffix(first)
+end
+
+local function groupMatchesOwnLevel(effectiveMin, effectiveMax)
+    if not effectiveMin or not effectiveMax then return true end
+    if effectiveMin > effectiveMax then return false end
+    local level = type(UnitLevel) == 'function' and tonumber(UnitLevel('player'))
+    if not level or level < 1 then return false end
+    if level >= effectiveMin and level <= effectiveMax then return true end
+    local alts = OldKraken.GuildRosterAlts
+    if alts and type(alts.GetOwnCharacters) == 'function' then
+        local playerName = currentFullPlayerName()
+        for _, char in ipairs(alts:GetOwnCharacters()) do
+            local charName = type(char) == 'table' and stripRealmSuffix(char.name) or nil
+            local charLevel = type(char) == 'table' and tonumber(char.level)
+            if charName ~= playerName and charLevel and charLevel >= 1 and charLevel >= effectiveMin and charLevel <= effectiveMax then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 OldKraken:On('GROUP_FINDER_NEW', function(group)
     if not groupAlertsEnabled() then return end
-    local activityRange = (group.category == 'dungeon' or group.category == 'raid') and type(group.dungeon) == 'string' and group.dungeon ~= '' and dungeonCategories[group.dungeon] == group.category and dungeonLevels[group.dungeon] or nil
+    local activityRange = (group.category == 'dungeon' or group.category == 'raid') and type(group.dungeon) == 'string' and group.dungeon ~= '' and dungeonCategories[group.dungeon] and dungeonCategories[group.dungeon][group.category] and dungeonLevels[group.dungeon] or nil
     local effectiveMin = group.minLevel and activityRange and math.max(group.minLevel, activityRange.min) or group.minLevel or (activityRange and activityRange.min)
     local effectiveMax = group.maxLevel and activityRange and math.min(group.maxLevel, activityRange.max) or group.maxLevel or (activityRange and activityRange.max)
-    if effectiveMin and effectiveMax then
-        if effectiveMin > effectiveMax then return end
-        local level = type(UnitLevel) == 'function' and tonumber(UnitLevel('player'))
-        if not level or level < 1 or level < effectiveMin or level > effectiveMax then return end
-    end
+    if not groupMatchesOwnLevel(effectiveMin, effectiveMax) then return end
     refreshPeople()
     local free = math.max(0, group.maxSize - #group.members)
     local actual = group.partyObserved and 1 or (#group.members <= 1 and #group.members or nil)
