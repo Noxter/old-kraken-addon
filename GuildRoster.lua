@@ -58,6 +58,38 @@ local SORT_LABELS = {
 
 local settings
 local addonFilter = 'all'
+local rankFilter = 'all'
+local minLevelFilter = nil
+local maxLevelFilter = nil
+
+local CYR_LOWER = {
+    ['А'] = 'а', ['Б'] = 'б', ['В'] = 'в', ['Г'] = 'г', ['Ґ'] = 'ґ', ['Д'] = 'д',
+    ['Е'] = 'е', ['Є'] = 'є', ['Ж'] = 'ж', ['З'] = 'з', ['И'] = 'и', ['І'] = 'і',
+    ['Ї'] = 'ї', ['Й'] = 'й', ['К'] = 'к', ['Л'] = 'л', ['М'] = 'м', ['Н'] = 'н',
+    ['О'] = 'о', ['П'] = 'п', ['Р'] = 'р', ['С'] = 'с', ['Т'] = 'т', ['У'] = 'у',
+    ['Ф'] = 'ф', ['Х'] = 'х', ['Ц'] = 'ц', ['Ч'] = 'ч', ['Ш'] = 'ш', ['Щ'] = 'щ',
+    ['Ь'] = 'ь', ['Ю'] = 'ю', ['Я'] = 'я', ['Ё'] = 'ё', ['Ъ'] = 'ъ', ['Ы'] = 'ы',
+    ['Э'] = 'э',
+}
+
+local function utf8Lower(text)
+    if type(text) ~= 'string' or text == '' then return '' end
+    local lowered = string.lower(text)
+    if not string.find(lowered, '[\208\209\210]') then return lowered end
+    return (string.gsub(lowered, '[\208\209\210][\128-\191]', CYR_LOWER))
+end
+
+local function isAccessibleString(value)
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return false end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return false end
+    end
+    return type(value) == 'string'
+end
 
 local function HasAddon(name)
     local comm = OldKraken.Communication
@@ -1018,6 +1050,9 @@ local function ensureMemberMenu()
     catcher:SetFrameStrata('FULLSCREEN')
     catcher:SetAllPoints(UIParent)
     catcher:EnableMouse(true)
+    if type(catcher.RegisterForClicks) == 'function' then
+        catcher:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
+    end
     catcher:Hide()
 
     local menu = CreateFrame('Frame', 'OldKrakenRosterMemberMenu', UIParent)
@@ -1074,7 +1109,36 @@ local function ensureMemberMenu()
     menu.buttons = {}
     menu.items = {}
     menu.catcher = catcher
-    catcher:SetScript('OnClick', function() menu:Hide() end)
+    catcher:SetScript('OnClick', function(_, mouseButton)
+        menu:Hide()
+        if mouseButton == 'RightButton' and rosterFrame and rosterFrame.IsVisible and rosterFrame:IsVisible()
+            and type(GetCursorPosition) == 'function' then
+            local cx, cy = GetCursorPosition()
+            if not cx or not cy then return end
+            local scroll = rosterFrame.scrollFrame
+            if scroll and type(scroll.GetLeft) == 'function' and type(scroll.GetEffectiveScale) == 'function' then
+                local seff = tonumber((scroll:GetEffectiveScale())) or 1
+                local sl, sr, sb, st = scroll:GetLeft(), scroll:GetRight(), scroll:GetBottom(), scroll:GetTop()
+                if sl and sr and sb and st and seff > 0 then
+                    local sx, sy = cx / seff, cy / seff
+                    if sx < sl or sx > sr or sy < sb or sy > st then return end
+                end
+            end
+            for _, row in ipairs(rowFrames) do
+                if row and row.member and row.IsVisible and row:IsVisible() and type(row.GetLeft) == 'function' then
+                    local eff = (type(row.GetEffectiveScale) == 'function' and tonumber((row:GetEffectiveScale()))) or 1
+                    local l, r, b, t = row:GetLeft(), row:GetRight(), row:GetBottom(), row:GetTop()
+                    if l and r and b and t and eff > 0 then
+                        local x, y = cx / eff, cy / eff
+                        if x >= l and x <= r and y >= b and y <= t then
+                            ShowMemberMenu(row)
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end)
     menu:SetScript('OnShow', function() catcher:Show() end)
     menu:SetScript('OnHide', function() catcher:Hide() end)
     if rosterFrame and type(rosterFrame.HookScript) == 'function' then
@@ -1254,6 +1318,41 @@ local function ClassLabel(classToken, fallbackName)
     return T("Усі класи")
 end
 
+local cachedGuildRanks = nil
+
+local function CollectGuildRanks()
+    if cachedGuildRanks then return cachedGuildRanks end
+    local byKey = {}
+    local list = {}
+    for _, member in ipairs(rosterData) do
+        local key = member.rankIndex ~= nil and ('i:' .. tostring(member.rankIndex)) or (member.rank and ('n:' .. member.rank) or nil)
+        if key and not byKey[key] then
+            byKey[key] = true
+            list[#list + 1] = {
+                key = key,
+                index = member.rankIndex,
+                name = member.rank or tostring(member.rankIndex or ''),
+            }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.index ~= b.index then
+            return (a.index or 99) < (b.index or 99)
+        end
+        return (a.name or '') < (b.name or '')
+    end)
+    cachedGuildRanks = list
+    return list
+end
+
+local function RankFilterLabel(value)
+    if value == 'all' then return T("Ранг: усі") end
+    for _, r in ipairs(CollectGuildRanks()) do
+        if r.key == value then return T("Ранг: ") .. r.name end
+    end
+    return T("Ранг: усі")
+end
+
 local function UpdateFilterButtonLabels()
     if not rosterFrame then
         return
@@ -1265,16 +1364,48 @@ local function UpdateFilterButtonLabels()
         settings.class == "ALL" and T("Клас: усі") or (T("Клас: ") .. ClassLabel(settings.class))
     )
     UIDropDownMenu_SetText(rosterFrame.addonFilter, AddonFilterLabel(addonFilter))
+    if rosterFrame.rankDropdown then
+        UIDropDownMenu_SetText(rosterFrame.rankDropdown, RankFilterLabel(rankFilter))
+    end
+    if rosterFrame.filtersButton then
+        local active = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil)
+        local lbl = type(rosterFrame.filtersButton.GetFontString) == 'function' and rosterFrame.filtersButton:GetFontString()
+        local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+        if lbl and type(lbl.SetTextColor) == 'function' then
+            local c = active and (colors.brandGold or {0.88, 0.69, 0.32}) or (colors.text or {0.93, 0.94, 0.96})
+            lbl:SetTextColor(c[1], c[2], c[3])
+        end
+    end
     if rosterFrame.searchHint then
         local focused = rosterFrame.searchBox and type(rosterFrame.searchBox.HasFocus) == "function" and rosterFrame.searchBox:HasFocus()
         rosterFrame.searchHint:SetShown(not focused and (settings.search or "") == "")
     end
 end
 
+local function stripRealmName(name)
+    if type(name) ~= 'string' or name == '' then return '' end
+    return string.match(name, '^([^%-]+)') or name
+end
+
+local function buildRosterLookup()
+    local lookup = {}
+    for _, member in ipairs(rosterData) do
+        local short = stripRealmName(member.name)
+        if short ~= '' then lookup[short] = member end
+    end
+    return lookup
+end
+
 local function MatchesFilters(member)
-    local query = string.lower(settings.search or "")
-    if query ~= "" and not string.find(string.lower(member.name or ""), query, 1, true) then
-        return false
+    local query = utf8Lower(settings.search or "")
+    if query ~= "" then
+        local hit = string.find(member.nameLower or "", query, 1, true)
+            or string.find(member.zoneLower or "", query, 1, true)
+            or string.find(member.rankLower or "", query, 1, true)
+            or string.find(member.publicNoteLower or "", query, 1, true)
+        if not hit then
+            return false
+        end
     end
 
     if settings.status == "online" and not member.isOnline then
@@ -1284,6 +1415,20 @@ local function MatchesFilters(member)
     end
 
     if settings.class ~= "ALL" and member.classFile ~= settings.class then
+        return false
+    end
+
+    if rankFilter ~= 'all' then
+        local memberRankKey = member.rankIndex ~= nil and ('i:' .. tostring(member.rankIndex)) or (member.rank and ('n:' .. member.rank) or nil)
+        if memberRankKey ~= rankFilter then
+            return false
+        end
+    end
+
+    if minLevelFilter and (tonumber(member.level) or 0) < minLevelFilter then
+        return false
+    end
+    if maxLevelFilter and (tonumber(member.level) or 0) > maxLevelFilter then
         return false
     end
 
@@ -1514,14 +1659,14 @@ local function CreateRosterWindow(parent)
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
     OldKraken.UIStyle.Input(searchBox, {rounded = true})
-    searchBox:SetSize(248, 34)
+    searchBox:SetSize(204, 34)
     searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 13, -59)
     searchBox:SetAutoFocus(false)
     searchBox:SetTextInsets(10, 26, 0, 0)
     searchBox:SetText(settings.search or "")
     local searchHint = searchBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     searchHint:SetPoint("LEFT", searchBox, "LEFT", 12, 0)
-    searchHint:SetText(T("Пошук гравця за ім’ям"))
+    searchHint:SetText(T("Ім'я, локація, ранг, нотатка..."))
     local muted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText
     if muted then searchHint:SetTextColor(muted[1], muted[2], muted[3]) end
     searchHint:SetShown((settings.search or "") == "")
@@ -1576,8 +1721,8 @@ local function CreateRosterWindow(parent)
 
     local statusDropdown = CreateFrame("Frame", "OldKrakenRosterStatusDropdown", frame, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(statusDropdown, {rounded = true})
-    statusDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 271 - 16, -57)
-    UIDropDownMenu_SetWidth(statusDropdown, 142)
+    statusDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 227 - 16, -57)
+    UIDropDownMenu_SetWidth(statusDropdown, 128)
     UIDropDownMenu_JustifyText(statusDropdown, "LEFT")
     UIDropDownMenu_Initialize(statusDropdown, function(_, level)
         for _, value in ipairs({"all", "online", "offline"}) do
@@ -1593,8 +1738,8 @@ local function CreateRosterWindow(parent)
 
     local classDropdown = CreateFrame("Frame", "OldKrakenClassDropdown", frame, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(classDropdown, {rounded = true})
-    classDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 459 - 16, -57)
-    UIDropDownMenu_SetWidth(classDropdown, 132)
+    classDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 395 - 16, -57)
+    UIDropDownMenu_SetWidth(classDropdown, 124)
     UIDropDownMenu_JustifyText(classDropdown, "LEFT")
     UIDropDownMenu_Initialize(classDropdown, function(_, level)
         local info = UIDropDownMenu_CreateInfo()
@@ -1624,8 +1769,8 @@ local function CreateRosterWindow(parent)
 
     local filter = CreateFrame('Frame', 'OldKrakenRosterAddonFilter', frame, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(filter, {rounded = true})
-    filter:SetPoint('TOPLEFT', frame, 'TOPLEFT', 637 - 16, -57)
-    UIDropDownMenu_SetWidth(filter, 152)
+    filter:SetPoint('TOPLEFT', frame, 'TOPLEFT', 559 - 16, -57)
+    UIDropDownMenu_SetWidth(filter, 134)
     UIDropDownMenu_JustifyText(filter, 'LEFT')
     UIDropDownMenu_Initialize(filter, function(_, level)
         for _, entry in ipairs({{'all', T(ADDON_LABELS.all)}, {'yes', T(ADDON_LABELS.yes)}, {'unknown', T(ADDON_LABELS.unknown)}}) do
@@ -1649,6 +1794,312 @@ local function CreateRosterWindow(parent)
     end)
     UIDropDownMenu_SetText(filter, AddonFilterLabel(addonFilter)); frame.addonFilter = filter
 
+    local filtersButton = CreateFrame("Button", "OldKrakenRosterFiltersButton", frame, "UIPanelButtonTemplate")
+    OldKraken.UIStyle.Button(filtersButton, nil, {rounded = true})
+    filtersButton:SetSize(72, 34)
+    filtersButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 733, -59)
+    filtersButton:SetText(T("Фільтри"))
+    frame.filtersButton = filtersButton
+
+    local filtersCatcher = CreateFrame("Button", nil, frame)
+    filtersCatcher:SetAllPoints(frame)
+    if type(filtersCatcher.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
+        filtersCatcher:SetFrameLevel((frame:GetFrameLevel() or 1) + 18)
+    end
+    if type(filtersCatcher.EnableMouse) == "function" then filtersCatcher:EnableMouse(true) end
+    if type(filtersCatcher.RegisterForClicks) == "function" then
+        filtersCatcher:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+    filtersCatcher:Hide()
+
+    local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", frame)
+    filtersPopover:SetSize(288, 102)
+    filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
+    if type(filtersPopover.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
+        filtersPopover:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    end
+    if type(filtersPopover.EnableMouse) == "function" then filtersPopover:EnableMouse(true) end
+    local popColors = OldKraken.UIStyle.Colors or {}
+    local popBg = filtersPopover:CreateTexture(nil, "BACKGROUND", nil, -7)
+    popBg:SetAllPoints(filtersPopover)
+    local pCol = popColors.panel or {0.055, 0.07, 0.095, 0.98}
+    popBg:SetColorTexture(pCol[1], pCol[2], pCol[3], 0.98)
+    local pEdgeCol = popColors.buttonEdge or {0.20, 0.23, 0.29, 0.85}
+    for _, side in ipairs({"TOP", "BOTTOM", "LEFT", "RIGHT"}) do
+        local edge = filtersPopover:CreateTexture(nil, "BORDER", nil, -6)
+        if type(edge.SetSnapToPixelGrid) == "function" then edge:SetSnapToPixelGrid(false) end
+        if type(edge.SetTexelSnappingBias) == "function" then edge:SetTexelSnappingBias(0) end
+        if side == "TOP" or side == "BOTTOM" then
+            edge:SetPoint(side .. "LEFT", filtersPopover, side .. "LEFT", 0, 0)
+            edge:SetPoint(side .. "RIGHT", filtersPopover, side .. "RIGHT", 0, 0)
+            edge:SetHeight(1.5)
+        else
+            edge:SetPoint("TOP" .. side, filtersPopover, "TOP" .. side, 0, 0)
+            edge:SetPoint("BOTTOM" .. side, filtersPopover, "BOTTOM" .. side, 0, 0)
+            edge:SetWidth(1.5)
+        end
+        edge:SetColorTexture(pEdgeCol[1], pEdgeCol[2], pEdgeCol[3], pEdgeCol[4] or 1)
+    end
+    filtersPopover:Hide()
+    frame.filtersPopover = filtersPopover
+
+    local hubWasSpecial = false
+    local function setPopoverSpecial(enable)
+        if type(UISpecialFrames) ~= "table" then return end
+        local function removeKey(key)
+            for i = #UISpecialFrames, 1, -1 do
+                if UISpecialFrames[i] == key then
+                    table.remove(UISpecialFrames, i)
+                    return true
+                end
+            end
+            return false
+        end
+        if enable then
+            hubWasSpecial = removeKey("OldKrakenHubFrame")
+            removeKey("OldKrakenRosterFiltersPopover")
+            table.insert(UISpecialFrames, "OldKrakenRosterFiltersPopover")
+        else
+            removeKey("OldKrakenRosterFiltersPopover")
+            if hubWasSpecial then
+                removeKey("OldKrakenHubFrame")
+                table.insert(UISpecialFrames, "OldKrakenHubFrame")
+                hubWasSpecial = false
+            end
+        end
+    end
+
+    filtersPopover:SetScript("OnShow", function()
+        filtersCatcher:Show()
+        setPopoverSpecial(true)
+    end)
+    filtersPopover:SetScript("OnHide", function()
+        filtersCatcher:Hide()
+        setPopoverSpecial(false)
+    end)
+    filtersCatcher:SetScript("OnClick", function()
+        filtersPopover:Hide()
+    end)
+
+    filtersButton:SetScript("OnClick", function()
+        if filtersPopover:IsShown() then
+            filtersPopover:Hide()
+        else
+            filtersPopover:Show()
+        end
+    end)
+    if type(frame.HookScript) == "function" then
+        frame:HookScript("OnHide", function() filtersPopover:Hide() end)
+    end
+
+    local mutedLvl = popColors.mutedText or {0.63, 0.67, 0.73}
+    local rankLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    rankLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -20)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rankLabel, 12, false) end
+    rankLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    rankLabel:SetText(T("Ранг:"))
+
+    local rankDropdown = CreateFrame("Frame", "OldKrakenRosterRankDropdown", filtersPopover, "UIDropDownMenuTemplate")
+    OldKraken.UIStyle.Dropdown(rankDropdown, {rounded = true})
+    rankDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68 - 16, -10)
+    UIDropDownMenu_SetWidth(rankDropdown, 174)
+    UIDropDownMenu_JustifyText(rankDropdown, "LEFT")
+    UIDropDownMenu_Initialize(rankDropdown, function(_, level)
+        local allInfo = UIDropDownMenu_CreateInfo()
+        allInfo.text = T("Ранг: усі")
+        allInfo.value = "all"
+        allInfo.checked = rankFilter == "all"
+        allInfo.func = function()
+            rankFilter = "all"
+            Roster:Render()
+        end
+        UIDropDownMenu_AddButton(allInfo, level)
+
+        for _, r in ipairs(CollectGuildRanks()) do
+            local rk = r
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = rk.name
+            info.value = rk.key
+            info.checked = rankFilter == rk.key
+            info.func = function()
+                rankFilter = rk.key
+                Roster:Render()
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(rankDropdown, RankFilterLabel(rankFilter))
+    frame.rankDropdown = rankDropdown
+
+    local levelLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    levelLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -64)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(levelLabel, 12, false) end
+    levelLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    levelLabel:SetText(T("Рівень:"))
+
+    local function parseLevelBound(box)
+        local txt = box and box:GetText() or ""
+        local n = tonumber(txt)
+        if not n or n < 1 then return nil end
+        if n > 60 then n = 60 end
+        return math.floor(n)
+    end
+
+    local minLevelBox = CreateFrame("EditBox", "OldKrakenRosterMinLevel", filtersPopover, "InputBoxTemplate")
+    OldKraken.UIStyle.Input(minLevelBox, {rounded = true})
+    minLevelBox:SetSize(46, 28)
+    minLevelBox:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68, -56)
+    minLevelBox:SetAutoFocus(false)
+    if minLevelBox.SetNumeric then minLevelBox:SetNumeric(true) end
+    if minLevelBox.SetMaxLetters then minLevelBox:SetMaxLetters(2) end
+    if minLevelBox.SetJustifyH then minLevelBox:SetJustifyH("CENTER") end
+    local minHint = minLevelBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    minHint:SetPoint("CENTER", minLevelBox, "CENTER", 0, 0)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(minHint, 11, false) end
+    minHint:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    minHint:SetText(T("від"))
+    local function syncLevelHints()
+        local minFocused = type(minLevelBox.HasFocus) == "function" and minLevelBox:HasFocus()
+        minHint:SetShown(not minFocused and (minLevelBox:GetText() or "") == "")
+        if frame.maxHint and frame.maxLevelBox then
+            local maxFocused = type(frame.maxLevelBox.HasFocus) == "function" and frame.maxLevelBox:HasFocus()
+            frame.maxHint:SetShown(not maxFocused and (frame.maxLevelBox:GetText() or "") == "")
+        end
+    end
+    minLevelBox:SetScript("OnEditFocusGained", function() minHint:Hide() end)
+    minLevelBox:SetScript("OnEditFocusLost", function() syncLevelHints() end)
+    minLevelBox:SetScript("OnTextChanged", function(self)
+        minLevelFilter = parseLevelBound(self)
+        syncLevelHints()
+        if not drawing then Roster:Render() end
+    end)
+    minLevelBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    minLevelBox:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        filtersPopover:Hide()
+    end)
+    frame.minLevelBox = minLevelBox
+
+    local levelDash = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    levelDash:SetPoint("LEFT", minLevelBox, "RIGHT", 6, 0)
+    if mutedLvl then levelDash:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3]) end
+    levelDash:SetText("–")
+
+    local maxLevelBox = CreateFrame("EditBox", "OldKrakenRosterMaxLevel", filtersPopover, "InputBoxTemplate")
+    OldKraken.UIStyle.Input(maxLevelBox, {rounded = true})
+    maxLevelBox:SetSize(46, 28)
+    maxLevelBox:SetPoint("LEFT", levelDash, "RIGHT", 6, 0)
+    maxLevelBox:SetAutoFocus(false)
+    if maxLevelBox.SetNumeric then maxLevelBox:SetNumeric(true) end
+    if maxLevelBox.SetMaxLetters then maxLevelBox:SetMaxLetters(2) end
+    if maxLevelBox.SetJustifyH then maxLevelBox:SetJustifyH("CENTER") end
+    local maxHint = maxLevelBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    maxHint:SetPoint("CENTER", maxLevelBox, "CENTER", 0, 0)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(maxHint, 11, false) end
+    maxHint:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    maxHint:SetText(T("до"))
+    frame.maxHint = maxHint
+    maxLevelBox:SetScript("OnEditFocusGained", function() maxHint:Hide() end)
+    maxLevelBox:SetScript("OnEditFocusLost", function() syncLevelHints() end)
+    maxLevelBox:SetScript("OnTextChanged", function(self)
+        maxLevelFilter = parseLevelBound(self)
+        syncLevelHints()
+        if not drawing then Roster:Render() end
+    end)
+    minLevelBox:SetScript("OnTabPressed", function(self)
+        self:ClearFocus()
+        if maxLevelBox.SetFocus then maxLevelBox:SetFocus() end
+    end)
+    maxLevelBox:SetScript("OnTabPressed", function(self)
+        self:ClearFocus()
+        if minLevelBox.SetFocus then minLevelBox:SetFocus() end
+    end)
+    maxLevelBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    maxLevelBox:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        filtersPopover:Hide()
+    end)
+    frame.maxLevelBox = maxLevelBox
+
+    local exportDialog
+    local function ShowExportDialog(tsvText)
+        if not exportDialog then
+            local d = CreateFrame("Frame", "OldKrakenRosterExportFrame", UIParent)
+            d:SetSize(640, 400)
+            d:SetPoint("CENTER")
+            if d.SetMovable then d:SetMovable(true) end
+            if d.EnableMouse then d:EnableMouse(true) end
+            if d.RegisterForDrag then d:RegisterForDrag("LeftButton") end
+            if d.SetScript and d.StartMoving then
+                d:SetScript("OnDragStart", d.StartMoving)
+                d:SetScript("OnDragStop", d.StopMovingOrSizing)
+            end
+            OldKraken.UIStyle.Window(d)
+            if type(d.SetFrameStrata) == "function" then d:SetFrameStrata("FULLSCREEN_DIALOG") end
+            if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "OldKrakenRosterExportFrame") end
+
+            local title = d:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            title:SetPoint("TOPLEFT", d, "TOPLEFT", 16, -9)
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(title, 14, true) end
+            local g = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
+            if g then title:SetTextColor(g[1], g[2], g[3]) end
+            title:SetText(T("Експорт ростера (TSV для Excel / Google Sheets)"))
+
+            local close = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
+            close:SetSize(22, 22)
+            close:SetPoint("TOPRIGHT", d, "TOPRIGHT", -8, -5)
+            close:SetText("×")
+            OldKraken.UIStyle.Button(close, nil, {rounded = true})
+            close:SetScript("OnClick", function() d:Hide() end)
+
+            local scroll = CreateFrame("ScrollFrame", "OldKrakenRosterExportScroll", d, "UIPanelScrollFrameTemplate")
+            scroll:SetPoint("TOPLEFT", d, "TOPLEFT", 16, -44)
+            scroll:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", -34, 40)
+            if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll) end
+
+            local edit = CreateFrame("EditBox", nil, scroll)
+            edit:SetMultiLine(true)
+            edit:SetAutoFocus(false)
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(edit, 12, false) end
+            edit:SetWidth(570)
+            edit:SetTextColor(0.92, 0.94, 0.97)
+            edit:SetScript("OnEscapePressed", function() d:Hide() end)
+            scroll:SetScrollChild(edit)
+
+            local hint = d:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            hint:SetPoint("BOTTOMLEFT", d, "BOTTOMLEFT", 16, 14)
+            if mutedLvl then hint:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3]) end
+            hint:SetText(T("Натисніть Ctrl+C для копіювання, потім Ctrl+V у таблиці"))
+
+            d.edit = edit
+            d.scroll = scroll
+            exportDialog = d
+        end
+        local text = tsvText or ""
+        if exportDialog.edit.SetHeight then
+            local _, nl = string.gsub(text, "\n", "")
+            exportDialog.edit:SetHeight(math.max(300, (nl + 2) * 15 + 24))
+        end
+        exportDialog.edit:SetText(text)
+        if exportDialog.scroll and exportDialog.scroll.UpdateScrollChildRect then
+            exportDialog.scroll:UpdateScrollChildRect()
+        end
+        exportDialog:Show()
+        if exportDialog.Raise then exportDialog:Raise() end
+        if exportDialog.edit.SetFocus then exportDialog.edit:SetFocus() end
+        if exportDialog.edit.HighlightText then exportDialog.edit:HighlightText() end
+    end
+
+    local exportButton = CreateFrame("Button", "OldKrakenRosterExportButton", frame, "UIPanelButtonTemplate")
+    OldKraken.UIStyle.Button(exportButton, nil, {rounded = true})
+    exportButton:SetSize(112, 26)
+    exportButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 775, -575)
+    exportButton:SetText(T("Експорт TSV"))
+    exportButton:SetScript("OnClick", function()
+        ShowExportDialog(Roster:BuildExportTSV())
+    end)
+    frame.exportButton = exportButton
+
     local resetButton = CreateFrame("Button", "OldKrakenRosterResetButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(resetButton, nil, {rounded = true})
     resetButton:SetSize(74, 34)
@@ -1662,7 +2113,12 @@ local function CreateRosterWindow(parent)
         settings.status = "all"
         settings.class = "ALL"
         addonFilter = "all"
+        rankFilter = "all"
+        minLevelFilter = nil
+        maxLevelFilter = nil
         searchBox:SetText("")
+        minLevelBox:SetText("")
+        maxLevelBox:SetText("")
         if frame.searchHint then frame.searchHint:Show() end
         Roster:Render()
     end)
@@ -1693,13 +2149,13 @@ local function CreateRosterWindow(parent)
     headerDivider:SetColorTexture(unpack(divColor))
 
     local footerDivider = frame:CreateTexture(nil, "ARTWORK")
-    footerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -572)
+    footerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -568)
     footerDivider:SetSize(898, 1)
     footerDivider:SetColorTexture(unpack(divColor))
 
     local scroll = CreateFrame("ScrollFrame", "OldKrakenRosterScrollFrame", frame, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -155)
-    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 42)
+    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 46)
     scroll:EnableMouseWheel(true)
     if scroll.SetClipsChildren then pcall(scroll.SetClipsChildren, scroll, true) end
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {inside = true, autoHide = false}) end
@@ -2600,9 +3056,55 @@ local function runRender(self)
 
     local perf = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and type(OldKraken.PerfRecord) == 'function'
     local tFilter = perf and debugprofilestop() or nil
+    local query = utf8Lower(settings.search or "")
+    local hasQuery = query ~= ""
+    local statusFilter = settings.status
+    local classFilter = settings.class
+    local activeRank = rankFilter ~= 'all' and rankFilter or nil
+    local minLvl = minLevelFilter
+    local maxLvl = maxLevelFilter
+    local activeAddon = addonFilter ~= 'all' and addonFilter or nil
+    local addonVer = activeAddon and activeAddon:sub(1, 4) == 'ver:' and activeAddon:sub(5) or nil
+    local alphaVerEnabled = addonVer and IsAlphaVersionFilterEnabled() or false
+
     filteredData = {}
     for _, member in ipairs(rosterData) do
-        if MatchesFilters(member) then
+        local ok = true
+        if hasQuery then
+            local hit = string.find(member.nameLower or "", query, 1, true)
+                or string.find(member.zoneLower or "", query, 1, true)
+                or string.find(member.rankLower or "", query, 1, true)
+                or string.find(member.publicNoteLower or "", query, 1, true)
+            if not hit then ok = false end
+        end
+        if ok and statusFilter == "online" and not member.isOnline then
+            ok = false
+        elseif ok and statusFilter == "offline" and member.isOnline then
+            ok = false
+        end
+        if ok and classFilter ~= "ALL" and member.classFile ~= classFilter then
+            ok = false
+        end
+        if ok and activeRank then
+            local memberRankKey = member.rankIndex ~= nil and ('i:' .. tostring(member.rankIndex)) or (member.rank and ('n:' .. member.rank) or nil)
+            if memberRankKey ~= activeRank then ok = false end
+        end
+        if ok and minLvl and (tonumber(member.level) or 0) < minLvl then
+            ok = false
+        end
+        if ok and maxLvl and (tonumber(member.level) or 0) > maxLvl then
+            ok = false
+        end
+        if ok and activeAddon then
+            if addonVer then
+                if alphaVerEnabled and GetAddonVersion(member.name) ~= addonVer then ok = false end
+            else
+                local installed = HasAddon(member.name)
+                if activeAddon == 'yes' and not installed then ok = false
+                elseif activeAddon == 'unknown' and installed then ok = false end
+            end
+        end
+        if ok then
             filteredData[#filteredData + 1] = member
         end
     end
@@ -2633,6 +3135,64 @@ local function runRender(self)
     end
 
     self:RenderVisible()
+end
+
+local function sanitizeTsvCell(value)
+    local s = tostring(value or '')
+    return (string.gsub(s, '[\t\r\n]+', ' '))
+end
+
+function Roster:BuildExportTSV(list)
+    local rows = list or filteredData
+    local altsMod = OldKraken.GuildRosterAlts
+    local altLookup = (altsMod and type(altsMod.GetMemberGroup) == 'function') and buildRosterLookup() or nil
+    local includeOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
+    local headers = {
+        T("Ім'я"),
+        T("Тип"),
+        T("Мейн"),
+        T("Ранг"),
+        T("Рівень"),
+        T("Клас"),
+        T("Локація"),
+        T("Статус"),
+        T("Офлайн"),
+        T("Нотатка"),
+    }
+    if includeOfficer then
+        headers[#headers + 1] = T("Офіцерська нотатка")
+    end
+    local lines = { table.concat(headers, '\t') }
+    for _, member in ipairs(rows) do
+        local short = stripRealmName(member.name)
+        local altType, mainName = '', ''
+        if altLookup and altsMod then
+            local grp = altsMod:GetMemberGroup(member.name, altLookup)
+            if grp then
+                altType = (grp.main == short) and T("Мейн") or T("Твінк")
+                mainName = grp.main or ''
+            end
+        end
+        local statusLabel = member.isOnline and T("Онлайн") or T("Офлайн")
+        local offlineLabel = (not member.isOnline and member.lastOnline) and formatOfflineDuration(member.lastOnline) or ''
+        local cells = {
+            sanitizeTsvCell(member.name),
+            sanitizeTsvCell(altType),
+            sanitizeTsvCell(mainName),
+            sanitizeTsvCell(member.rank or ''),
+            sanitizeTsvCell(member.level or ''),
+            sanitizeTsvCell(ClassLabel(member.classFile) or member.class or ''),
+            sanitizeTsvCell(member.zone or ''),
+            sanitizeTsvCell(statusLabel),
+            sanitizeTsvCell(offlineLabel),
+            sanitizeTsvCell(member.publicNote or ''),
+        }
+        if includeOfficer then
+            cells[#cells + 1] = sanitizeTsvCell(member.officerNote or '')
+        end
+        lines[#lines + 1] = table.concat(cells, '\t')
+    end
+    return table.concat(lines, '\n')
 end
 
 function Roster:Render()
@@ -2810,6 +3370,7 @@ function Roster:Load()
     total = tonumber(total) or 0
 
     rosterData = {}
+    cachedGuildRanks = nil
     local completeScan = total > 0
 
     for index = 1, total do
@@ -2839,16 +3400,23 @@ function Roster:Load()
             if parsedRank ~= nil and not isValidRankIndex(parsedRank) then
                 parsedRank = nil
             end
+            local safePublicNote = isAccessibleString(publicNote) and publicNote or ""
+            local canOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
+            local safeOfficerNote = (canOfficer and isAccessibleString(officerNote)) and officerNote or nil
             rosterData[#rosterData + 1] = {
                 name = name,
-                nameLower = string.lower(name),
+                nameLower = utf8Lower(name),
                 rank = rankName,
+                rankLower = utf8Lower(rankName or ""),
                 rankIndex = parsedRank,
                 level = tonumber(level) or 0,
                 class = className or classFileName,
                 classFile = classFileName,
                 zone = zone,
-                zoneLower = string.lower(zone or ""),
+                zoneLower = utf8Lower(zone or ""),
+                publicNote = safePublicNote,
+                publicNoteLower = utf8Lower(safePublicNote),
+                officerNote = safeOfficerNote,
                 isOnline = isOnline == true,
                 lastOnline = lastOnline,
             }
