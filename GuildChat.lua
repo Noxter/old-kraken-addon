@@ -155,12 +155,12 @@ local function currentScopeKey()
     return realm .. '\001' .. guild
 end
 
-local classCache, levelCache, lastCacheScope = {}, {}, nil
+local classCache, levelCache, rosterNamesCache, lastCacheScope = {}, {}, nil, nil
 
 local function ensureScopeBucket(createIfMissing)
     local key = currentScopeKey()
     if key ~= lastCacheScope then
-        classCache, levelCache, lastCacheScope = {}, {}, key
+        classCache, levelCache, rosterNamesCache, lastCacheScope = {}, {}, nil, key
     end
     local db = OldKraken.DB
     if not key or type(db) ~= 'table' then return nil, nil end
@@ -211,12 +211,14 @@ local function pruneEntries(entries, now)
 end
 
 local function scanRosterCache(author)
-    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' and isUsableString(author) then
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        rosterNamesCache = {}
         local total = GetNumGuildMembers() or 0
         for i = 1, total do
             local name, _, _, level, _, _, _, _, _, _, classFileName = GetGuildRosterInfo(i)
             local short = name and shortName(name) or ''
             if isUsableString(short) then
+                rosterNamesCache[utf8Lower(short)] = true
                 if isUsableString(classFileName) then
                     classCache[short] = classFileName
                 end
@@ -225,9 +227,17 @@ local function scanRosterCache(author)
                 end
             end
         end
-        if classCache[author] == nil then classCache[author] = false end
-        if levelCache[author] == nil then levelCache[author] = false end
+        if isUsableString(author) then
+            if classCache[author] == nil then classCache[author] = false end
+            if levelCache[author] == nil then levelCache[author] = false end
+        end
     end
+end
+
+local function getRosterNamesCache()
+    if rosterNamesCache ~= nil then return rosterNamesCache end
+    scanRosterCache(nil)
+    return rosterNamesCache or {}
 end
 
 local function resolveClassFile(guid, author)
@@ -618,6 +628,107 @@ local function syncScrollbar()
     pageState.syncingScroll = false
 end
 
+local MENTION_HIGHLIGHT_HEX = 'ffd966'
+
+local function isAsciiWordByte(b)
+    return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+end
+
+local function isWordBoundaryBefore(str, pos)
+    if pos <= 1 then return true end
+    local b = string.byte(str, pos - 1)
+    if not b then return true end
+    if isAsciiWordByte(b) then return false end
+    if b >= 128 and b <= 191 and pos >= 3 then
+        local lead = string.byte(str, pos - 2)
+        if lead == 208 or lead == 209 or lead == 210 then return false end
+    end
+    return true
+end
+
+local function isWordBoundaryAfter(str, endPos)
+    if endPos >= #str then return true end
+    local b = string.byte(str, endPos + 1)
+    if not b then return true end
+    if isAsciiWordByte(b) then return false end
+    if (b == 208 or b == 209 or b == 210) and endPos + 2 <= #str then
+        local cont = string.byte(str, endPos + 2)
+        if cont and cont >= 128 and cont <= 191 then return false end
+    end
+    return true
+end
+
+local function getCurrentPlayerNameParts()
+    if type(UnitName) ~= 'function' then return nil, nil end
+    local ok, first, second = pcall(UnitName, 'player')
+    if not ok or not isUsableString(first) then return nil, nil end
+    first = shortName(first)
+    first = string.gsub(first, '^%s*(.-)%s*$', '%1')
+    if first == '' then return nil, nil end
+    if isUsableString(second) then
+        second = shortName(second)
+        second = string.gsub(second, '^%s*(.-)%s*$', '%1')
+        if second ~= '' and not string.find(first, '%s') then
+            return utf8Lower(first .. ' ' .. second), utf8Lower(first)
+        end
+    end
+    local spaceFirst = string.match(first, '^(%S+)%s+%S')
+    if spaceFirst then
+        return utf8Lower(first), utf8Lower(spaceFirst)
+    end
+    return utf8Lower(first), utf8Lower(first)
+end
+
+local function isMentionOfCurrentPlayer(entry)
+    local fullLower, firstLower = getCurrentPlayerNameParts()
+    if not fullLower or not firstLower then return false end
+    local authorLower = utf8Lower(shortName(entry and entry.a or ''))
+    if authorLower ~= '' and authorLower == fullLower then
+        return false
+    end
+    local rawMsg = entry and entry.m or ''
+    if not isUsableString(rawMsg) then return false end
+    local cleanMsg = utf8Lower(stripWowFormatting(localizeLinks(rawMsg)))
+    if cleanMsg == '' then return false end
+
+    local hasSurname = fullLower ~= firstLower
+    local rosterNames = hasSurname and getRosterNamesCache() or nil
+    local searchFrom = 1
+    local fullLen = #fullLower
+    while true do
+        local s, e = string.find(cleanMsg, firstLower, searchFrom, true)
+        if not s then break end
+        if isWordBoundaryBefore(cleanMsg, s) then
+            if hasSurname and string.sub(cleanMsg, s, s + fullLen - 1) == fullLower and isWordBoundaryAfter(cleanMsg, s + fullLen - 1) then
+                return true
+            end
+            if isWordBoundaryAfter(cleanMsg, e) then
+                local suppressed = false
+                if rosterNames then
+                    local afterSpace, nextWord = string.match(cleanMsg, '^(%s+)([^%s%c%p]+)', e + 1)
+                    if afterSpace and nextWord then
+                        local candidateFull = firstLower .. ' ' .. nextWord
+                        if candidateFull ~= fullLower and rosterNames[candidateFull] then
+                            suppressed = true
+                        end
+                    end
+                end
+                if not suppressed then
+                    return true
+                end
+            end
+        end
+        searchFrom = e + 1
+    end
+    return false
+end
+
+local function highlightMentionText(msg)
+    if not isUsableString(msg) then return msg end
+    local colored = string.gsub(msg, '|r', '|r|cff' .. MENTION_HIGHLIGHT_HEX)
+    return '|cff' .. MENTION_HIGHLIGHT_HEX .. colored .. '|r'
+end
+
 local function formatFeedLine(e)
     local author = e.a or '?'
     local lvl = type(e.l) == 'number' and e.l > 0 and e.l or nil
@@ -629,6 +740,9 @@ local function formatFeedLine(e)
         if type(formatted) == 'string' and formatted ~= '' then
             msg = formatted
         end
+    end
+    if isMentionOfCurrentPlayer(e) then
+        msg = highlightMentionText(msg)
     end
     return string.format(
         '|cff8b96a8%s|r  %s|cff%s|Hplayer:%s|h[%s]|h:|r %s',
@@ -1060,6 +1174,7 @@ eventFrame:SetScript('OnEvent', function(_, event, arg1, arg2, _, _, _, _, _, _,
     elseif event == 'GUILD_ROSTER_UPDATE' then
         classCache = {}
         levelCache = {}
+        rosterNamesCache = nil
         if pageState.frame and pageState.frame.IsVisible and pageState.frame:IsVisible() then
             updateOnlineCount()
         end

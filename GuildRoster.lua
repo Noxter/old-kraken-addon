@@ -1973,7 +1973,7 @@ local function CreateRosterWindow(parent)
         panel.rankButton = CreateFrame('Button', nil, panel, 'UIPanelButtonTemplate')
         OldKraken.UIStyle.Button(panel.rankButton, 'primary', {rounded = true})
         panel.rankButton:SetSize(180, 26)
-        panel.rankButton:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -214, -118)
+        panel.rankButton:SetPoint('TOPRIGHT', panel, 'TOPRIGHT', -222, -118)
         panel.rankButton:SetText(T('Змінити ранг'))
         panel.rankButton:SetScript('OnClick', function()
             if panel.member and #getRankTargets(panel.member) > 0 then OpenRankDialog(panel.member) end
