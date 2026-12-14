@@ -910,11 +910,11 @@ local function highlightMentionText(msg)
         if nextChar == 'r' then
             out[#out + 1] = '|r|cff' .. MENTION_HIGHLIGHT_HEX
             pos = pipe + 2
-        elseif nextChar == 'c' and string.match(msg, '^|c%x%x%x%x%x%x%x%x', pipe) then
+        elseif nextChar == 'c' and string.match(msg, '|c%x%x%x%x%x%x%x%x', pipe) then
             out[#out + 1] = string.sub(msg, pipe, pipe + 9)
             pos = pipe + 10
         elseif nextChar == 'H' then
-            local _, hEnd = string.find(msg, '^|H[^|]*|h.-|h', pipe)
+            local _, hEnd = string.find(msg, '|H[^|]*|h.-|h', pipe)
             if hEnd then
                 out[#out + 1] = string.sub(msg, pipe, hEnd)
                 pos = hEnd + 1
@@ -923,7 +923,7 @@ local function highlightMentionText(msg)
                 pos = pipe + 1
             end
         elseif nextChar == 'T' then
-            local _, tEnd = string.find(msg, '^|T[^|]*|t', pipe)
+            local _, tEnd = string.find(msg, '|T[^|]*|t', pipe)
             if tEnd then
                 out[#out + 1] = string.sub(msg, pipe, tEnd)
                 pos = tEnd + 1
