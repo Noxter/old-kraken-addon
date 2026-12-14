@@ -1109,14 +1109,14 @@ refresh=function()
     end
     if tab == 'create' and requestsWindow then requestsWindow:Hide() end
     local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
-    window.detailPanel:SetShown(tab ~= 'create')
-    window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests)
-    local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     local g
     if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
         g = Finder.groups[selected]
         if type(g) ~= 'table' then g = nil end
     end
+    window.detailPanel:SetShown(tab ~= 'create' and (g ~= nil or showingRequests))
+    window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests and g ~= nil)
+    local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     if type(detailsScrollBar) == 'table' and detailsScrollBar.SetShown then
         detailsScrollBar:SetShown(g ~= nil and type(g.members) == 'table' and #g.members > 3)
     end
@@ -1538,7 +1538,7 @@ local function createWindow(parent)
     f.alertButton = button(f, T('Сповіщення: увімк.'), 732, 0, 168, function()
         if Finder:SetGroupAlertsEnabled(not Finder:GroupAlertsEnabled()) then refresh()
         else chatError(T('Old Kraken: не вдалося зберегти налаштування сповіщень.')) end
-    end, 31)
+    end, 26)
     local alertLabel = f.alertButton:GetFontString()
     if alertLabel then
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(alertLabel, 12) end
@@ -1618,12 +1618,12 @@ local function createWindow(parent)
     end
 
     f.emptyList = f:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
-    f.emptyList:SetPoint('TOP', f.listScroll, 'TOP', 0, -135)
-    f.emptyList:SetWidth(460); f.emptyList:SetJustifyH('CENTER')
+    f.emptyList:SetPoint('TOP', f, 'TOP', 0, -295)
+    f.emptyList:SetWidth(520); f.emptyList:SetJustifyH('CENTER')
     if type(f.emptyList.SetSpacing) == 'function' then f.emptyList:SetSpacing(5) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.emptyList, 14) end
     f.emptyList:SetText(T('Доступних груп поки немає.\nСтворіть перше оголошення для гільдії.'))
-    f.emptyAction = button(f, T('Створити оголошення'), 182, -365, 190, function()
+    f.emptyAction = button(f, T('Створити оголошення'), 0, -355, 190, function()
         local hasFilters = filterCategory ~= 'all' or filterRole ~= '' or filterFree or filterDungeon ~= ''
             or (f.searchFilter:GetText() or '') ~= '' or (f.minLevelFilter:GetText() or '') ~= '' or (f.maxLevelFilter:GetText() or '') ~= ''
         if tab == 'all' and hasFilters then

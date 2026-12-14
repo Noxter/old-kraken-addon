@@ -1421,7 +1421,7 @@ end
 
 local function CreateStatChip(parent, x, width)
     if OldKraken.UIStyle.Chip then
-        local chip = OldKraken.UIStyle.Chip(parent, "", {width = width, height = 30, center = true, rounded = true})
+        local chip = OldKraken.UIStyle.Chip(parent, "", {width = width, height = 26, center = true, rounded = true})
         chip:SetPoint("TOPLEFT", parent, "TOPLEFT", x, 0)
         chip:EnableMouse(false)
         return chip
@@ -1470,7 +1470,7 @@ local function CreateRosterWindow(parent)
 
     frame.shownChip = CreateStatChip(frame, 0, 94)
     frame.shownChip:ClearAllPoints()
-    frame.shownChip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -2)
+    frame.shownChip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
 
     frame.onlineChip = CreateStatChip(frame, 0, 90)
     frame.onlineChip:ClearAllPoints()
@@ -1481,11 +1481,11 @@ local function CreateRosterWindow(parent)
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
     if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
-        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 28})
-        rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, -2)
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26})
+        rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, 0)
         rosterSubTab:SetActive(true)
 
-        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 28})
+        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26})
         historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
         historySubTab:SetActive(false)
 
@@ -1678,11 +1678,11 @@ local function CreateRosterWindow(parent)
     frame.summaryText = summary
     frame.footerText = summary
 
-    CreateColumnHeader(frame, T("ІМ'Я"), "name", 40, 190)
-    CreateColumnHeader(frame, T("РАНГ"), "rank", 240, 70)
-    CreateColumnHeader(frame, T("РІВ."), "level", 320, 44)
-    CreateColumnHeader(frame, T("КЛАС"), "class", 374, 80)
-    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 464, 200)
+    CreateColumnHeader(frame, T("ІМ'Я"), "name", 40, 175)
+    CreateColumnHeader(frame, T("РАНГ"), "rank", 225, 105)
+    CreateColumnHeader(frame, T("РІВ."), "level", 340, 44)
+    CreateColumnHeader(frame, T("КЛАС"), "class", 394, 80)
+    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 484, 180)
     CreateColumnHeader(frame, T("ПРОФЕСІЇ"), nil, 674, 70)
     frame.addonHeader = CreateColumnHeader(frame, T("АДДОН"), nil, 754, 130)
 
@@ -2446,11 +2446,11 @@ local function CreateRow(index, parent)
     row:SetHighlightTexture(rowHighlight)
 
     local columns = {
-        { x = 40, width = 190 },
-        { x = 240, width = 70 },
-        { x = 320, width = 44 },
-        { x = 374, width = 80 },
-        { x = 464, width = 200 },
+        { x = 40, width = 175 },
+        { x = 225, width = 105 },
+        { x = 340, width = 44 },
+        { x = 394, width = 80 },
+        { x = 484, width = 180 },
         { x = 674, width = 70 },
         { x = 766, width = 104 },
     }

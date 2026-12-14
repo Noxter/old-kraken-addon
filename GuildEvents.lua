@@ -2241,8 +2241,7 @@ local function createWindow(parent)
     if OldKraken.BindGuildTitle then OldKraken.BindGuildTitle(f, T('Події гільдії')) end
 
     -- Right-side header controls (shared left title 'Івенти' belongs to UIHub)
-    f.alertButton=action(f,T('Сповіщення: увімк.'),732,0,168,function() Events:SetAlertsEnabled(not Events:AlertsEnabled()); refresh() end)
-    f.alertButton:SetHeight(31)
+    f.alertButton=action(f,T('Сповіщення: увімк.'),732,0,168,function() Events:SetAlertsEnabled(not Events:AlertsEnabled()); refresh() end,nil,{height=26})
     local alertLabel=f.alertButton:GetFontString()
     if alertLabel then
         alertLabel:ClearAllPoints()
@@ -2356,8 +2355,8 @@ local function createWindow(parent)
     f.detailsScroll = scroll
     if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {autoHide = false}) end
     f.detailsContent=CreateFrame('Frame',nil,scroll); f.detailsContent:SetSize(detailsWidth,250); scroll:SetScrollChild(f.detailsContent); f.signupRows={}
-    f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth - 122); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,18)
-    f.duplicate=action(f.detailsContent,T('Дублювати'),detailsWidth-114,0,96,function() if selected and f.OpenDuplicate then f:OpenDuplicate(selected) end end,'primary',{rounded=true,height=24})
+    f.detailsTitle=f.detailsContent:CreateFontString(nil,'OVERLAY','GameFontNormalLarge'); f.detailsTitle:SetPoint('TOPLEFT'); f.detailsTitle:SetWidth(detailsWidth - 106); f.detailsTitle:SetJustifyH('LEFT'); f.detailsTitle:SetWordWrap(true); f.detailsTitle:SetTextColor(0.88, 0.69, 0.32, 1); readableFont(f.detailsTitle,16)
+    f.duplicate=action(f.detailsContent,T('Дублювати'),detailsWidth-100,0,84,function() if selected and f.OpenDuplicate then f:OpenDuplicate(selected) end end,'primary',{rounded=true,height=24})
     f.duplicate:SetScript('OnEnter',function(self)
         if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_TOP'); GameTooltip:SetText(T('Дублювати подію')); GameTooltip:AddLine(T('Створити нову подію на основі цієї'),1,1,1,true); GameTooltip:Show() end
     end)

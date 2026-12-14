@@ -367,10 +367,9 @@ local function createWindow()
     Hub.contentTitle:SetTextColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3])
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(Hub.contentTitle, 22) end
     Hub.contentRule = Hub.content:CreateTexture(nil, 'ARTWORK')
-    Hub.contentRule:SetPoint('TOPLEFT', Hub.content, 'TOPLEFT', PAD_X, -(PAD_TOP + TITLE_HEIGHT + 1))
-    Hub.contentRule:SetSize(PAGE_WIDTH, 1)
-    Hub.contentRule:SetColorTexture(unpack(colors.panelEdge))
-    Hub.contentRule:Hide()
+    Hub.contentRule:SetPoint('TOPLEFT', Hub.content, 'TOPLEFT', PAD_X, -(PAD_TOP + TITLE_HEIGHT + 2))
+    Hub.contentRule:SetSize(PAGE_WIDTH, 2)
+    Hub.contentRule:SetColorTexture(0.88, 0.69, 0.32, 0.45)
 
     local gateOverlay = CreateFrame('Frame', nil, Hub.content)
     gateOverlay:SetSize(CONTENT_WIDTH, CONTENT_HEIGHT)
