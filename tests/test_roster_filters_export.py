@@ -45,10 +45,8 @@ def test_extended_search_and_filters():
         assert(frame.filtersCatcher ~= nil, 'outside-click catcher must be exposed for regression checks')
         assert(frame.filtersCatcher.parent == (UIParent or frame), 'outside-click catcher must cover UIParent, not only the roster')
         frame.filtersPopover:Show()
-        if frame.filtersPopover.scripts.OnShow then frame.filtersPopover.scripts.OnShow(frame.filtersPopover) end
         assert(frame.filtersCatcher.shown, 'showing the popover must show the outside-click catcher')
         frame.filtersCatcher.scripts.OnClick(frame.filtersCatcher)
-        if frame.filtersPopover.scripts.OnHide then frame.filtersPopover.scripts.OnHide(frame.filtersPopover) end
         assert(not frame.filtersPopover.shown and not frame.filtersCatcher.shown, 'outside click must close the popover')
 
         local function visibleNames()
