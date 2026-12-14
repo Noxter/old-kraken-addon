@@ -1451,4 +1451,28 @@ lua_secret_arg.execute('''
     assert(string.find(outOk, '[Громовержець]', 1, true) ~= nil)
 ''')
 
+# 31: EllesmereUIChat converts [link] -> (link) in displayed history; TransformMessages must localize (...)-bracketed links
+lua_ellesmere.execute('''
+    questTitles[19] = 'WANTED: Incinerator Gar\\'im'
+    local msgRaw = '|cffffff00|Hquest:19:19|h[РАЗЫСКИВАЕТСЯ: Испепелитель Гар\\'им]|h|r'
+    local msgEllesmere = '|cffffff00|Hquest:19:19|h(РАЗЫСКИВАЕТСЯ: Испепелитель Гар\\'им)|h|r'
+    local keep3, out3 = registered['CHAT_MSG_GUILD'](nil, 'CHAT_MSG_GUILD', msgRaw, 'Sender')
+    assert(keep3 == false and out3 == nil)
+    local target = UIParent
+    local _, bg = target:GetChildren()
+    local smf = bg:GetChildren()
+    local origTransform = smf.TransformMessages
+    local updatedMsg = nil
+    smf.TransformMessages = function(_, pred, xform)
+        if pred(msgEllesmere) then
+            updatedMsg = xform(msgEllesmere, 1, 1, 1, 'guild')
+        end
+    end
+    timers[#timers].fn()
+    smf.TransformMessages = origTransform
+    assert(updatedMsg == '|cffffff00|Hquest:19:19|h(WANTED: Incinerator Gar\\'im)|h|r', 'EllesmereUIChat ()-bracketed quest link must localize')
+    -- Mismatched brackets must not be touched
+    assert(OldKraken.ItemLinkLocale:LocalizeMessage('|cffffff00|Hquest:19:19|h(РАЗЫСКИВАЕТСЯ: Испепелитель Гар\\'им]|h|r', true) == nil)
+''')
+
 print('ItemLinkLocale checks passed')

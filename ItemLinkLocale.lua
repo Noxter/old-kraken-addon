@@ -470,8 +470,11 @@ function Module:LocalizeMessage(message, noRequest)
     local seen = {}
     local unresolved = nil
     local changed = false
-    local out = message:gsub('(|H(%a+):([^|]*)|h%[)(.-)(%]|h)', function(head, kind, data, oldName, tail)
+    local out = message:gsub('(|H(%a+):([^|]*)|h)([%[%(])(.-)([%]%)])(|h)', function(prefix, kind, data, openBr, oldName, closeBr, tail)
+        if not ((openBr == '[' and closeBr == ']') or (openBr == '(' and closeBr == ')')) then return nil end
         if not SUPPORTED_KINDS[kind] or not isAccessibleString(oldName) then return nil end
+        local head = prefix .. openBr
+        local fullTail = closeBr .. tail
         local id, f7
         if kind == 'item' then
             id, f7 = parseItemPayload(data)
@@ -505,7 +508,7 @@ function Module:LocalizeMessage(message, noRequest)
         if kind == 'item' and oldName:sub(1, #name + 1) == name .. ' ' then return nil end
         if name == oldName then return nil end
         changed = true
-        return head .. name .. tail
+        return head .. name .. fullTail
     end)
     return changed and out or nil, unresolved
 end
