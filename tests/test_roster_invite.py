@@ -63,7 +63,7 @@ row.cellHovers[5].scripts.OnEnter(row.cellHovers[5]); assert(tooltipText==nil)
 row.cells[5].IsTruncated=function() return true end
 row.cellHovers[5].scripts.OnEnter(row.cellHovers[5]); assert(tooltipText=='Dun Morogh')
 tooltipText=nil
-row.cellHovers[4].scripts.OnEnter(row.cellHovers[4]); assert(tooltipText and tooltipText:find('Arms',1,true))
+row.cellHovers[4].scripts.OnEnter(row.cellHovers[4]); assert(tooltipText and tooltipText:find('Arms',1,true), tostring(row.cellHovers[4].hasSpec)..' | '..tostring(row.cellHovers[4].fullText)..' | '..tostring(tooltipText))
 OldKraken.Communication.GetRosterSpec=function() return nil end
 OldKraken.GuildRoster:Render()
 tooltipText=nil
