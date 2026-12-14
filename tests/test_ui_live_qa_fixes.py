@@ -1000,14 +1000,14 @@ def test_statics_reserve_role_needs_ui_r3():
         assert(t == 0 and h == 2 and d == 5, 'Expected initial draft needs 0/2/5')
 
         -- Toggle RL main -> reserve: needs.T increments to 1
-        local toRes = findButtonByText(scrollChild, 'В резерв')
+        local toRes = findButtonByText(scrollChild, 'Р')
         assert(toRes)
         toRes.scripts.OnClick(toRes)
         t, h, d = readNeeds(scrollChild)
         assert(t == 1 and h == 2 and d == 5, 'Expected 1/2/5 after draft main->reserve, got ' .. t .. '/' .. h .. '/' .. d)
 
         -- Toggle RL reserve -> main: needs.T decrements back to 0
-        local toMain = findButtonByText(scrollChild, 'В основу')
+        local toMain = findButtonByText(scrollChild, 'Р')
         assert(toMain)
         toMain.scripts.OnClick(toMain)
         t, h, d = readNeeds(scrollChild)
@@ -1015,7 +1015,7 @@ def test_statics_reserve_role_needs_ui_r3():
 
         -- Repeated toggle back to reserve, then decrement T stepper to 0 while in reserve,
         -- then move back to main -> zero-floor must keep T == 0
-        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes = findButtonByText(scrollChild, 'Р')
         toRes.scripts.OnClick(toRes)
         t, h, d = readNeeds(scrollChild)
         assert(t == 1)
@@ -1023,13 +1023,13 @@ def test_statics_reserve_role_needs_ui_r3():
         minusBtns[1].scripts.OnClick(minusBtns[1])
         t, h, d = readNeeds(scrollChild)
         assert(t == 0)
-        toMain = findButtonByText(scrollChild, 'В основу')
+        toMain = findButtonByText(scrollChild, 'Р')
         toMain.scripts.OnClick(toMain)
         t, h, d = readNeeds(scrollChild)
         assert(t == 0 and h == 2 and d == 5, 'Zero floor in draft UI failed: ' .. t)
 
         -- Save draft and verify persisted draft.needs matches
-        toRes = findButtonByText(scrollChild, 'В резерв')
+        toRes = findButtonByText(scrollChild, 'Р')
         toRes.scripts.OnClick(toRes)
         local saveBtn = findButtonByText(scrollChild, 'Створити й опублікувати')
         saveBtn.scripts.OnClick(saveBtn)
@@ -1042,15 +1042,15 @@ def test_statics_reserve_role_needs_ui_r3():
         t, h, d = readNeeds(scrollChild)
         assert(t == 1 and h == 2 and d == 3, 'Expected existing static needs 1/2/3')
 
-        local resBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == 'В резерв' end)
+        local resBtns = findAll(scrollChild, function(n) return n._kind == 'Button' and n.text == 'Р' end)
         assert(#resBtns == 2)
-        -- Click В резерв on first member (Noxter, T): must increment T by exactly 1 (to 2), not 2
+        -- Click Р on first member (Noxter, T): must increment T by exactly 1 (to 2), not 2
         resBtns[1].scripts.OnClick(resBtns[1])
         t, h, d = readNeeds(scrollChild)
         assert(t == 2 and h == 2 and d == 3, 'Expected 2/2/3 (no double adjust), got ' .. t .. '/' .. h .. '/' .. d)
 
-        -- Click В основу on Noxter: must decrement T by exactly 1 (to 1), not 2
-        local mainBtn = findButtonByText(scrollChild, 'В основу')
+        -- Click Р on Noxter: must decrement T by exactly 1 (to 1), not 2
+        local mainBtn = findButtonByText(scrollChild, 'Р')
         assert(mainBtn)
         mainBtn.scripts.OnClick(mainBtn)
         t, h, d = readNeeds(scrollChild)

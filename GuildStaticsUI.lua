@@ -860,7 +860,11 @@ local function renderAuthor()
         if rosterCntRef then
             local mainCount, reserveCount = getRosterCounts(draft)
             local sz = tonumber(draft.size) or 20
-            rosterCntRef:SetText(reserveCount > 0 and string.format('%d / %d (+%d)', mainCount, sz, reserveCount) or string.format('%d / %d', mainCount, sz))
+            local summary = string.format('%d / %d', mainCount, sz)
+            if reserveCount > 0 then
+                summary = summary .. ' ' .. colorWrap(string.format('(+%d)', reserveCount), c.brandGold)
+            end
+            rosterCntRef:SetText(summary)
         end
     end
 
@@ -1193,10 +1197,9 @@ local function renderAuthor()
     local descCounter = makeLabel(formPanel, 11, false, c.mutedText)
     descCounter:SetPoint('TOPRIGHT', formPanel, 'TOPRIGHT', -12, -248)
 
-    local descPanel = CreateFrame('Frame', nil, formPanel)
+    local descPanel = makeRecessedBox(formPanel)
     descPanel:SetSize(leftW - 24, 72)
     descPanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -266)
-    UIStyle.Panel(descPanel, 0, 0, leftW - 24, 72)
 
     local descBox = CreateFrame('EditBox', nil, descPanel)
     descBox:SetPoint('TOPLEFT', descPanel, 'TOPLEFT', 8, -6)
@@ -1459,10 +1462,18 @@ local function renderAuthor()
                         refreshUI()
                     end)
 
-                    local rejBtn = makeButton(aCard, 'danger')
+                    local rejBtn = makeButton(aCard, nil, { rounded = true })
                     rejBtn:SetSize(92, 22)
                     rejBtn:SetPoint('LEFT', accBtn, 'RIGHT', 8, 0)
                     rejBtn:SetText(T('Відхилити'))
+                    local rejFs = rejBtn.GetFontString and rejBtn:GetFontString()
+                    if rejFs then rejFs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3]) end
+                    rejBtn:SetScript('OnEnter', function()
+                        if rejFs then rejFs:SetTextColor(1, 0.48, 0.43) end
+                    end)
+                    rejBtn:SetScript('OnLeave', function()
+                        if rejFs then rejFs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3]) end
+                    end)
                     rejBtn:SetScript('OnClick', function()
                         Statics:DecideApplication(app.id, 'rejected')
                         refreshUI()
@@ -1552,13 +1563,37 @@ local function renderAuthor()
                 local mCard = CreateFrame('Frame', nil, rosterPanel)
                 mCard:SetSize(rowW, 36)
                 mCard:SetPoint('TOPLEFT', rosterPanel, 'TOPLEFT', 12, -40 - (idx - 1) * 42)
-                UIStyle.Panel(mCard, 0, 0, rowW, 36)
+                local rowBg = mCard:CreateTexture(nil, 'BACKGROUND')
+                rowBg:SetAllPoints(mCard)
+                local alphaBg = (idx % 2 == 1) and 0.90 or 0.55
+                if rowBg.SetColorTexture then
+                    rowBg:SetColorTexture(0.025, 0.032, 0.048, alphaBg)
+                else
+                    rowBg:SetTexture(0.025, 0.032, 0.048, alphaBg)
+                end
                 rosterBodyItems[#rosterBodyItems + 1] = mCard
 
-                local xBtn = makeButton(mCard, 'danger')
-                xBtn:SetSize(20, 20)
+                local xBtn = makeButton(mCard, nil, { rounded = true })
+                xBtn:SetSize(22, 22)
                 xBtn:SetPoint('RIGHT', mCard, 'RIGHT', -6, 0)
                 xBtn:SetText('×')
+                local xFs = xBtn.GetFontString and xBtn:GetFontString()
+                if xFs then
+                    if xFs.ClearAllPoints then xFs:ClearAllPoints(); xFs:SetPoint('CENTER', xBtn, 'CENTER', 0, 0) end
+                    xFs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3])
+                end
+                xBtn:SetScript('OnEnter', function(self)
+                    if xFs then xFs:SetTextColor(1, 0.48, 0.43) end
+                    if GameTooltip then
+                        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                        GameTooltip:SetText(T('Виключити зі складу статика'))
+                        GameTooltip:Show()
+                    end
+                end)
+                xBtn:SetScript('OnLeave', function()
+                    if xFs then xFs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3]) end
+                    if GameTooltip then GameTooltip:Hide() end
+                end)
                 xBtn:SetScript('OnClick', function()
                     if editing then
                         Statics:RemoveRosterMember(editing.id, m.name)
@@ -1585,10 +1620,25 @@ local function renderAuthor()
                 local armBtn = makeArmoryButton(mCard, m.name)
                 armBtn:SetPoint('RIGHT', xBtn, 'LEFT', -4, 0)
 
-                local resBtn = makeButton(mCard, m.reserve == true and 'primary' or nil)
-                resBtn:SetSize(74, 20)
+                local resBtn = makeButton(mCard, m.reserve == true and 'primary' or nil, { rounded = true })
+                resBtn:SetSize(22, 22)
                 resBtn:SetPoint('RIGHT', armBtn, 'LEFT', -4, 0)
-                resBtn:SetText(m.reserve == true and T('В основу') or T('В резерв'))
+                resBtn:SetText(T('Р'))
+                local resFs = resBtn.GetFontString and resBtn:GetFontString()
+                if resFs then
+                    if UIStyle.Font then UIStyle.Font(resFs, 12, true) end
+                    if resFs.ClearAllPoints then resFs:ClearAllPoints(); resFs:SetPoint('CENTER', resBtn, 'CENTER', 1, 0) end
+                end
+                resBtn:SetScript('OnEnter', function(self)
+                    if GameTooltip then
+                        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                        GameTooltip:SetText(m.reserve == true and T('Повернути в основу') or T('Перевести в резерв'))
+                        GameTooltip:Show()
+                    end
+                end)
+                resBtn:SetScript('OnLeave', function()
+                    if GameTooltip then GameTooltip:Hide() end
+                end)
                 if m.reserve == true and not editing then
                     local mainCount = getRosterCounts(draft)
                     setBtnEnabled(resBtn, mainCount < (tonumber(draft.size) or 20))
@@ -1630,11 +1680,27 @@ local function renderAuthor()
 
                 local rightAnchor = resBtn
                 if m.name ~= me then
-                    local wBtn = makeButton(mCard, nil)
-                    wBtn:SetSize(68, 20)
+                    local wBtn = makeButton(mCard, nil, { rounded = true })
+                    wBtn:SetSize(22, 22)
                     wBtn:SetPoint('RIGHT', resBtn, 'LEFT', -4, 0)
-                    wBtn:SetText(T('Шепнути'))
-                    setBtnEnabled(wBtn, Statics:IsPlayerOnline(m.name))
+                    wBtn:SetText(T('Ш'))
+                    local wFs = wBtn.GetFontString and wBtn:GetFontString()
+                    if wFs then
+                        if UIStyle.Font then UIStyle.Font(wFs, 12, true) end
+                        if wFs.ClearAllPoints then wFs:ClearAllPoints(); wFs:SetPoint('CENTER', wBtn, 'CENTER', 0, 0) end
+                    end
+                    local isMemOnline = Statics:IsPlayerOnline(m.name)
+                    setBtnEnabled(wBtn, isMemOnline)
+                    wBtn:SetScript('OnEnter', function(self)
+                        if GameTooltip then
+                            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                            GameTooltip:SetText(isMemOnline and T('Шепнути') or T('Гравець офлайн'))
+                            GameTooltip:Show()
+                        end
+                    end)
+                    wBtn:SetScript('OnLeave', function()
+                        if GameTooltip then GameTooltip:Hide() end
+                    end)
                     wBtn:SetScript('OnClick', function()
                         openWhisperTo(m.name)
                     end)
