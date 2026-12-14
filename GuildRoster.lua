@@ -2951,10 +2951,16 @@ local function CreateRow(index, parent)
         if cellIndex == 4 then hover:ClearAllPoints(); hover:SetPoint('LEFT', row, 'LEFT', 374, 0); hover:SetSize(80, ROW_HEIGHT)
         else hover:SetAllPoints(row.cells[cellIndex]) end
         hover:EnableMouse(true)
+        hover.cell = row.cells[cellIndex]
         hover:SetScript('OnEnter', function(self)
-            if GameTooltip and self.fullText and self.fullText ~= '' then
-                GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(self.fullText); GameTooltip:Show()
+            if not GameTooltip or not self.fullText or self.fullText == '' then return end
+            if self.onlyIfTruncated and self.cell and type(self.cell.IsTruncated) == 'function' and not self.cell:IsTruncated() then
+                return
             end
+            if self.requireSpec and not self.hasSpec then
+                return
+            end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(self.fullText); GameTooltip:Show()
         end)
         hover:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
         row.cellHovers[cellIndex] = hover
@@ -3319,10 +3325,15 @@ function Roster:RenderVisible(scrollOnly)
         local locationText = offlineText and (T('Офлайн') .. ' · ' .. offlineText) or zoneText
         cells[5]:SetText(locationText)
         row.onlineDot:SetTexture(member.isOnline and 'Interface\\AddOns\\OldKraken\\Media\\StatusOnline.tga' or 'Interface\\AddOns\\OldKraken\\Media\\StatusOffline.tga')
+        row.cellHovers[1].onlyIfTruncated = true
         row.cellHovers[1].fullText = SafeText(member.name)
+        row.cellHovers[2].onlyIfTruncated = true
         row.cellHovers[2].fullText = SafeText(member.rank)
+        row.cellHovers[4].requireSpec = true
+        row.cellHovers[4].hasSpec = (spec and spec.name) and true or false
         row.cellHovers[4].fullText = classText
         if spec and spec.name then row.cellHovers[4].fullText = row.cellHovers[4].fullText .. '\n' .. (OldKraken.LocalizeSpecName and OldKraken.LocalizeSpecName(spec.name) or spec.name) end
+        row.cellHovers[5].onlyIfTruncated = true
         row.cellHovers[5].fullText = offlineText and (T('Офлайн') .. ': ' .. offlineText .. (zoneText ~= '' and ('\n' .. zoneText) or '')) or zoneText
 
         local classColor = member.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.classFile]

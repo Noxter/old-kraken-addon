@@ -1344,121 +1344,54 @@ function OldKraken.Translate(text)
     return text
 end
 
-local SPEC_TO_UA = {
-    ["Balance"] = "Баланс",
-    ["Feral Combat"] = "Дикий бій",
-    ["Feral"] = "Дикий бій",
-    ["Restoration"] = "Відновлення",
-    ["Beast Mastery"] = "Приборкання звірів",
-    ["Marksmanship"] = "Влучність",
-    ["Survival"] = "Виживання",
-    ["Arcane"] = "Таємна магія",
-    ["Fire"] = "Вогонь",
-    ["Frost"] = "Лід",
-    ["Holy"] = "Світло",
-    ["Protection"] = "Захист",
-    ["Retribution"] = "Відплата",
-    ["Discipline"] = "Послух",
-    ["Shadow"] = "Темрява",
-    ["Assassination"] = "Ліквідація",
-    ["Combat"] = "Бій",
-    ["Subtlety"] = "Скритність",
-    ["Elemental"] = "Стихії",
-    ["Enhancement"] = "Удосконалення",
-    ["Affliction"] = "Чаклунство",
-    ["Demonology"] = "Демонологія",
-    ["Destruction"] = "Руйнування",
-    ["Arms"] = "Зброя",
-    ["Fury"] = "Лють",
-    ["Сила зверя"] = "Дикий бій",
-    ["Исцеление"] = "Відновлення",
-    ["Повелитель зверей"] = "Приборкання звірів",
-    ["Стрельба"] = "Влучність",
-    ["Выживание"] = "Виживання",
-    ["Тайная магия"] = "Таємна магія",
-    ["Огонь"] = "Вогонь",
-    ["Лед"] = "Лід",
-    ["Лёд"] = "Лід",
-    ["Свет"] = "Світло",
-    ["Защита"] = "Захист",
-    ["Воздаяние"] = "Відплата",
-    ["Послушание"] = "Послух",
-    ["Тьма"] = "Темрява",
-    ["Ликвидация"] = "Ліквідація",
-    ["Бой"] = "Бій",
-    ["Скрытность"] = "Скритність",
-    ["Стихии"] = "Стихії",
-    ["Совершенствование"] = "Удосконалення",
-    ["Колдовство"] = "Чаклунство",
-    ["Демонология"] = "Демонологія",
-    ["Разрушение"] = "Руйнування",
-    ["Оружие"] = "Зброя",
-    ["Неистовство"] = "Лють",
+local SPEC_CATALOG = {
+    -- Druid
+    { en = "Balance", ua = "Баланс", aliases = {"Баланс", "Рівновага"} },
+    { en = "Feral Combat", ua = "Дикий бій", aliases = {"Feral", "Дикий бій", "Сила зверя", "Сила звіра"} },
+    { en = "Restoration", ua = "Відновлення", aliases = {"Відновлення", "Исцеление", "Зцілення"} },
+    -- Hunter
+    { en = "Beast Mastery", ua = "Приборкання звірів", aliases = {"Приборкання звірів", "Володіння звірами", "Повелитель звірів", "Повелитель зверей", "Чувство зверя"} },
+    { en = "Marksmanship", ua = "Влучність", aliases = {"Влучність", "Стрільба", "Влучна стрільба", "Стрельба"} },
+    { en = "Survival", ua = "Виживання", aliases = {"Виживання", "Выживание"} },
+    -- Mage
+    { en = "Arcane", ua = "Таємна магія", aliases = {"Таємна магія", "Таємниця", "Тайная магия"} },
+    { en = "Fire", ua = "Вогонь", aliases = {"Вогонь", "Огонь"} },
+    { en = "Frost", ua = "Лід", aliases = {"Лід", "Крига", "Мороз", "Лед", "Лёд"} },
+    -- Paladin / Priest / Warrior shared
+    { en = "Holy", ua = "Світло", aliases = {"Світло", "Святість", "Свет"} },
+    { en = "Protection", ua = "Захист", aliases = {"Захист", "Оборона", "Защита"} },
+    { en = "Retribution", ua = "Відплата", aliases = {"Відплата", "Воздаяння", "Кара", "Воздаяние"} },
+    -- Priest
+    { en = "Discipline", ua = "Послух", aliases = {"Послух", "Дисципліна", "Послушність", "Послушание"} },
+    { en = "Shadow", ua = "Темрява", aliases = {"Темрява", "Тінь", "Пітьма", "Тьма"} },
+    -- Rogue
+    { en = "Assassination", ua = "Ліквідація", aliases = {"Ліквідація", "Вбивство", "Убивство", "Ликвидация"} },
+    { en = "Combat", ua = "Бій", aliases = {"Бій", "Бойовий", "Сутичка", "Бой"} },
+    { en = "Subtlety", ua = "Скритність", aliases = {"Скритність", "Підступність", "Скритість", "Скрытность"} },
+    -- Shaman
+    { en = "Elemental", ua = "Стихії", aliases = {"Стихії", "Стихійність", "Стихии"} },
+    { en = "Enhancement", ua = "Удосконалення", aliases = {"Удосконалення", "Посилення", "Вдосконалення", "Совершенствование"} },
+    -- Warlock
+    { en = "Affliction", ua = "Чаклунство", aliases = {"Чаклунство", "Прокляття", "Недуги", "Страждання", "Лихо", "Колдовство"} },
+    { en = "Demonology", ua = "Демонологія", aliases = {"Демонологія", "Демонология"} },
+    { en = "Destruction", ua = "Руйнування", aliases = {"Руйнування", "Разрушение"} },
+    -- Warrior
+    { en = "Arms", ua = "Зброя", aliases = {"Зброя", "Оружие"} },
+    { en = "Fury", ua = "Лють", aliases = {"Лють", "Несамовитість", "Шаленство", "Неистовство"} },
 }
 
-local SPEC_TO_EN = {
-    ["Баланс"] = "Balance",
-    ["Дикий бій"] = "Feral Combat",
-    ["Відновлення"] = "Restoration",
-    ["Приборкання звірів"] = "Beast Mastery",
-    ["Володіння звірами"] = "Beast Mastery",
-    ["Влучність"] = "Marksmanship",
-    ["Стрільба"] = "Marksmanship",
-    ["Виживання"] = "Survival",
-    ["Таємна магія"] = "Arcane",
-    ["Вогонь"] = "Fire",
-    ["Лід"] = "Frost",
-    ["Світло"] = "Holy",
-    ["Захист"] = "Protection",
-    ["Відплата"] = "Retribution",
-    ["Воздаяння"] = "Retribution",
-    ["Послух"] = "Discipline",
-    ["Дисципліна"] = "Discipline",
-    ["Темрява"] = "Shadow",
-    ["Тінь"] = "Shadow",
-    ["Ліквідація"] = "Assassination",
-    ["Вбивство"] = "Assassination",
-    ["Бій"] = "Combat",
-    ["Бойовий"] = "Combat",
-    ["Скритність"] = "Subtlety",
-    ["Підступність"] = "Subtlety",
-    ["Стихії"] = "Elemental",
-    ["Удосконалення"] = "Enhancement",
-    ["Посилення"] = "Enhancement",
-    ["Чаклунство"] = "Affliction",
-    ["Прокляття"] = "Affliction",
-    ["Недуги"] = "Affliction",
-    ["Демонологія"] = "Demonology",
-    ["Руйнування"] = "Destruction",
-    ["Зброя"] = "Arms",
-    ["Лють"] = "Fury",
-    ["Несамовитість"] = "Fury",
-    ["Баланс"] = "Balance",
-    ["Сила зверя"] = "Feral Combat",
-    ["Исцеление"] = "Restoration",
-    ["Повелитель зверей"] = "Beast Mastery",
-    ["Стрельба"] = "Marksmanship",
-    ["Выживание"] = "Survival",
-    ["Тайная магия"] = "Arcane",
-    ["Огонь"] = "Fire",
-    ["Лед"] = "Frost",
-    ["Лёд"] = "Frost",
-    ["Свет"] = "Holy",
-    ["Защита"] = "Protection",
-    ["Воздаяние"] = "Retribution",
-    ["Послушание"] = "Discipline",
-    ["Тьма"] = "Shadow",
-    ["Ликвидация"] = "Assassination",
-    ["Бой"] = "Combat",
-    ["Скрытность"] = "Subtlety",
-    ["Стихии"] = "Elemental",
-    ["Совершенствование"] = "Enhancement",
-    ["Колдовство"] = "Affliction",
-    ["Демонология"] = "Demonology",
-    ["Разрушение"] = "Destruction",
-    ["Оружие"] = "Arms",
-    ["Неистовство"] = "Fury",
-}
+local SPEC_TO_UA = {}
+local SPEC_TO_EN = {}
+for _, spec in ipairs(SPEC_CATALOG) do
+    SPEC_TO_UA[spec.en] = spec.ua
+    SPEC_TO_EN[spec.en] = spec.en
+    SPEC_TO_UA[spec.ua] = spec.ua
+    SPEC_TO_EN[spec.ua] = spec.en
+    for _, alias in ipairs(spec.aliases) do
+        SPEC_TO_UA[alias] = spec.ua
+        SPEC_TO_EN[alias] = spec.en
+    end
+end
 
 function OldKraken.LocalizeSpecName(name)
     if type(name) ~= 'string' or name == '' then return name end

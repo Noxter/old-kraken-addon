@@ -45,7 +45,11 @@ OldKrakenRosterMemberMenu.buttons[3].scripts.OnClick(); assert(whispered=='Onlin
 row.scripts.OnClick(row,'RightButton')
 OldKrakenRosterMemberMenu.buttons[4].scripts.OnClick(); assert(OldKrakenCopyNameFrame.edit.text=='Online Member')
 row.scripts.OnClick(row,'RightButton'); assert(#OldKrakenRosterMemberMenu.items==4)
+tooltipText=nil
+row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText==nil)
+row.cells[2].IsTruncated=function() return true end
 row.cellHovers[2].scripts.OnEnter(row.cellHovers[2]); assert(tooltipText=='Member')
+row.cells[2].IsTruncated=function() return false end
 local offline=assert(rows['Offline Member'])
 offline.cellHovers[1].scripts.OnClick(); assert(OldKrakenRosterMemberMenu.items[2].disabled and OldKrakenRosterMemberMenu.items[3].disabled and not OldKrakenRosterMemberMenu.items[4].disabled)
 for _,frame in ipairs(createdFrames) do assert(frame.text~='Учасники' and frame.text~='Аддон') end
