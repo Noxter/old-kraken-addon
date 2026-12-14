@@ -25,7 +25,7 @@ local active, identity, profile, store, records = false, nil, nil, nil, {}
 local nativeProfessions={}
 local ownProfessionCache
 local nativeScan, lastNativeScan
-local professionRelayDirty={}
+local professionRelayDirty, professionRelaySeen = {}, {}
 local pending, queryPending, forceBroadcast, lastReply, nextScan = false, false, false, -60, 0
 local scanState
 local scanStarted,dropCandidate=nil,nil
@@ -115,8 +115,21 @@ local function decode(payload)
     end
     return {timestamp=timestamp,list=list,legacyFiltered=(#list==0 and legacyFiltered) or nil}
 end
-local function receiveProfession(owner,payload,relayed)
+local function suppressProfessionRelay(owner, sender, value, relayed)
+    if not professionRelayDirty[owner] then return end
+    local cached = store.professionRelays[owner] and decode(store.professionRelays[owner])
+    if not cached or value.timestamp < cached.timestamp then return end
+    if not relayed then
+        professionRelayDirty[owner], professionRelaySeen[owner] = nil, nil
+    elseif professionRelaySeen[owner] and professionRelaySeen[owner] ~= sender then
+        professionRelayDirty[owner], professionRelaySeen[owner] = nil, nil
+    elseif sender then
+        professionRelaySeen[owner] = sender
+    end
+end
+local function receiveProfession(owner,payload,relayed,sender)
     local value=decode(payload); if not value or owner==identity then return end
+    suppressProfessionRelay(owner, sender, value, relayed)
     local old=records[owner]
     if type(old)~='table' or not integer(old.timestamp,1,GetServerTime()+600) then old=nil end
     if type(old)=='table' then
@@ -131,24 +144,24 @@ local function receiveProfession(owner,payload,relayed)
     end
     value.relayed=relayed and true or false
     if not relayed then store.professionRelays[owner]=payload
-    else store.professionRelays[owner]=nil; professionRelayDirty[owner]=nil end
+    else store.professionRelays[owner]=nil; professionRelayDirty[owner]=nil; professionRelaySeen[owner]=nil end
     records[owner]=value; changed()
 end
 comm:RegisterHandler('WKPROF',function(sender,_,payload)
     if not active or not usable(sender,'string') or sender=='' or #sender>128 or sender==identity then return end
-    receiveProfession(sender,payload,false)
+    receiveProfession(sender,payload,false,sender)
 end)
 comm:RegisterHandler('WKRELAY',function(sender,_,payload)
     if not active or not usable(sender,'string') or sender=='' or #sender>128 or sender==identity then return end
     local f=codec._unpackFields(payload,2)
     if not f or #f~=2 or not usable(f[1],'string') or f[1]=='' or #f[1]>128 or f[1]:find('[%z\1-\31\127]') or f[1]==sender or f[1]==identity then return end
-    receiveProfession(f[1],f[2],true)
+    receiveProfession(f[1],f[2],true,sender)
 end)
 comm:RegisterHandler('WKQUERY',function(sender,_,payload)
     if not active or payload~='' or sender==identity then return end
     local now=GetTime(); if now-lastReply<30 then return end
     lastReply=now; forceBroadcast=true; nextScan=0
-    for owner in pairs(store.professionRelays) do professionRelayDirty[owner]=true end
+    for owner in pairs(store.professionRelays) do professionRelayDirty[owner]=now+2+math.random()*16; professionRelaySeen[owner]=nil end
 end)
 
 local function validRealm(realm)
@@ -190,7 +203,7 @@ local function connect()
     if type(scope.records)~='table' then scope.records={} end
     if type(scope.professionRelays)~='table' then scope.professionRelays={} end
     active,identity,profile,store,records=true,name,key,scope,scope.records
-    professionRelayDirty={}
+    professionRelayDirty, professionRelaySeen = {}, {}
     for owner,payload in pairs(scope.professionRelays) do
         if not usable(owner,'string') or owner=='' or #owner>128 or type(payload)~='string' or not decode(payload) then scope.professionRelays[owner]=nil end
     end
@@ -410,10 +423,13 @@ local function runWorkshopTick()
     if now>=nextScan then local complete=updateOwn(); nextScan=now+(complete and 60 or (scanState=='checking' and 3 or 15)) end
     if queryPending and comm:SendProtocol('WKQUERY','') then queryPending=false end
     if pending and records[identity] and comm:SendProtocol('WKPROF',encode(records[identity])) then pending=false end
-    local owner=next(professionRelayDirty)
+    local owner
+    for k,due in pairs(professionRelayDirty) do
+        if due==true or (type(due)=='number' and now>=due) then owner=k; break end
+    end
     if owner and #comm.queue<=8 then
         local payload=store.professionRelays[owner]
-        if not payload or owner==identity or comm:SendProtocol('WKRELAY',codec._pack({owner,payload})) then professionRelayDirty[owner]=nil end
+        if not payload or owner==identity or comm:SendProtocol('WKRELAY',codec._pack({owner,payload})) then professionRelayDirty[owner]=nil; professionRelaySeen[owner]=nil end
     end
 end
 if C_Timer and type(C_Timer.NewTicker)=='function' then

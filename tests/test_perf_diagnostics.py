@@ -1027,11 +1027,15 @@ def test_workshop_orders_worelay_suppression():
         handlers.WORDER('Alice Mon', 'GUILD', worder_v2)
         outgoing = {}
 
-        -- 1. WOQUERY schedules relayDirty; stale WORELAY (rev=1 < cachedRev=2) must NOT suppress
+        -- 1. WOQUERY schedules relayDirty with jitter; does not fire immediately at +1s; stale WORELAY (rev=1 < cachedRev=2) must NOT suppress
         handlers.WOQUERY('Carol Mon', 'GUILD', '')
         handlers.WORELAY('Relay1 Mon', 'GUILD', worder_v1)
         handlers.WORELAY('Relay2 Mon', 'GUILD', worder_v1)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 1; for _, f in ipairs(timers) do f() end
+        local early = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then early = early + 1 end end
+        assert(early == 0, 'WORELAY must wait for jitter window before sending')
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         local sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 1, 'stale WORELAY must not suppress backup WORELAY')
@@ -1041,7 +1045,7 @@ def test_workshop_orders_worelay_suppression():
         outgoing = {}
         handlers.WOQUERY('Dave Mon', 'GUILD', '')
         handlers.WORELAY('Relay1 Mon', 'GUILD', worder_v2)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 1, 'single current WORELAY must keep backup alive')
@@ -1051,7 +1055,7 @@ def test_workshop_orders_worelay_suppression():
         handlers.WOQUERY('Eve Mon', 'GUILD', '')
         handlers.WORELAY('Relay1 Mon', 'GUILD', worder_v2)
         handlers.WORELAY('Relay2 Mon', 'GUILD', worder_v2)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 0, 'two distinct current WORELAYs must suppress relayDirty')
@@ -1061,7 +1065,7 @@ def test_workshop_orders_worelay_suppression():
         outgoing = {}
         handlers.WOQUERY('Frank Mon', 'GUILD', '')
         handlers.WORDER('Alice Mon', 'GUILD', worder_v1)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 1, 'stale direct WORDER must NOT suppress relayDirty')
@@ -1071,7 +1075,7 @@ def test_workshop_orders_worelay_suppression():
         outgoing = {}
         handlers.WOQUERY('Frank2 Mon', 'GUILD', '')
         handlers.WORDER('Alice Mon', 'GUILD', worder_v2)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 0, 'direct WORDER must suppress relayDirty immediately')
@@ -1112,7 +1116,7 @@ def test_workshop_orders_worelay_suppression():
         handlers.WOQUERY('Ivan Mon', 'GUILD', '')
         handlers.WORELAY('Relay1 Mon', 'GUILD', a3_v1)
         handlers.WORELAY('Relay2 Mon', 'GUILD', a3_v1)
-        clock = clock + 4; for _, f in ipairs(timers) do f() end
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
         local sent = 0
         for _, p in ipairs(outgoing) do if p[1] == 'WORELAY' then sent = sent + 1 end end
         assert(sent == 1, 'rev=1 relays must not suppress when observed.rev=2 even if cached.rev=1')
@@ -3374,6 +3378,67 @@ def test_workshop_recipes_r2_fixes():
     ''')
 
 
+def test_workshop_wkrelay_suppression():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    tick = mod['tick']
+    relay = make_client('Bob')
+    tick(relay)
+    relay.execute('''
+        local pack = OldKraken.GroupFinder._pack
+        local prof_v1 = pack({now - 10, 1, 171, 200, 300})
+        local prof_v2 = pack({now, 1, 171, 300, 300})
+        local wkrelay_v1 = pack({'Alice Mon', prof_v1})
+        local wkrelay_v2 = pack({'Alice Mon', prof_v2})
+
+        handlers.WKPROF('Alice Mon', 'GUILD', prof_v2)
+        outgoing = {}
+
+        -- 1. WKQUERY schedules WKRELAY with jitter; does not fire at +1s; stale WKRELAYs do not suppress
+        handlers.WKQUERY('Carol Mon', 'GUILD', '')
+        handlers.WKRELAY('Relay1 Mon', 'GUILD', wkrelay_v1)
+        handlers.WKRELAY('Relay2 Mon', 'GUILD', wkrelay_v1)
+        clock = clock + 1; for _, f in ipairs(timers) do f() end
+        local early = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WKRELAY' then early = early + 1 end end
+        assert(early == 0, 'WKRELAY must wait for jitter window before sending')
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
+        local sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WKRELAY' then sent = sent + 1 end end
+        assert(sent == 1, 'stale WKRELAY must not suppress backup WKRELAY')
+
+        -- 2. Single current WKRELAY keeps backup; two distinct current WKRELAYs suppress
+        clock = clock + 35
+        outgoing = {}
+        handlers.WKQUERY('Dave Mon', 'GUILD', '')
+        handlers.WKRELAY('Relay1 Mon', 'GUILD', wkrelay_v2)
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
+        sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WKRELAY' then sent = sent + 1 end end
+        assert(sent == 1, 'single current WKRELAY must keep backup alive')
+
+        clock = clock + 35
+        outgoing = {}
+        handlers.WKQUERY('Eve Mon', 'GUILD', '')
+        handlers.WKRELAY('Relay1 Mon', 'GUILD', wkrelay_v2)
+        handlers.WKRELAY('Relay2 Mon', 'GUILD', wkrelay_v2)
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
+        sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WKRELAY' then sent = sent + 1 end end
+        assert(sent == 0, 'two distinct current WKRELAYs must suppress WKRELAY')
+
+        -- 3. Direct WKPROF from owner suppresses immediately
+        clock = clock + 35
+        outgoing = {}
+        handlers.WKQUERY('Frank Mon', 'GUILD', '')
+        handlers.WKPROF('Alice Mon', 'GUILD', prof_v2)
+        clock = clock + 20; for _, f in ipairs(timers) do f() end
+        sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WKRELAY' then sent = sent + 1 end end
+        assert(sent == 0, 'direct WKPROF must suppress WKRELAY immediately')
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -3385,6 +3450,7 @@ if __name__ == '__main__':
     test_group_finder_people_party_only_and_index_reuse()
     test_comm_traffic_counters_and_commands()
     test_workshop_orders_worelay_suppression()
+    test_workshop_wkrelay_suppression()
     test_workshop_recipes_first_open_perf_labels()
     test_workshop_recipes_targeted_count_invalidation()
     test_workshop_recipes_render_name_cache_and_sort_keys()

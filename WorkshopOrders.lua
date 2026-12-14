@@ -673,7 +673,7 @@ comm:RegisterHandler('WOQUERY',function(sender,_,payload)
         lastSnapshotQuery=now
         for k in pairs(own) do dirty[k]=true end
         for k,mark in pairs(scope.orderDeletes) do if mark.owner==identity then deletionDirty[k]=true end end
-        for k in pairs(scope.orderRelays) do relayDirty[k]=true; relaySeen[k]=nil end
+        for k in pairs(scope.orderRelays) do relayDirty[k]=now+2+math.random()*16; relaySeen[k]=nil end
     end
     for k,entry in pairs(scope.orderResults) do if entry.owner==identity and entry.actor==sender then resultDirty[k]=true end end
     for k,entry in pairs(scope.orderResultRelays) do if entry.actor==sender then scheduleRelay(resultRelayDirty,k) end end
@@ -772,7 +772,10 @@ local function runOrdersTick()
         local mark=scope.orderDeletes[deletedKey]
         if not mark or comm:SendProtocol('WODEL',codec._pack({mark.owner,mark.id,mark.created})) then deletionDirty[deletedKey]=nil end
     end
-    local relayKey=next(relayDirty)
+    local relayKey
+    for k,due in pairs(relayDirty) do
+        if due==true or (type(due)=='number' and now>=due) then relayKey=k; break end
+    end
     if relayKey and #comm.queue<=8 then
         local payload=scope.orderRelays[relayKey]
         if not payload or comm:SendProtocol('WORELAY',payload) then relayDirty[relayKey]=nil; relaySeen[relayKey]=nil end

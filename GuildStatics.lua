@@ -728,7 +728,7 @@ local function applyIncomingQuery()
                 attempts = attempts + 1
                 if attempts < 6 then C_Timer.After(3, relay) else pendingStaticRelays[id] = nil end
             end
-            C_Timer.After(math.random(2, 15), relay)
+            C_Timer.After(2 + math.random() * 18, relay)
         end
     end
     local serverNow = nowTime()
