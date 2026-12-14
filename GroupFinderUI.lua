@@ -1002,7 +1002,15 @@ refresh=function()
     local clampedListScroll = math.max(0, math.min(rawListScroll, math.max(0, fullListHeight - listViewport)))
     if clampedListScroll ~= rawListScroll then window.listScroll:SetVerticalScroll(clampedListScroll) end
     local firstCardIndex = math.floor(clampedListScroll / CARD_STEP) + 1
-    local cardWidth = #lines > 4 and 530 or 554
+    local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
+    local g
+    if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
+        g = Finder.groups[selected]
+        if type(g) ~= 'table' then g = nil end
+    end
+    local detailShown = tab ~= 'create' and (g ~= nil or showingRequests)
+    local fullWidth = detailShown and 554 or 900
+    local cardWidth = #lines > 4 and (fullWidth - 24) or fullWidth
     window.listScroll:SetWidth(cardWidth)
     window.listContent:SetWidth(cardWidth)
     for i = 1, #window.rows do
@@ -1117,13 +1125,7 @@ refresh=function()
         end
     end
     if tab == 'create' and requestsWindow then requestsWindow:Hide() end
-    local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
-    local g
-    if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
-        g = Finder.groups[selected]
-        if type(g) ~= 'table' then g = nil end
-    end
-    window.detailPanel:SetShown(tab ~= 'create' and (g ~= nil or showingRequests))
+    window.detailPanel:SetShown(detailShown)
     window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests and g ~= nil)
     local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     if type(detailsScrollBar) == 'table' and detailsScrollBar.SetShown then

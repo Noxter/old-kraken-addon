@@ -1660,6 +1660,8 @@ refresh=function()
     else
         selected = nil
     end
+    if window.detailPanel then window.detailPanel:SetShown(selected ~= nil) end
+    if window.detailsScroll then window.detailsScroll:SetShown(selected ~= nil) end
     local pageCount=math.max(1,math.ceil(#list/EVENTS_PER_PAGE))
     page=math.max(1,math.min(page,pageCount))
     window.visible=list
@@ -2283,8 +2285,8 @@ local function createWindow(parent)
         f.createTab=action(f,T('Створити івент'),108,-47,130,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh() end,'primary')
     end
 
-    f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOPLEFT',f,'TOPLEFT',18,-105); f.empty:SetWidth(embedded and 400 or 365); f.empty:SetJustifyH('LEFT'); f.empty:SetText(T('Найближчих подій немає. Заплануйте першу подію для гільдії.'))
-    f.emptyAction=action(f,T('Створити подію'),18,-148,150,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary')
+    f.empty=f:CreateFontString(nil,'OVERLAY','GameFontHighlight'); f.empty:SetPoint('TOP',f,'TOP',0,embedded and -245 or -210); f.empty:SetWidth(520); f.empty:SetJustifyH('CENTER'); f.empty:SetText(T('Найближчих подій немає. Заплануйте першу подію для гільдії.'))
+    f.emptyAction=action(f,T('Створити подію'),0,0,150,function() if f.ResetDraft then f:ResetDraft() end; f.creationMode=true; refresh(); if f.title then f.title:SetFocus() end end,'primary'); f.emptyAction:ClearAllPoints(); f.emptyAction:SetPoint('TOP',f.empty,'BOTTOM',0,-14)
     f.eventRows=rows
     for i=1,EVENTS_PER_PAGE do
         local index=i

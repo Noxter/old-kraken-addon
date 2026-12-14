@@ -2246,6 +2246,9 @@ local function openInviteModal(fa, ownStatics)
 
     local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
     errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -182)
+    errLbl:SetWidth(352)
+    if errLbl.SetJustifyH then errLbl:SetJustifyH('LEFT') end
+    if errLbl.SetWordWrap then errLbl:SetWordWrap(true) end
     errLbl:SetText('')
 
     local sendBtn = makeButton(dlg, 'primary', { rounded = true })
@@ -2622,6 +2625,9 @@ local function openFreeAgentModal()
 
     local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
     errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -322)
+    errLbl:SetWidth(488)
+    if errLbl.SetJustifyH then errLbl:SetJustifyH('LEFT') end
+    if errLbl.SetWordWrap then errLbl:SetWordWrap(true) end
     errLbl:SetText('')
 
     saveBtn = makeButton(dlg, 'primary', { rounded = true })
@@ -2743,6 +2749,9 @@ local function renderFreeAgents()
                 local rowY = -10 - (idx - 1) * 28
                 local lbl = makeLabel(invPanel, 12, false, c.text)
                 lbl:SetPoint('TOPLEFT', invPanel, 'TOPLEFT', 12, rowY - 3)
+                lbl:SetPoint('TOPRIGHT', invPanel, 'TOPRIGHT', -212, rowY - 3)
+                if lbl.SetJustifyH then lbl:SetJustifyH('LEFT') end
+                if lbl.SetWordWrap then lbl:SetWordWrap(false) end
                 local slotTxt = inv.reserve and T('Резерв') or T('Основа')
                 lbl:SetText(string.format('%s · РЛ: %s · %s (%s)', inv.staticName or inv.staticId, inv.rl or '', T(ROLE_LABELS[inv.role] or 'ДД'), slotTxt))
 
@@ -2784,6 +2793,9 @@ local function renderFreeAgents()
         UIStyle.Panel(emptyPanel, 0, 0, CONTENT_W, 120)
         local emptyLbl = makeLabel(emptyPanel, 13, false, c.mutedText)
         emptyLbl:SetPoint('CENTER')
+        emptyLbl:SetWidth(CONTENT_W - 24)
+        if emptyLbl.SetJustifyH then emptyLbl:SetJustifyH('CENTER') end
+        if emptyLbl.SetWordWrap then emptyLbl:SetWordWrap(true) end
         emptyLbl:SetText(T('Поки немає вільних агентів за обраними фільтрами. Натисніть «+ Моя анкета», щоб опублікувати свою.'))
         scrollChild:SetHeight(math.abs(cursorY) + 140)
         return
