@@ -101,6 +101,17 @@ local function getRosterCounts(s)
     return mainCount, reserveCount, mainCount + reserveCount
 end
 
+local function reportStaticError(err)
+    if not OldKraken.PrintError then return end
+    if err == 'too_large' then
+        OldKraken:PrintError(T('Розмір даних статика перевищує ліміт мережевого пакета (2560 B).'))
+    elseif err == 'main_full' then
+        OldKraken:PrintError(T('Основний склад статика вже заповнений.'))
+    elseif err then
+        OldKraken:PrintError(T('Не вдалося виконати дію: ') .. tostring(err))
+    end
+end
+
 local function makeLabel(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
     if UIStyle.Font then UIStyle.Font(fs, size or 13, bold) end
@@ -1346,6 +1357,8 @@ local function renderAuthor()
             selectedStaticId = nil
             currentView = 'browse'
             refreshUI()
+        elseif err == 'too_large' or err == 'invalid_roster' then
+            reportStaticError(err)
         elseif OldKraken.PrintError then
             OldKraken:PrintError(T('Перевірте поля статика: ') .. tostring(err))
         end
@@ -1458,7 +1471,8 @@ local function renderAuthor()
                     accBtn:SetPoint('BOTTOMLEFT', aCard, 'BOTTOMLEFT', 10, 8)
                     accBtn:SetText(T('Прийняти'))
                     accBtn:SetScript('OnClick', function()
-                        Statics:DecideApplication(app.id, 'accepted')
+                        local ok, err = Statics:DecideApplication(app.id, 'accepted')
+                        if not ok then reportStaticError(err) end
                         refreshUI()
                     end)
 
@@ -1596,7 +1610,8 @@ local function renderAuthor()
                 end)
                 xBtn:SetScript('OnClick', function()
                     if editing then
-                        Statics:RemoveRosterMember(editing.id, m.name)
+                        local ok, err = Statics:RemoveRosterMember(editing.id, m.name)
+                        if not ok then reportStaticError(err) end
                         refreshUI()
                     else
                         local wasReserve = m.reserve == true
@@ -1648,8 +1663,11 @@ local function renderAuthor()
                 end
                 resBtn:SetScript('OnClick', function()
                     if editing then
-                        if Statics:SetRosterMemberReserve(editing.id, m.name, m.reserve ~= true) then
+                        local ok, err = Statics:SetRosterMemberReserve(editing.id, m.name, m.reserve ~= true)
+                        if ok then
                             refreshUI()
+                        else
+                            reportStaticError(err)
                         end
                     else
                         if m.reserve == true then

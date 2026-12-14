@@ -594,12 +594,15 @@ def test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed():
         local S = OldKraken.GuildStatics
         local inbox = S:GetInboxForStatic({static_id!r})
         assert(#inbox == 1)
-        local ok = S:DecideApplication(inbox[1].id, 'accepted')
-        assert(ok)
+        local ok, err = S:DecideApplication(inbox[1].id, 'accepted')
+        assert(ok, err)
         local s = S:GetStatic({static_id!r})
-        assert(#s.roster == 40, 'Full roster must stay at MAX_ROSTER=40')
-        assert(not S:IsInRoster({static_id!r}, 'Резервіст'), 'Reserve applicant must not be added past MAX_ROSTER')
-        assert(s.needs.D == 5, 'Needs must not decrement when reserve applicant is not added to roster')
+        assert(#s.roster == 41, 'Reserve applicant must be added past 40')
+        assert(S:IsInRoster({static_id!r}, 'Резервіст'), 'Reserve applicant must be in roster')
+        assert(S:IsReserveMember({static_id!r}, 'Резервіст'), 'Added applicant past 40 must be reserve')
+        local mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+        assert(mainCnt == 40 and resCnt == 1 and totCnt == 41)
+        assert(s.needs.D == 5, 'Needs must not decrement when reserve applicant is added to roster')
     ''')
     deliver(rl_lua, pl_lua, 'Лидер')
 
@@ -1524,6 +1527,237 @@ def test_free_agents_direct_stfa_spoofing_and_tombstone_ownership():
     ''')
 
 
+def test_reserve_beyond_40_main_caps_and_transitions():
+    rl_lua = make_env('Лидер')
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+
+        -- Check 10, 20, 40 main caps with reserve beyond 40
+        for _, cap in ipairs({ 10, 20, 40 }) do
+            local roster = {}
+            for i = 1, cap do
+                roster[i] = { name = 'M' .. cap .. '_' .. i, classFile = 'WARRIOR', role = 'D' }
+            end
+            for i = 1, 45 - cap do
+                roster[#roster + 1] = { name = 'R' .. cap .. '_' .. i, classFile = 'MAGE', role = 'H', reserve = true }
+            end
+            local s, err = S:SaveStatic({
+                name = 'Static ' .. cap, size = cap, style = 'progress', loot = 'MS > OS',
+                days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+                open = true, needs = { T = 0, H = 0, D = 0 }, desc = '', roster = roster,
+            })
+            assert(s ~= nil, err)
+            local mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap and resCnt == (45 - cap) and totCnt == 45,
+                'Expected ' .. cap .. ' main and ' .. (45 - cap) .. ' reserve')
+
+            -- Cannot promote reserve to main while main is at cap
+            local okPromote, errPromote = S:SetRosterMemberReserve(s.id, 'R' .. cap .. '_1', false)
+            assert(okPromote == false and errPromote == 'main_full', tostring(errPromote))
+
+            -- Moving a main member to reserve frees a main slot
+            local okDemote, errDemote = S:SetRosterMemberReserve(s.id, 'M' .. cap .. '_1', true)
+            assert(okDemote == true, errDemote)
+            mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap - 1 and resCnt == (45 - cap + 1) and totCnt == 45)
+
+            -- Now reserve member can be promoted to main
+            local okPromote2, errPromote2 = S:SetRosterMemberReserve(s.id, 'R' .. cap .. '_1', false)
+            assert(okPromote2 == true, errPromote2)
+            mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap and resCnt == (45 - cap) and totCnt == 45)
+
+            -- Clean up static to stay under MAX_STATICS
+            S:DeleteStatic(s.id)
+        end
+    ''')
+
+
+def test_legacy_payload_276_and_decoder_limits():
+    lua = make_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local G = OldKraken.GroupFinder
+
+        -- Legacy format (17 + N*3 fields, no reserveBits): 276 entries fit in 2560 B
+        local fields = {
+            '1', 'A', 'L', '40', 'casual', 'M', '1000000', '20:00', '23:00',
+            '1', '0', '0', '0', '', '1', '0', '276'
+        }
+        for i = 1, 276 do
+            fields[#fields + 1] = 'a'
+            fields[#fields + 1] = 'W'
+            fields[#fields + 1] = 'D'
+        end
+        local payload = G._pack(fields)
+        assert(#payload <= 2560, '276 legacy payload must fit 2560 B, got ' .. #payload)
+        local decoded, isLegacy = S._decodeStatic(payload)
+        assert(decoded ~= nil and isLegacy == true and #decoded.roster == 276,
+            'Decoder must accept 276-entry legacy payload')
+
+        -- Malformed field count must be rejected before roster loop
+        fields[#fields + 1] = 'extra'
+        local badPayload = G._pack(fields)
+        if #badPayload <= 2560 then
+            assert(S._decodeStatic(badPayload) == nil, 'Malformed field count must fail')
+        end
+    ''')
+
+
+def test_writer_validation_and_precommit_atomicity():
+    rl_lua = make_env('Лидер')
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+
+        -- 1. SaveStatic rejects invalid / sparse / >248 rosters without mutating storage or comm
+        comm.queue = {}
+        local sSparse, errSparse = S:SaveStatic({
+            name = 'Sparse', size = 20, style = 'progress', loot = 'MS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            roster = { [1] = { name = 'A', role = 'D' }, [3] = { name = 'B', role = 'D' } },
+        })
+        assert(sSparse == nil and errSparse == 'invalid_roster', tostring(errSparse))
+        assert(next(db.items) == nil and #comm.queue == 0)
+
+        local over248 = {}
+        for i = 1, 249 do
+            over248[i] = { name = 'P' .. i, role = 'D' }
+        end
+        local sOver, errOver = S:SaveStatic({
+            name = 'Over248', size = 40, style = 'progress', loot = 'MS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            roster = over248,
+        })
+        assert(sOver == nil and errOver == 'too_large', tostring(errOver))
+        assert(next(db.items) == nil and #comm.queue == 0)
+
+        -- 2. Build a static near the 2560 B payload limit so adding one more entry fails encodeStatic
+        local nearRoster = {}
+        for i = 1, 40 do
+            nearRoster[i] = { name = 'MainMember_' .. string.format('%02d', i) .. '_LongName', classFile = 'DEATHKNIGHT', role = 'D' }
+        end
+        local s, err = S:SaveStatic({
+            name = string.rep('А', 30), size = 40, style = 'hardcore', loot = 'SR + MS>OS Loot Council',
+            days = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }, timeStart = '20:00', timeEnd = '23:30',
+            open = true, needs = { T = 2, H = 6, D = 12 }, desc = string.rep('Б', 90),
+            roster = nearRoster,
+        })
+        assert(s ~= nil, err)
+        -- Pad reserve entries until the next addition would exceed 2560 B
+        local idx = 1
+        while true do
+            local candidate = {
+                id = s.id, name = s.name, rl = s.rl, size = s.size, style = s.style, loot = s.loot,
+                days = s.days, timeStart = s.timeStart, timeEnd = s.timeEnd, open = s.open,
+                needs = s.needs, desc = s.desc, rev = s.rev, updatedAt = s.updatedAt,
+                roster = {},
+            }
+            for k, m in ipairs(s.roster) do candidate.roster[k] = m end
+            candidate.roster[#candidate.roster + 1] = {
+                name = 'BenchLong_' .. string.format('%03d', idx) .. '_ExtraCharsForSize',
+                classFile = 'DEATHKNIGHT', role = 'D', reserve = true,
+            }
+            if not S._encodeStatic(candidate) then break end
+            s.roster[#s.roster + 1] = candidate.roster[#candidate.roster]
+            idx = idx + 1
+        end
+        local beforeLen = #s.roster
+        local beforeRev = s.rev
+
+        -- 2a. DecideApplication fails closed without mutating inbox, appDecisions, roster, or comm
+        comm.queue = {}
+        local appId = 'app_too_large'
+        db.inboxApps[appId] = {
+            id = appId, staticId = s.id, applicant = 'NewReserve_LongName_TooBigForPayload',
+            sentBy = 'NewReserve', classFile = 'MAGE', role = 'D', attendance = 'reserve',
+            status = 'pending', updatedAt = 1000,
+        }
+        local okApp, errApp = S:DecideApplication(appId, 'accepted')
+        assert(okApp == false and errApp == 'too_large', tostring(errApp))
+        assert(#s.roster == beforeLen and s.rev == beforeRev)
+        assert(db.inboxApps[appId] ~= nil and db.inboxApps[appId].status == 'pending')
+        assert(db.appDecisions[appId] == nil)
+        assert(#comm.queue == 0)
+
+        -- 2b. _applyIncomingFaInviteResponse fails closed without mutating sentFaInvites, roster, or comm
+        local invKey = s.id .. '\001FaTooBig_LongName_ExtraChars'
+        db.sentFaInvites[invKey] = {
+            id = 'inv_too_large', staticId = s.id, targetName = 'FaTooBig_LongName_ExtraChars',
+            targetOwner = 'FaTooBig', classFile = 'PRIEST', role = 'H', reserve = true,
+            status = 'pending', updatedAt = 1000,
+        }
+        local invPayload = OldKraken.GroupFinder._pack({ 'inv_too_large', s.id, 'FaTooBig_LongName_ExtraChars', 'accepted' })
+        local okInv, errInv = S._applyIncomingFaInviteResponse('FaTooBig', invPayload)
+        assert(okInv == false and errInv == 'too_large', tostring(errInv))
+        assert(db.sentFaInvites[invKey].status == 'pending')
+        assert(#s.roster == beforeLen and s.rev == beforeRev)
+        assert(#comm.queue == 0)
+
+        -- 2c. SetRosterMemberReserve fails closed if candidate exceeds 2560 B
+        -- Force s.rev to 999999999999 and inflate desc slightly in-memory to test SetRosterMemberReserve / RemoveRosterMember atomicity
+        s.desc = string.rep('В', 180)
+        local testPayload = S._encodeStatic(s)
+        while testPayload do
+            s.roster[#s.roster + 1] = { name = 'Pad_' .. #s.roster .. '_LongNamePadding', classFile = 'MAGE', role = 'D', reserve = true }
+            testPayload = S._encodeStatic(s)
+        end
+        local overLen = #s.roster
+        local overRev = s.rev
+        local okRes, errRes = S:SetRosterMemberReserve(s.id, s.roster[1].name, true)
+        assert(okRes == false and errRes == 'too_large', tostring(errRes))
+        assert(s.roster[1].reserve == nil and s.rev == overRev and #comm.queue == 0)
+
+        -- 2d. RemoveRosterMember fails closed if remaining static still exceeds 2560 B
+        local okRem, errRem = S:RemoveRosterMember(s.id, s.roster[1].name)
+        assert(okRem == false and errRem == 'too_large', tostring(errRem))
+        assert(#s.roster == overLen and s.rev == overRev and #comm.queue == 0)
+    ''')
+
+
+def test_legacy_rl_40_cap_compatibility():
+    pl_lua = make_env('Гравець')
+    pl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local G = OldKraken.GroupFinder
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+
+        local roster40 = {}
+        for i = 1, 40 do
+            roster40[i] = { name = 'OldM' .. i, classFile = 'WARRIOR', role = 'D' }
+        end
+        local snap40 = {
+            id = 'st_old_rl', name = 'Old RL Static', rl = 'СтарийРЛ', size = 40,
+            style = 'progress', loot = 'MS', days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 0, H = 0, D = 0 }, desc = '', roster = roster40, rev = 1, updatedAt = 1000,
+        }
+        OldKraken.Communication.handlers['STNEW']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+
+        local appKey = 'st_old_rl\001Гравець'
+        db.myApps[appKey] = {
+            id = 'app_old_1', staticId = 'st_old_rl', applicant = 'Гравець',
+            status = 'accepted', updatedAt = 1001,
+        }
+
+        -- Legacy-capped STUPD with exactly 40 entries (applicant omitted) must keep accepted status
+        snap40.rev = 2
+        snap40.updatedAt = 1002
+        OldKraken.Communication.handlers['STUPD']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+        local myApp = S:GetMyAppFor('st_old_rl', 'Гравець')
+        assert(myApp and myApp.status == 'accepted', 'Legacy 40-capped STUPD must keep reserve app accepted')
+
+        -- Non-capped STUPD with 41 entries (applicant omitted) marks removed
+        snap40.roster[41] = { name = 'OtherReserve', classFile = 'MAGE', role = 'D', reserve = true }
+        snap40.rev = 3
+        snap40.updatedAt = 1003
+        OldKraken.Communication.handlers['STUPD']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+        myApp = S:GetMyAppFor('st_old_rl', 'Гравець')
+        assert(myApp and myApp.status == 'removed', '41-entry STUPD without applicant must mark removed')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -1545,4 +1779,8 @@ if __name__ == '__main__':
     test_free_agents_invite_30s_throttle_first_send_and_drop()
     test_free_agents_english_localization()
     test_free_agents_direct_stfa_spoofing_and_tombstone_ownership()
+    test_reserve_beyond_40_main_caps_and_transitions()
+    test_legacy_payload_276_and_decoder_limits()
+    test_writer_validation_and_precommit_atomicity()
+    test_legacy_rl_40_cap_compatibility()
     print('Guild Statics checks passed')

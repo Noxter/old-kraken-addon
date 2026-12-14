@@ -9,7 +9,7 @@ local comm = OldKraken.Communication
 local codec = OldKraken.GroupFinder
 
 local MAX_STATICS = 100
-local MAX_ROSTER = 40
+local MAX_WRITER_ROSTER = 248
 local MAX_NAME_BYTES = 60
 local MAX_LOOT_BYTES = 32
 local MAX_DESC_BYTES = 180
@@ -262,28 +262,85 @@ local function normalizeNeeds(needs, size)
     return { T = t, H = h, D = d }
 end
 
-local function cloneRoster(roster)
-    local out = {}
-    if type(roster) ~= 'table' then return out end
-    for i = 1, math.min(#roster, MAX_ROSTER) do
-        local m = roster[i]
-        if type(m) == 'table' and validText(m.name, 1, 64) and VALID_ROLES[m.role] then
-            local cf = validText(m.classFile, 1, 24) and m.classFile or 'WARRIOR'
-            out[#out + 1] = {
-                name = m.name,
-                classFile = cf,
-                role = m.role,
-                reserve = m.reserve == true and true or nil,
-            }
+local function validateRoster(roster)
+    if roster == nil then return 0 end
+    if type(roster) ~= 'table' then return nil, 'invalid_roster' end
+    local count = 0
+    for k in pairs(roster) do
+        if type(k) ~= 'number' or k < 1 or math.floor(k) ~= k then
+            return nil, 'invalid_roster'
         end
+        count = count + 1
+    end
+    if count > MAX_WRITER_ROSTER then return nil, 'too_large' end
+    for i = 1, count do
+        local m = roster[i]
+        if type(m) ~= 'table' or not validText(m.name, 1, 64) or not VALID_ROLES[m.role] then
+            return nil, 'invalid_roster'
+        end
+        if m.classFile ~= nil and not validText(m.classFile, 1, 24) then
+            return nil, 'invalid_roster'
+        end
+    end
+    return count
+end
+
+local function cloneRoster(roster)
+    local count, err = validateRoster(roster)
+    if not count then return nil, err end
+    local out = {}
+    for i = 1, count do
+        local m = roster[i]
+        out[i] = {
+            name = m.name,
+            classFile = m.classFile or 'WARRIOR',
+            role = m.role,
+            reserve = m.reserve == true and true or nil,
+        }
     end
     return out
 end
 
+local function cloneStaticForCandidate(s, now)
+    local roster = {}
+    for i, m in ipairs(s.roster or {}) do
+        roster[i] = {
+            name = m.name,
+            classFile = m.classFile,
+            role = m.role,
+            reserve = m.reserve == true and true or nil,
+        }
+    end
+    local needs = {}
+    if type(s.needs) == 'table' then
+        for k, v in pairs(s.needs) do needs[k] = v end
+    else
+        needs = { T = 0, H = 0, D = 0 }
+    end
+    return {
+        id = s.id,
+        name = s.name,
+        rl = s.rl,
+        size = s.size,
+        style = s.style,
+        loot = s.loot,
+        days = s.days,
+        timeStart = s.timeStart,
+        timeEnd = s.timeEnd,
+        open = s.open,
+        needs = needs,
+        desc = s.desc,
+        roster = roster,
+        rev = (s.rev or 1) + 1,
+        updatedAt = now,
+    }
+end
+
 local function encodeStatic(s)
-    if type(s) ~= 'table' then return nil end
-    local roster = s.roster or {}
-    local count = math.min(#roster, MAX_ROSTER)
+    if type(s) ~= 'table' then return nil, 'invalid' end
+    local roster = s.roster
+    local count, err = validateRoster(roster)
+    if not count then return nil, err end
     local fields = {
         s.id,
         s.name,
@@ -313,12 +370,12 @@ local function encodeStatic(s)
     end
     fields[#fields + 1] = table.concat(reserveBits)
     local payload = codec._pack(fields)
-    if #payload > 2560 then return nil end
+    if #payload > 2560 then return nil, 'too_large' end
     return payload
 end
 
 local function decodeStatic(payload)
-    local fields = codec._unpackFields(payload, 18 + MAX_ROSTER * 3)
+    local fields = codec._unpackFields(payload, 1280)
     if not fields or #fields < 17 then return nil end
     local id, name, rl = fields[1], fields[2], fields[3]
     local size = tonumber(fields[4])
@@ -345,7 +402,7 @@ local function decodeStatic(payload)
     if type(desc) ~= 'string' or #desc > MAX_DESC_BYTES or desc:find('[%z\1-\31\127]') then return nil end
     if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
     if not updatedAt or updatedAt < 0 then return nil end
-    if not rosterCount or rosterCount < 0 or rosterCount > MAX_ROSTER or math.floor(rosterCount) ~= rosterCount then return nil end
+    if not rosterCount or rosterCount < 0 or math.floor(rosterCount) ~= rosterCount then return nil end
 
     local legacyCount = 17 + rosterCount * 3
     local modernCount = 18 + rosterCount * 3
@@ -580,10 +637,10 @@ local function applyIncomingStatic(sender, payload)
             end
         end
     end
-    local rosterFull = #(s.roster or {}) >= MAX_ROSTER
+    local legacyRosterCapped = #(s.roster or {}) == 40
     for _, myApp in pairs(storage.myApps) do
         if myApp.staticId == s.id and myApp.status == 'accepted' and not Statics:IsInRoster(s.id, myApp.applicant) then
-            if wasInRoster[myApp.applicant] or not rosterFull then
+            if wasInRoster[myApp.applicant] or not legacyRosterCapped then
                 markRemovedFromRoster(s.id, s.name, myApp.applicant, s.updatedAt)
             end
         end
@@ -983,16 +1040,16 @@ function Statics:SetRosterMemberReserve(staticId, memberName, inReserve)
     local s = storage.items[staticId]
     if not s or s.rl ~= identity then return false, 'forbidden' end
     if type(memberName) ~= 'string' or memberName == '' then return false, 'invalid' end
-    local target = nil
-    for _, m in ipairs(s.roster or {}) do
+    local targetIdx = nil
+    for i, m in ipairs(s.roster or {}) do
         if m.name == memberName then
-            target = m
+            targetIdx = i
             break
         end
     end
-    if not target then return false, 'not_found' end
+    if not targetIdx then return false, 'not_found' end
     local wantReserve = (inReserve == true)
-    local wasReserve = (target.reserve == true)
+    local wasReserve = (s.roster[targetIdx].reserve == true)
     if wasReserve == wantReserve then return true end
     if not wantReserve then
         local mainCount = self:GetRosterCounts(s)
@@ -1000,28 +1057,31 @@ function Statics:SetRosterMemberReserve(staticId, memberName, inReserve)
             return false, 'main_full'
         end
     end
+    local now = nowTime()
+    local candidate = cloneStaticForCandidate(s, now)
+    local target = candidate.roster[targetIdx]
     target.reserve = wantReserve and true or nil
-    if type(s.needs) ~= 'table' then
-        s.needs = { T = 0, H = 0, D = 0 }
-    end
     local role = target.role
     if VALID_ROLES[role] then
         if wantReserve then
-            local size = tonumber(s.size) or 20
+            local size = tonumber(candidate.size) or 20
             local otherSum = 0
             for _, k in ipairs({ 'T', 'H', 'D' }) do
-                if k ~= role then otherSum = otherSum + (tonumber(s.needs[k]) or 0) end
+                if k ~= role then otherSum = otherSum + (tonumber(candidate.needs[k]) or 0) end
             end
             local maxForThis = math.max(0, size - otherSum)
-            s.needs[role] = math.min(maxForThis, (tonumber(s.needs[role]) or 0) + 1)
+            candidate.needs[role] = math.min(maxForThis, (tonumber(candidate.needs[role]) or 0) + 1)
         else
-            s.needs[role] = math.max(0, (tonumber(s.needs[role]) or 0) - 1)
+            candidate.needs[role] = math.max(0, (tonumber(candidate.needs[role]) or 0) - 1)
         end
     end
-    s.rev = (s.rev or 1) + 1
-    s.updatedAt = nowTime()
-    local payload = encodeStatic(s)
-    if payload and comm and comm.ready then
+    local payload, encErr = encodeStatic(candidate)
+    if not payload then return false, encErr or 'too_large' end
+    s.roster = candidate.roster
+    s.needs = candidate.needs
+    s.rev = candidate.rev
+    s.updatedAt = candidate.updatedAt
+    if comm and comm.ready then
         comm:SendProtocol('STUPD', payload)
     end
     fireChanged()
@@ -1057,6 +1117,9 @@ function Statics:SaveStatic(data)
     if #days == 0 then return nil, 'invalid_days' end
     if not isValidTime(timeStart) or not isValidTime(timeEnd) then return nil, 'invalid_time' end
 
+    local roster, rosterErr = cloneRoster(existing and existing.roster or data.roster)
+    if not roster then return nil, rosterErr end
+
     local needs = normalizeNeeds(data.needs, size)
     local now = nowTime()
     local s = {
@@ -1072,13 +1135,13 @@ function Statics:SaveStatic(data)
         open = data.open ~= false,
         needs = needs,
         desc = desc,
-        roster = existing and cloneRoster(existing.roster) or cloneRoster(data.roster),
+        roster = roster,
         rev = existing and ((existing.rev or 1) + 1) or 1,
         updatedAt = now,
     }
 
-    local payload = encodeStatic(s)
-    if not payload then return nil, 'too_large' end
+    local payload, encErr = encodeStatic(s)
+    if not payload then return nil, encErr or 'too_large' end
 
     storage.items[s.id] = s
     storage.tombstones[s.id] = nil
@@ -1111,26 +1174,29 @@ function Statics:RemoveRosterMember(staticId, memberName)
     if not ensureStorage() or not identity then return false, 'unavailable' end
     local s = storage.items[staticId]
     if not s or s.rl ~= identity then return false, 'forbidden' end
-    local removed = false
-    for i = #s.roster, 1, -1 do
+    local removeIdx = nil
+    for i = #(s.roster or {}), 1, -1 do
         if s.roster[i].name == memberName then
-            table.remove(s.roster, i)
-            removed = true
+            removeIdx = i
             break
         end
     end
-    if not removed then return false, 'not_found' end
+    if not removeIdx then return false, 'not_found' end
     local now = nowTime()
+    local candidate = cloneStaticForCandidate(s, now)
+    table.remove(candidate.roster, removeIdx)
+    local payload, encErr = encodeStatic(candidate)
+    if not payload then return false, encErr or 'too_large' end
+    s.roster = candidate.roster
+    s.rev = candidate.rev
+    s.updatedAt = candidate.updatedAt
     for appId, app in pairs(storage.inboxApps) do
         if app.staticId == staticId and app.applicant == memberName and app.status == 'accepted' then
             storage.inboxApps[appId] = nil
         end
     end
     markRemovedFromRoster(staticId, s.name, memberName, now)
-    s.rev = (s.rev or 1) + 1
-    s.updatedAt = now
-    local payload = encodeStatic(s)
-    if payload and comm and comm.ready then
+    if comm and comm.ready then
         comm:SendProtocol('STUPD', payload)
     end
     fireChanged()
@@ -1278,6 +1344,30 @@ function Statics:DecideApplication(appId, decision)
     if not s or s.rl ~= identity then return false, 'forbidden' end
 
     local now = nowTime()
+    local spayload = nil
+    local candidate = nil
+    if decision == 'accepted' then
+        local mainCount = self:GetRosterCounts(s)
+        local isReserve = (app.attendance == 'reserve') or (mainCount >= (tonumber(s.size) or 20))
+        candidate = cloneStaticForCandidate(s, now)
+        local addedToRoster = false
+        if not self:IsInRoster(s.id, app.applicant) then
+            candidate.roster[#candidate.roster + 1] = {
+                name = app.applicant,
+                classFile = app.classFile,
+                role = app.role,
+                reserve = isReserve and true or nil,
+            }
+            addedToRoster = true
+        end
+        if addedToRoster and not isReserve and (candidate.needs[app.role] or 0) > 0 then
+            candidate.needs[app.role] = candidate.needs[app.role] - 1
+        end
+        local encErr
+        spayload, encErr = encodeStatic(candidate)
+        if not spayload then return false, encErr or 'too_large' end
+    end
+
     app.status = decision
     app.updatedAt = now
 
@@ -1293,25 +1383,11 @@ function Statics:DecideApplication(appId, decision)
     if count>=1000 and oldest then decisions[oldest]=nil end
     decisions[app.id]={sentBy=app.sentBy,staticId=app.staticId,applicant=app.applicant,status=decision,updatedAt=now}
 
-    if decision == 'accepted' then
-        local mainCount = self:GetRosterCounts(s)
-        local isReserve = (app.attendance == 'reserve') or (mainCount >= (tonumber(s.size) or 20))
-        local addedToRoster = false
-        if not self:IsInRoster(s.id, app.applicant) and #s.roster < MAX_ROSTER then
-            s.roster[#s.roster + 1] = {
-                name = app.applicant,
-                classFile = app.classFile,
-                role = app.role,
-                reserve = isReserve and true or nil,
-            }
-            addedToRoster = true
-        end
-        if addedToRoster and not isReserve and (s.needs[app.role] or 0) > 0 then
-            s.needs[app.role] = s.needs[app.role] - 1
-        end
-        s.rev = (s.rev or 1) + 1
-        s.updatedAt = now
-        local spayload = encodeStatic(s)
+    if candidate then
+        s.roster = candidate.roster
+        s.needs = candidate.needs
+        s.rev = candidate.rev
+        s.updatedAt = candidate.updatedAt
         if spayload and comm and comm.ready then
             comm:SendProtocol('STUPD', spayload)
         end
@@ -1952,24 +2028,32 @@ function Statics._applyIncomingFaInviteResponse(sender, payload)
     end
 
     local now = nowTime()
-    inv.status = decision
-    inv.updatedAt = now
     if decision == 'accepted' then
-        local mainCount = self:GetRosterCounts(s)
+        local mainCount = Statics:GetRosterCounts(s)
         local isReserve = inv.reserve or (mainCount >= (tonumber(s.size) or 20))
-        if not self:IsInRoster(s.id, targetName) and #s.roster < MAX_ROSTER then
-            s.roster[#s.roster + 1] = {
+        local candidate, spayload = nil, nil
+        if not Statics:IsInRoster(s.id, targetName) then
+            candidate = cloneStaticForCandidate(s, now)
+            candidate.roster[#candidate.roster + 1] = {
                 name = targetName,
                 classFile = inv.classFile or 'WARRIOR',
                 role = inv.role or 'D',
                 reserve = isReserve and true or nil,
             }
-            if not isReserve and s.needs and (s.needs[inv.role] or 0) > 0 then
-                s.needs[inv.role] = s.needs[inv.role] - 1
+            if not isReserve and candidate.needs and (candidate.needs[inv.role] or 0) > 0 then
+                candidate.needs[inv.role] = candidate.needs[inv.role] - 1
             end
-            s.rev = (s.rev or 1) + 1
-            s.updatedAt = now
-            local spayload = encodeStatic(s)
+            local encErr
+            spayload, encErr = encodeStatic(candidate)
+            if not spayload then return false, encErr or 'too_large' end
+        end
+        inv.status = decision
+        inv.updatedAt = now
+        if candidate then
+            s.roster = candidate.roster
+            s.needs = candidate.needs
+            s.rev = candidate.rev
+            s.updatedAt = candidate.updatedAt
             if spayload and comm and comm.ready then
                 comm:SendProtocol('STUPD', spayload)
             end
@@ -1979,15 +2063,18 @@ function Statics._applyIncomingFaInviteResponse(sender, payload)
             if myInv and myInv.status == 'accepted' and not myInv.reserve then
                 local fa = storage.freeAgents[targetName]
                 if fa and isOwnFreeAgent(fa) then
-                    self:RemoveFreeAgent(targetName)
+                    Statics:RemoveFreeAgent(targetName)
                 end
             end
         end
         chatInfo(string.format(T('%s прийняв(ла) запрошення в статик «%s».'), targetName, s.name))
     else
+        inv.status = decision
+        inv.updatedAt = now
         chatInfo(string.format(T('%s відхилив(ла) запрошення в статик «%s».'), targetName, s.name))
     end
     fireChanged()
+    return true
 end
 
 function Statics:GetFreeAgents(filters)
