@@ -909,17 +909,17 @@ def test_candidate_clone_rejects_malformed_saved_roster_atomically():
         -- Incoming Free Agent invite response must not accept or commit a partial roster.
         local s4 = makeStatic('Malformed free-agent response')
         local bucket = OldKraken.DB.statics.guilds['Forever\\001Old Kraken']
-        bucket.sentFaInvites[s4.id .. '\\001Alice'] = {
-            id = 'fa-response-1', targetName = 'Alice', status = 'pending',
+        bucket.sentFaInvites[s4.id .. '\\001Bob'] = {
+            id = 'fa-response-1', targetName = 'Bob', status = 'pending',
         }
         local h4, rev4 = corrupt(s4), s4.rev
         comm.queue = {}
         local payload = OldKraken.GroupFinder._pack({
-            'fa-response-1', s4.id, 'Alice', 'accepted',
+            'fa-response-1', s4.id, 'Bob', 'accepted',
         })
-        local ok4, err4 = S._applyIncomingFaInviteResponse('Alice', payload)
+        local ok4, err4 = S._applyIncomingFaInviteResponse('Bob', payload)
         assert(ok4 == false and err4 == 'invalid_roster')
-        assert(bucket.sentFaInvites[s4.id .. '\\001Alice'].status == 'pending',
+        assert(bucket.sentFaInvites[s4.id .. '\\001Bob'].status == 'pending',
             'Invite response must remain pending')
         assertUnchanged(s4, h4, rev4, 0)
     """)
