@@ -1,6 +1,7 @@
 from pathlib import Path
 import ast
 import runpy
+import re
 import unittest
 
 from lupa.lua51 import LuaRuntime
@@ -656,6 +657,44 @@ assert(OldKraken.LocalizeSpecName('Колдовство')=='Affliction')
 assert(OldKraken.LocalizeSpecName('Feral Combat')=='Feral Combat')
 assert(OldKraken.LocalizeSpecName('Custom Spec')=='Custom Spec')
 """)
+
+
+    def test_full_spec_catalog_alias_symmetry(self):
+        source = (ROOT / 'Locale.lua').read_text(encoding='utf-8')
+        entries = re.findall(
+            r'\\{ en = "([^"]+)", ua = "([^"]+)", aliases = \\{([^}]*)\\} \\}',
+            source,
+        )
+        self.assertEqual(len(entries), 24, 'catalog should contain 24 canonical specs; Holy, Protection and Retribution are shared across class trees')
+        self.assertEqual(len({en for en, _, _ in entries}), len(entries))
+
+        aliases = {}
+        for en, ua, raw_aliases in entries:
+            names = [en, ua] + re.findall(r'"([^"]+)"', raw_aliases)
+            for name in names:
+                previous = aliases.get(name)
+                self.assertTrue(previous is None or previous == (en, ua),
+                                f'ambiguous spec alias {name!r}: {previous!r} vs {(en, ua)!r}')
+                aliases[name] = (en, ua)
+
+        def lua_quote(value):
+            return "'" + value.replace('\\\\', '\\\\\\\\').replace("'", "\\\\'") + "'"
+
+        checks_ua = '\\n'.join(
+            f"assert(OldKraken.LocalizeSpecName({lua_quote(name)}) == {lua_quote(ua)})"
+            for name, (_, ua) in aliases.items()
+        )
+        checks_en = '\\n'.join(
+            f"assert(OldKraken.LocalizeSpecName({lua_quote(name)}) == {lua_quote(en)})"
+            for name, (en, _) in aliases.items()
+        )
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("OldKraken = {}")
+        lua.execute(source)
+        lua.execute("OldKraken.InitializeLocale({settings={language='ukUA'}})")
+        lua.execute(checks_ua)
+        lua.execute("OldKraken.InitializeLocale({settings={language='enUS'}})")
+        lua.execute(checks_en)
 
 
 if __name__ == '__main__':
