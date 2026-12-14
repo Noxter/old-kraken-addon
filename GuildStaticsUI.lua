@@ -2146,6 +2146,14 @@ local function getMyOwnedStatics()
     return out
 end
 
+local function registerSpecialFrame(name)
+    if type(UISpecialFrames) ~= 'table' or type(name) ~= 'string' or name == '' then return end
+    for i = 1, #UISpecialFrames do
+        if UISpecialFrames[i] == name then return end
+    end
+    table.insert(UISpecialFrames, name)
+end
+
 local function openInviteModal(fa, ownStatics)
     if not fa or not ownStatics or #ownStatics == 0 then return end
     if inviteModal then
@@ -2165,6 +2173,7 @@ local function openInviteModal(fa, ownStatics)
     UIStyle.Window(dlg)
     dlg:SetFrameStrata('FULLSCREEN_DIALOG')
     dlg:SetFrameLevel(100)
+    registerSpecialFrame('OldKrakenStaticsFaInviteDialog')
     inviteModal = dlg
 
     local selectedIdx = 1
@@ -2339,6 +2348,7 @@ local function openFreeAgentModal()
     UIStyle.Window(dlg)
     dlg:SetFrameStrata('FULLSCREEN_DIALOG')
     dlg:SetFrameLevel(100)
+    registerSpecialFrame('OldKrakenStaticsFaAuthorDialog')
     faAuthorModal = dlg
 
     local hdr = makeLabel(dlg, 14, true, c.brandGold)

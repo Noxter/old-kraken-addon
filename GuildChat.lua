@@ -538,6 +538,13 @@ local function ensureCopyDialog()
     d.scroll = scroll
     d.edit = edit
     d:Hide()
+    if type(UISpecialFrames) == 'table' then
+        local exists = false
+        for i = 1, #UISpecialFrames do
+            if UISpecialFrames[i] == 'OldKrakenGuildChatCopyDialog' then exists = true; break end
+        end
+        if not exists then table.insert(UISpecialFrames, 'OldKrakenGuildChatCopyDialog') end
+    end
     pageState.copyDialog = d
     return d
 end

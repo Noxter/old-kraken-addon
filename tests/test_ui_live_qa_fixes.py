@@ -1437,6 +1437,7 @@ def test_statics_rl_roster_polish():
         healerResBtnAfter.scripts.OnLeave(healerResBtnAfter)
 
         -- Free agent modal noteBox must preserve trailing spaces while typing
+        UISpecialFrames = UISpecialFrames or {}
         local faTabBtn = findButtonByText(pageFrame, 'Вільні агенти (0)')
         assert(faTabBtn, 'Expected Вільні агенти tab button')
         faTabBtn.scripts.OnClick(faTabBtn)
@@ -1444,6 +1445,11 @@ def test_statics_rl_roster_polish():
         assert(myFaBtn, 'Expected + Моя анкета button')
         myFaBtn.scripts.OnClick(myFaBtn)
         assert(OldKrakenStaticsFaAuthorDialog, 'Expected OldKrakenStaticsFaAuthorDialog')
+        local specialCount = 0
+        for _, n in ipairs(UISpecialFrames or {}) do
+            if n == 'OldKrakenStaticsFaAuthorDialog' then specialCount = specialCount + 1 end
+        end
+        assert(specialCount == 1, 'OldKrakenStaticsFaAuthorDialog must be registered once in UISpecialFrames')
         local faNoteBox = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'EditBox' end)
         assert(faNoteBox and faNoteBox.scripts and faNoteBox.scripts.OnTextChanged, 'Expected noteBox in FA modal')
         faNoteBox.text = 'Шукаю '
