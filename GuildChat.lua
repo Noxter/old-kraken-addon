@@ -764,13 +764,16 @@ local function createPage(parent)
     local g = OldKraken.UIHub and OldKraken.UIHub.geometry
     page:SetSize(g and g.pageWidth or 900, g and g.pageHeight or 608)
 
-    local sub = UIStyle.Label(page, T('Історія гільдійського чату за останні 7 днів: пошук, ПКМ-меню, відповідь, копіювання'), 12, 'mutedText')
-    sub:SetPoint('TOPLEFT', page, 'TOPLEFT', 4, -46)
+    local pageW = (g and g.pageWidth or 900) - 4
+
+    local toolbar = UIStyle.PanelFrame(page, 'panelEdge')
+    toolbar:SetSize(pageW, 44)
+    toolbar:SetPoint('TOPLEFT', page, 'TOPLEFT', 0, -46)
 
     local searchBox = CreateFrame('EditBox', nil, page, 'InputBoxTemplate')
     UIStyle.Input(searchBox, {rounded = true})
-    searchBox:SetSize(280, 32)
-    searchBox:SetPoint('TOPLEFT', sub, 'BOTTOMLEFT', 0, -10)
+    searchBox:SetSize(400, 28)
+    searchBox:SetPoint('LEFT', toolbar, 'LEFT', 10, 0)
     searchBox:SetAutoFocus(false)
     local searchHint = UIStyle.Label(searchBox, T("Пошук у чаті: ім'я чи слово..."), 11, 'mutedText')
     searchHint:SetPoint('LEFT', searchBox, 'LEFT', 12, 0)
@@ -780,9 +783,8 @@ local function createPage(parent)
     searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
 
     local copyBtn = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
-    copyBtn:SetSize(112, 32)
-    copyBtn:SetPoint('TOP', searchBox, 'TOP', 0, 0)
-    copyBtn:SetPoint('RIGHT', page, 'RIGHT', -4, 0)
+    copyBtn:SetSize(112, 28)
+    copyBtn:SetPoint('RIGHT', toolbar, 'RIGHT', -10, 0)
     copyBtn:SetText(T('Копіювати'))
     UIStyle.Button(copyBtn, 'secondary', {rounded = true})
     copyBtn:SetScript('OnClick', function()
@@ -795,15 +797,25 @@ local function createPage(parent)
         showCopyDialog(T('Копіювання історії чату (Ctrl+C)'), text)
     end)
 
-    local onlineLabel = UIStyle.Label(page, '', 12, 'mutedText')
+    local onlineLabel = UIStyle.Label(toolbar, '', 12, 'mutedText')
     onlineLabel:SetPoint('RIGHT', copyBtn, 'LEFT', -14, 0)
 
     local feedPanel = UIStyle.PanelFrame(page, 'panelEdge')
-    feedPanel:SetPoint('TOPLEFT', searchBox, 'BOTTOMLEFT', 0, -10)
+    feedPanel:SetPoint('TOPLEFT', toolbar, 'BOTTOMLEFT', 0, -10)
     feedPanel:SetPoint('BOTTOMRIGHT', page, 'BOTTOMRIGHT', -4, 68)
+    if feedPanel.fill and type(feedPanel.fill.SetColorTexture) == 'function' then
+        feedPanel.fill:SetColorTexture(0.025, 0.032, 0.048, 0.85)
+    end
+    if type(feedPanel.borderEdges) == 'table' then
+        for _, edge in ipairs(feedPanel.borderEdges) do
+            if type(edge.SetColorTexture) == 'function' then
+                edge:SetColorTexture(0.20, 0.23, 0.29, 0.22)
+            end
+        end
+    end
 
     local feed = CreateFrame('ScrollingMessageFrame', 'OldKrakenGuildChatFeed', feedPanel)
-    feed:SetPoint('TOPLEFT', feedPanel, 'TOPLEFT', 14, -12)
+    feed:SetPoint('TOPLEFT', feedPanel, 'TOPLEFT', 16, -12)
     feed:SetPoint('BOTTOMRIGHT', feedPanel, 'BOTTOMRIGHT', -22, 12)
     if feed.SetFont then feed:SetFont(UIStyle.FontPath('regular'), 13, '') end
     if feed.SetSpacing then feed:SetSpacing(5) end

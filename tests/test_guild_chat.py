@@ -336,7 +336,7 @@ assert(copyDlg.edit:GetText() == '', 'Copy export must be empty after ClearHisto
 -- Incremental update with active search
 local searchBox, countLabel
 for _, f in ipairs(_G._createdFrames) do
-    if f._kind == 'EditBox' and f.width == 280 then searchBox = f end
+    if f._kind == 'EditBox' and f.width == 400 then searchBox = f end
     if f._kind == 'FontString' and string.find(f._text or '', 'Показано', 1, true) then countLabel = f end
 end
 assert(searchBox ~= nil and countLabel ~= nil, 'searchBox and countLabel must exist')

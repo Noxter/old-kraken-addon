@@ -108,7 +108,7 @@ assert(hub.brandMark.width == 40 and hub.brandMark.height == 40)
 assert(hub.frame.width == 1140 and hub.frame.height == 680)
 assert(hub.content.width == 948 and hub.content.height == 648)
 assert(hub.contentTitle.text == 'Ростер' and hub.contentTitle.textColor[1] == OldKraken.UIStyle.Colors.brandGold[1])
-assert(hub.contentRule.width == 900 and hub.contentRule.color[1] == OldKraken.UIStyle.Colors.panelEdge[1])
+assert(hub.contentRule.width == 900 and hub.contentRule.color[1] == OldKraken.UIStyle.Colors.brandGold[1])
 assert(hub.buttons.roster.point[5] ~= hub.buttons.groups.point[5])
 assert(hub.buttons.groups.point[5] ~= hub.buttons.events.point[5])
 

@@ -1063,6 +1063,422 @@ def test_mass_invite_small_queue_finishes_without_raid_convert():
     ''')
 
 
+def test_free_agents_relay_and_tombstone_protection():
+    lua = make_env(player_name='Noxter')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local C = OldKraken.Communication
+        local G = OldKraken.GroupFinder
+        local now = GetServerTime()
+
+        -- 1. Publish own profile directly
+        local ownFa, err = S:PublishFreeAgent({
+            roles = { 'T', 'D' },
+            days = { 'Сб', 'Нд' },
+            timeStart = '19:00',
+            timeEnd = '23:00',
+            style = 'progress',
+            note = 'Own note',
+        })
+        assert(ownFa ~= nil, err)
+        assert(ownFa.rev == 1)
+
+        -- Relay with higher rev must NOT overwrite own/direct profile
+        local forgedRelayPayload = G._pack({
+            'Noxter', 'Noxter', 'WR', '60', '001', '1000000', '20:00', '22:00', 'casual', 'Hijacked', '99', tostring(now + 10), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', forgedRelayPayload, true)
+        local curOwn = S:GetMyFreeAgents()[1]
+        assert(curOwn ~= nil and curOwn.note == 'Own note' and curOwn.rev == 1 and not curOwn.relayed, 'Relay must not overwrite own profile')
+
+        -- Self-relay (sender == owner) must be rejected
+        local selfRelayPayload = G._pack({
+            'Інший', 'Інший', 'MG', '60', '001', '1000000', '19:00', '22:00', 'progress', 'SelfRelay', '1', tostring(now), '1'
+        })
+        S._applyIncomingFreeAgent('Інший', selfRelayPayload, true)
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        assert(db.freeAgents['Інший'] == nil, 'Self-relay must be rejected')
+
+        -- Direct record from Гравець, then relay with higher rev must NOT overwrite direct record
+        local directPayload = G._pack({
+            'Гравець', 'Гравець', 'PR', '60', '010', '0000011', '19:00', '23:00', 'progress', 'Direct', '2', tostring(now), '1'
+        })
+        S._applyIncomingFreeAgent('Гравець', directPayload, false)
+        assert(db.freeAgents['Гравець'] ~= nil and not db.freeAgents['Гравець'].relayed)
+
+        local relayHigherPayload = G._pack({
+            'Гравець', 'Гравець', 'PR', '60', '001', '0000011', '19:00', '23:00', 'casual', 'StaleRelay', '10', tostring(now + 5), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', relayHigherPayload, true)
+        assert(db.freeAgents['Гравець'].note == 'Direct' and not db.freeAgents['Гравець'].relayed, 'Relay must not overwrite direct record')
+
+        -- Accepted relay from third party is marked relayed = true
+        local validRelayPayload = G._pack({
+            'Вася', 'Вася', 'HT', '60', '001', '0000011', '19:00', '23:00', 'progress', 'Relayed', '1', tostring(now), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', validRelayPayload, true)
+        assert(db.freeAgents['Вася'] ~= nil and db.freeAgents['Вася'].relayed == true, 'Relay copy must be marked relayed=true')
+
+        -- Direct STFA from Вася overwrites relayed copy even if rev is lower
+        local directLowerPayload = G._pack({
+            'Вася', 'Вася', 'HT', '60', '001', '0000011', '19:00', '23:00', 'progress', 'DirectWins', '1', tostring(now), '1'
+        })
+        S._applyIncomingFreeAgent('Вася', directLowerPayload, false)
+        assert(db.freeAgents['Вася'].note == 'DirectWins' and not db.freeAgents['Вася'].relayed)
+
+        -- 2. Remove own profile -> tombstone with owner; relay with higher rev must NOT resurrect it
+        assert(S:RemoveFreeAgent('Noxter') == true)
+        assert(db.freeAgents['Noxter'] == nil)
+        assert(db.freeAgentTombstones['Noxter'] ~= nil and db.freeAgentTombstones['Noxter'].owner == 'Noxter')
+
+        local resurrectRelay = G._pack({
+            'Noxter', 'Noxter', 'WR', '60', '100', '0000011', '19:00', '23:00', 'progress', 'Zombie', '50', tostring(now + 100), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', resurrectRelay, true)
+        assert(db.freeAgents['Noxter'] == nil, 'Relay must not resurrect tombstoned profile')
+
+        -- 3. STQ syncs own tombstones, but legacy tombstones without owner are kept fail-safe without inventing owner
+        db.freeAgentTombstones['LegacyChar'] = { rev = 3, deletedAt = now }
+        ClearSentAddon()
+        S._syncMyFreeAgents(now)
+        -- Flush queue (assemble multipart STFA frames)
+        local byId = {}
+        local sentTypes = {}
+        while #C.queue > 0 do
+            local job = table.remove(C.queue, 1)
+            local _, kind, id, part, count, hex = strsplit('^', job.message)
+            if kind == 'STFA' then
+                local raw = hex:gsub('..', function(h) return string.char(tonumber(h, 16)) end)
+                byId[id] = byId[id] or {}
+                byId[id][tonumber(part)] = raw
+                if tonumber(part) == tonumber(count) then
+                    local full = table.concat(byId[id])
+                    local f = G._unpackFields(full, 13)
+                    if f then sentTypes[f[1]] = f[13] end
+                end
+            end
+        end
+        assert(sentTypes['Noxter'] == '0', 'Own tombstone must be synced on STQ')
+        assert(sentTypes['LegacyChar'] == nil, 'Legacy tombstone without owner must not be re-sent')
+        assert(db.freeAgentTombstones['LegacyChar'].owner == nil, 'Legacy tombstone must not invent owner')
+    ''')
+
+
+def test_free_agents_alt_ownership_and_publish_guard():
+    lua = make_env(player_name='MainChar')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+
+        -- Reject publishing on behalf of arbitrary external character when GuildRosterAlts is absent
+        local faBad, errBad = S:PublishFreeAgent({
+            name = 'Stranger',
+            roles = { 'D' },
+            days = { 'Сб' },
+        })
+        assert(faBad == nil and errBad == 'forbidden', 'PublishFreeAgent must reject external opts.name')
+
+        -- Provide GuildRosterAlts with confirmed group { MainChar, AltChar }
+        local currentPlayer = 'MainChar'
+        UnitName = function() return currentPlayer, nil end
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'MainChar' or name == 'AltChar' then
+                    return { main = 'MainChar', members = { 'MainChar', 'AltChar' } }
+                end
+                return nil
+            end
+        }
+
+        local faMain, errMain = S:PublishFreeAgent({
+            name = 'MainChar',
+            roles = { 'T' },
+            days = { 'Пн' },
+            note = 'MainNote',
+        })
+        assert(faMain ~= nil, errMain)
+
+        -- Switch character to AltChar -> can see, edit, and remove MainChar's profile
+        currentPlayer = 'AltChar'
+        local mine = S:GetMyFreeAgents()
+        assert(#mine == 1 and mine[1].name == 'MainChar', 'Confirmed alt must see main Free Agent profile')
+
+        local faEdited, errEdit = S:PublishFreeAgent({
+            name = 'MainChar',
+            roles = { 'T', 'D' },
+            days = { 'Пн', 'Ср' },
+            note = 'EditedByAlt',
+        })
+        assert(faEdited ~= nil and faEdited.note == 'EditedByAlt', errEdit)
+
+        -- Unknown alt group remains fail-closed
+        currentPlayer = 'OtherPlayer'
+        assert(#S:GetMyFreeAgents() == 0, 'Unknown player must not see MainChar profile')
+        assert(S:RemoveFreeAgent('MainChar') == false, 'Unknown player must not remove MainChar profile')
+
+        -- Switch back to AltChar and remove
+        currentPlayer = 'AltChar'
+        assert(S:RemoveFreeAgent('MainChar') == true, 'Confirmed alt must be able to remove MainChar profile')
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        assert(db.freeAgentTombstones['MainChar'] ~= nil and db.freeAgentTombstones['MainChar'].owner ~= nil)
+    ''')
+
+
+def test_free_agents_invite_security_idempotency_drop_and_throttle():
+    lua = make_env(player_name='Гравець')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local C = OldKraken.Communication
+        local G = OldKraken.GroupFinder
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+
+        -- Publish own profile
+        C.rosterPresence['RealRL-Forever'] = true
+        C.rosterVersions['RealRL-Forever'] = '0.5.13-alpha.1'
+        local fa = S:PublishFreeAgent({ roles = { 'D' }, days = { 'Сб' }, note = 'Looking' })
+        assert(fa ~= nil)
+
+        -- Store authoritative local static where RL is RealRL
+        local staticPayload = G._pack({
+            'st_1', 'RealStatic', 'RealRL', '20', 'progress', 'MS > OS', '0000011', '19:00', '23:00', '1',
+            '0', '0', '1', 'Desc', '1', tostring(GetServerTime()), '0'
+        })
+        S._applyIncomingFreeAgent('Гравець', G._pack({
+            'Гравець', 'Гравець', 'WR', '60', '001', '0000011', '19:00', '23:00', 'progress', 'Looking', '1', tostring(GetServerTime()), '1'
+        }), false)
+        -- Apply static via STNEW handler
+        C.handlers.STNEW('RealRL', 'GUILD', staticPayload)
+        assert(db.items['st_1'] ~= nil and db.items['st_1'].rl == 'RealRL')
+
+        -- 1. Forged RL invite (sender != local static rl) must be rejected
+        local forgedInv = G._pack({ 'inv_forged', 'st_1', 'RealStatic', 'FakeRL', 'Гравець', 'D', '0', '' })
+        S._applyIncomingFaInvite('FakeRL', forgedInv)
+        assert(db.myFaInvites['inv_forged'] == nil, 'Forged RL invite must be rejected when local static RL differs')
+
+        -- 2. Wrong targetName (not current player or confirmed alt) must be rejected
+        local wrongTargetInv = G._pack({ 'inv_other', 'st_1', 'RealStatic', 'RealRL', 'SomeoneElse', 'D', '0', '' })
+        S._applyIncomingFaInvite('RealRL', wrongTargetInv)
+        assert(db.myFaInvites['inv_other'] == nil, 'Invite for another player must be rejected')
+
+        -- 3. Valid invite arrives
+        local chatCount = 0
+        OldKraken.Print = function() chatCount = chatCount + 1 end
+        local validInv = G._pack({ 'inv_1', 'st_1', 'RealStatic', 'RealRL', 'Гравець', 'D', '0', 'Welcome' })
+        S._applyIncomingFaInvite('RealRL', validInv)
+        assert(db.myFaInvites['inv_1'] ~= nil and db.myFaInvites['inv_1'].status == 'pending')
+        assert(chatCount == 1)
+
+        -- 4. Accept invite -> STFAINVR queued, profile NOT deleted yet!
+        assert(S:RespondFreeAgentInvite('inv_1', true) == true)
+        assert(db.myFaInvites['inv_1'].status == 'accepted')
+        assert(db.freeAgents['Гравець'] ~= nil, 'Profile must NOT be deleted on queue admission alone')
+
+        -- Duplicate STFAINV with same id must NOT reset accepted status or spam chat
+        S._applyIncomingFaInvite('RealRL', validInv)
+        assert(db.myFaInvites['inv_1'].status == 'accepted', 'Duplicate STFAINV must not reset terminal/accepted status')
+        assert(chatCount == 1, 'Duplicate STFAINV must not spam notification')
+
+        -- 5. STFAINVR dropped -> reverts to pending (retryable) and keeps profile
+        local dropId = db.myFaInvites['inv_1'].commId
+        assert(dropId ~= nil)
+        OldKraken:Fire('COMM_WHISPER_DROPPED', 'STFAINVR', 'RealRL', 'targetOffline', dropId)
+        assert(db.myFaInvites['inv_1'].status == 'pending', 'Dropped STFAINVR must revert status to pending for retry')
+        assert(db.freeAgents['Гравець'] ~= nil, 'Profile must remain intact after STFAINVR drop')
+
+        -- Retry accept -> succeeds, then RL sends STUPD confirming Гравець is in roster -> profile is safely removed
+        assert(S:RespondFreeAgentInvite('inv_1', true) == true)
+        assert(db.myFaInvites['inv_1'].status == 'accepted')
+        local updatedStatic = G._pack({
+            'st_1', 'RealStatic', 'RealRL', '20', 'progress', 'MS > OS', '0000011', '19:00', '23:00', '1',
+            '0', '0', '0', 'Desc', '2', tostring(GetServerTime() + 1), '1',
+            'Гравець', 'WR', 'D', '0'
+        })
+        C.handlers.STUPD('RealRL', 'GUILD', updatedStatic)
+        assert(db.freeAgents['Гравець'] == nil, 'Profile must be removed once RL STUPD confirms membership in roster')
+    ''')
+
+
+def test_free_agents_invite_30s_throttle_first_send_and_drop():
+    lua = make_env(player_name='Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local C = OldKraken.Communication
+        local G = OldKraken.GroupFinder
+        local s = S:SaveStatic({
+            name = 'Throttle Static',
+            size = 20,
+            style = 'progress',
+            loot = 'MS > OS',
+            days = { 'Сб' },
+            timeStart = '19:00',
+            timeEnd = '23:00',
+            open = true,
+            needs = { T = 0, H = 0, D = 1 },
+            roster = {},
+        })
+        assert(s ~= nil)
+
+        -- Add online Free Agent Гравець
+        S._applyIncomingFreeAgent('Гравець', G._pack({
+            'Гравець', 'Гравець', 'WR', '60', '001', '0000011', '19:00', '23:00', 'progress', '', '1', tostring(GetServerTime()), '1'
+        }), false)
+
+        local ok, status = S:InviteFreeAgent('Гравець', s.id, { role = 'D' })
+        assert(ok == true and status == 'pending')
+        local inv = S:GetSentFreeAgentInvite(s.id, 'Гравець')
+        assert(inv ~= nil and inv.commId ~= nil)
+
+        -- Drop happens 5s later -> status becomes waiting and 30s throttle is enforced
+        AdvanceTime(5)
+        OldKraken:Fire('COMM_WHISPER_DROPPED', 'STFAINV', 'Гравець', 'targetOffline', inv.commId)
+        assert(inv.status == 'waiting')
+        assert(S:SendPendingFaInvites() == 0, 'Must throttle STFAINV for 30s after drop')
+
+        AdvanceTime(29)
+        assert(S:SendPendingFaInvites() == 0, 'Must still throttle at +29s')
+
+        AdvanceTime(1)
+        assert(S:SendPendingFaInvites() == 1, 'Must retry STFAINV at +30s')
+        assert(inv.status == 'pending')
+    ''')
+
+
+def test_free_agents_english_localization():
+    lua = make_env()
+    lua.execute('''
+        OldKraken.DB.settings.language = 'enUS'
+        OldKraken.InitializeLocale(OldKraken.DB)
+        local T = OldKraken.Translate
+        -- Check key Free Agents & Statics strings do not leak raw Ukrainian or raw enum
+        assert(T('Виключено') == 'Removed', T('Виключено'))
+        assert(T('Відхилено') == 'Declined', T('Відхилено'))
+        assert(T('Частково') == 'Partial', T('Частково'))
+        assert(T('+ Моя анкета') == '+ My profile', T('+ Моя анкета'))
+        assert(T('Вільні агенти (%d)') == 'Free Agents (%d)', T('Вільні агенти (%d)'))
+        assert(T('Запросити в статик') == 'Invite to static', T('Запросити в статик'))
+        assert(T('Зняти з вітрини') == 'Remove profile', T('Зняти з вітрини'))
+        assert(T('Не вдалося доставити відповідь на запрошення (РЛ офлайн). Спробуйте ще раз.') ~= 'Не вдалося доставити відповідь на запрошення (РЛ офлайн). Спробуйте ще раз.')
+    ''')
+    ui_src = (ROOT / 'GuildStaticsUI.lua').read_text(encoding='utf-8')
+    assert "declined = 'Відхилено'" in ui_src, 'STATUS_LABELS must include declined'
+
+
+def test_free_agents_direct_stfa_spoofing_and_tombstone_ownership():
+    lua = make_env(player_name='Listener')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local G = OldKraken.GroupFinder
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        local now = GetServerTime()
+
+        -- Legitimate profile for Victim (owner=Victim, name=Victim)
+        S._applyIncomingFreeAgent('Victim', G._pack({
+            'Victim', 'Victim', 'PR', '60', '010', '0000011', '19:00', '23:00', 'progress', 'Legit', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit')
+
+        -- 1. Direct active STFA from sender=Attacker with owner=Attacker, name=Victim must be rejected
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'Victim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'Spoofed', '99', tostring(now + 10), '1'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit' and db.freeAgents['Victim'].owner == 'Victim',
+            'Direct active STFA with spoofed name must not overwrite Victim')
+
+        -- Also rejected when no existing profile exists (UnknownVictim)
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'UnknownVictim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'SpoofedNew', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['UnknownVictim'] == nil, 'Direct active STFA with mismatched owner/name must be rejected')
+
+        -- Relayed copy must not bypass owner/name alt-group check
+        S._applyIncomingFreeAgent('Relayer', G._pack({
+            'UnknownVictim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'RelayedSpoof', '1', tostring(now), '1'
+        }), true)
+        assert(db.freeAgents['UnknownVictim'] == nil, 'Relayed STFA with mismatched owner/name must be rejected')
+
+        -- 2. Direct delete from sender=Attacker with owner=Attacker, name=Victim must not delete Victim or create tombstone
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'Victim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', '', '99', tostring(now + 20), '0'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit', 'Spoofed delete must not remove Victim')
+        assert(db.freeAgentTombstones['Victim'] == nil, 'Spoofed delete must not create tombstone for Victim')
+
+        -- 3. Configure confirmed alt groups: { MainA, AltA } and { MainB, AltB }
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'MainA' or name == 'AltA' then
+                    return { main = 'MainA', members = { 'MainA', 'AltA' } }
+                end
+                if name == 'MainB' or name == 'AltB' then
+                    return { main = 'MainB', members = { 'MainB', 'AltB' } }
+                end
+                return nil
+            end
+        }
+
+        -- Different alt groups rejected even when sender == owner
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'MainB', 'MainA', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'CrossGroup', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['MainB'] == nil, 'Different alt groups must be rejected even if sender == owner')
+
+        -- Unknown alt group rejected even when sender == owner
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'Stranger', 'MainA', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'UnknownGroup', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['Stranger'] == nil, 'Unknown alt group must be rejected even if sender == owner')
+
+        -- Same confirmed alt group accepted when sender is MainA (or AltA)
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'AltA', 'MainA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'ValidAlt', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] ~= nil and db.freeAgents['AltA'].note == 'ValidAlt' and db.freeAgents['AltA'].owner == 'MainA',
+            'Confirmed alt group direct STFA must be accepted')
+
+        -- 4. Tombstone ownership continuity: OwnerA deletes AltA -> tombstone owner=MainA, rev=2
+        S._applyIncomingFreeAgent('AltA', G._pack({
+            'AltA', 'MainA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '2', tostring(now + 5), '0'
+        }), false)
+        assert(db.freeAgents['AltA'] == nil)
+        assert(db.freeAgentTombstones['AltA'] ~= nil and db.freeAgentTombstones['AltA'].owner == 'MainA' and db.freeAgentTombstones['AltA'].rev == 2)
+
+        -- OwnerB cannot bypass OwnerA tombstone with higher revision (even if AltA were somehow claimed by OwnerB)
+        S._applyIncomingFreeAgent('MainB', G._pack({
+            'AltA', 'MainB', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Hijack', '99', tostring(now + 50), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] == nil, 'Different owner with higher rev must not bypass tombstone')
+        assert(db.freeAgentTombstones['AltA'] ~= nil and db.freeAgentTombstones['AltA'].owner == 'MainA')
+
+        -- Direct delete from another owner cannot overwrite OwnerA tombstone
+        S._applyIncomingFreeAgent('MainB', G._pack({
+            'AltA', 'MainB', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '99', tostring(now + 60), '0'
+        }), false)
+        assert(db.freeAgentTombstones['AltA'].rev == 2 and db.freeAgentTombstones['AltA'].owner == 'MainA',
+            'Different owner must not overwrite existing tombstone')
+
+        -- Confirmed same alt group with higher rev CAN supersede own tombstone
+        S._applyIncomingFreeAgent('AltA', G._pack({
+            'AltA', 'AltA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Restored', '3', tostring(now + 70), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] ~= nil and db.freeAgents['AltA'].note == 'Restored')
+        assert(db.freeAgentTombstones['AltA'] == nil)
+
+        -- 5. Legacy tombstone without owner: fail-closed, does not invent owner, cannot be superseded
+        db.freeAgentTombstones['LegacyVictim'] = { rev = 1, deletedAt = now }
+        S._applyIncomingFreeAgent('LegacyVictim', G._pack({
+            'LegacyVictim', 'LegacyVictim', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Revive', '50', tostring(now + 100), '1'
+        }), false)
+        assert(db.freeAgents['LegacyVictim'] == nil, 'Legacy tombstone without owner must fail-closed on active STFA')
+        assert(db.freeAgentTombstones['LegacyVictim'] ~= nil and db.freeAgentTombstones['LegacyVictim'].owner == nil and db.freeAgentTombstones['LegacyVictim'].rev == 1,
+            'Legacy tombstone must not invent owner or be superseded')
+
+        S._applyIncomingFreeAgent('LegacyVictim', G._pack({
+            'LegacyVictim', 'LegacyVictim', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '51', tostring(now + 110), '0'
+        }), false)
+        assert(db.freeAgentTombstones['LegacyVictim'].owner == nil and db.freeAgentTombstones['LegacyVictim'].rev == 1,
+            'Legacy tombstone without owner must not be overwritten by delete')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -1078,4 +1494,10 @@ if __name__ == '__main__':
     test_mass_invite_convert_cooldown_combat_and_permissions()
     test_mass_invite_raid_cap_40_and_expiry()
     test_mass_invite_small_queue_finishes_without_raid_convert()
+    test_free_agents_relay_and_tombstone_protection()
+    test_free_agents_alt_ownership_and_publish_guard()
+    test_free_agents_invite_security_idempotency_drop_and_throttle()
+    test_free_agents_invite_30s_throttle_first_send_and_drop()
+    test_free_agents_english_localization()
+    test_free_agents_direct_stfa_spoofing_and_tombstone_ownership()
     print('Guild Statics checks passed')
