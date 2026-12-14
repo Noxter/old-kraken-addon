@@ -1099,6 +1099,50 @@ def test_free_agents_relay_and_tombstone_protection():
         local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
         assert(db.freeAgents['Інший'] == nil, 'Self-relay must be rejected')
 
+        -- Own profile can be restored from a third-party relay when local data is missing.
+        db.freeAgents['Noxter'] = nil
+        local ownRelayPayload = G._pack({
+            'Noxter', 'Noxter', 'WR', '60', '101', '1000000', '19:00', '23:00', 'progress', 'RestoredOwn', '2', tostring(now + 20), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', ownRelayPayload, true)
+        assert(db.freeAgents['Noxter'] ~= nil and not db.freeAgents['Noxter'].relayed,
+            'Relayed own profile must be restored as authoritative')
+        assert(#S:GetMyFreeAgents() == 1 and S:GetMyFreeAgents()[1].note == 'RestoredOwn',
+            'Restored own profile must appear in My Profiles')
+
+        -- A cached own relay already in SavedVariables must be promoted even when
+        -- the incoming relay is older; keep the newer local copy's content.
+        db.freeAgents['Noxter'] = {
+            name = 'Noxter', owner = 'Noxter', classFile = 'WR', level = 60,
+            roles = { 'T' }, days = { 'Пн' }, timeStart = '19:00', timeEnd = '23:00',
+            style = 'progress', note = 'NewerCachedCopy', rev = 4,
+            updatedAt = now + 40, relayed = true,
+        }
+        S._applyIncomingFreeAgent('Релейщик', ownRelayPayload, true)
+        assert(db.freeAgents['Noxter'].note == 'NewerCachedCopy'
+            and not db.freeAgents['Noxter'].relayed,
+            'Existing newer own relay must be promoted without replacing its data')
+
+        -- A confirmed alt can restore the main character's profile as authoritative.
+        UnitName = function() return 'AltNoxter', nil end
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'Noxter' or name == 'AltNoxter' then
+                    return { main = 'Noxter', members = { 'Noxter', 'AltNoxter' } }
+                end
+                return nil
+            end
+        }
+        local altRelayPayload = G._pack({
+            'Noxter', 'Noxter', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'AltRestored', '5', tostring(now + 50), '1'
+        })
+        S._applyIncomingFreeAgent('Релейщик', altRelayPayload, true)
+        assert(db.freeAgents['Noxter'].note == 'AltRestored'
+            and not db.freeAgents['Noxter'].relayed,
+            'Confirmed alt must restore the main character profile as authoritative')
+        UnitName = function() return 'Noxter', nil end
+        OldKraken.GuildRosterAlts = nil
+
         -- Direct record from Гравець, then relay with higher rev must NOT overwrite direct record
         local directPayload = G._pack({
             'Гравець', 'Гравець', 'PR', '60', '010', '0000011', '19:00', '23:00', 'progress', 'Direct', '2', tostring(now), '1'
