@@ -1031,7 +1031,7 @@ chat:RecordMessage('Привіт, Noxter Sun!', 'Veles-Forever', 'Player-2', men
 chat:RecordMessage('Noxter Sun і Noxter, го!', 'Veles-Forever', 'Player-2', mentionBaseTime + 17)
 chat:RecordMessage('Я сам собі Noxter пишу', 'Noxter Moon-Forever', 'Player-1', mentionBaseTime + 18)
 local embeddedMentionLink = '|cffa335ee|Hitem:12345|h[Noxter Blade]|h|r'
-local embeddedMentionTexture = '|TInterface\\\\Icons\\\\INV_Misc_QuestionMark:16|t'
+local embeddedMentionTexture = '|TInterface\\Icons\\INV_Misc_QuestionMark:16|t'
 chat:RecordMessage('До ' .. embeddedMentionLink .. ' після Noxter ' .. embeddedMentionTexture, 'Veles-Forever', 'Player-2', mentionBaseTime + 19)
 
 chat:MarkDirty()
