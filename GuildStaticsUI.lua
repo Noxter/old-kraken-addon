@@ -54,12 +54,17 @@ local CARD_H = 276
 local CARD_GAP = 14
 
 local pageFrame, scrollChild, refreshUI
+local modeTabBrowse, modeTabAgents
 local pageSyncTicker
-local currentView = 'browse' -- 'browse' | 'author' | 'details'
+local currentView = 'browse' -- 'browse' | 'author' | 'details' | 'freeAgents' | 'freeAgentAuthor'
 local selectedStaticId = nil
 local pendingDeepLinkId = nil
 local showMyApps = false
+local showFaInvites = false
 local filters = { openOnly = true, role = nil } -- role: nil | 'T' | 'H' | 'D'
+local faFilters = { role = nil, onlineOnly = false }
+local faDraft = nil
+local inviteModal = nil
 local armoryDialog = nil
 local cooldownTicker = nil
 
@@ -189,7 +194,7 @@ local function makeBackButton(parent, onClick)
     local btn = makeButton(parent, nil)
     btn:SetSize(116, 22)
     btn:SetPoint('TOPRIGHT', parent, 'TOPRIGHT', -12, -7)
-    btn:SetText(T('← До вітрини'))
+    btn:SetText(T('< До вітрини'))
     tintBorder(btn, c.brandGold, 0.55)
     local fs = type(btn.GetFontString) == 'function' and btn:GetFontString()
     if type(fs) == 'table' and type(fs.SetTextColor) == 'function' then
@@ -326,10 +331,44 @@ local function showArmoryDialog(charName)
     if armoryDialog.box.HighlightText then armoryDialog.box:HighlightText() end
 end
 
+local function makeRecessedBox(parent)
+    local box = CreateFrame('Frame', nil, parent)
+    local bg = box:CreateTexture(nil, 'BACKGROUND')
+    bg:SetAllPoints(box)
+    if bg.SetColorTexture then
+        bg:SetColorTexture(0.025, 0.032, 0.048, 0.85)
+    else
+        bg:SetTexture(0.025, 0.032, 0.048, 0.85)
+    end
+    return box
+end
+
 local function makeArmoryButton(parent, charName)
-    local btn = makeButton(parent, nil)
-    btn:SetSize(54, 20)
-    btn:SetText('Armory')
+    local c = UIStyle.Colors
+    local btn = makeButton(parent, nil, { rounded = true })
+    btn:SetSize(22, 22)
+    btn:SetText('A')
+    local fs = btn.GetFontString and btn:GetFontString()
+    if fs then
+        if UIStyle.Font then UIStyle.Font(fs, 12, true) end
+        if fs.ClearAllPoints then
+            fs:ClearAllPoints()
+            fs:SetPoint('CENTER', btn, 'CENTER', 1, 0)
+        end
+        fs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3])
+    end
+    btn:SetScript('OnEnter', function(self)
+        if fs then fs:SetTextColor(c.brandGold[1], c.brandGold[2], c.brandGold[3]) end
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText('Armory')
+            GameTooltip:Show()
+        end
+    end)
+    btn:SetScript('OnLeave', function()
+        if fs then fs:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3]) end
+        if GameTooltip then GameTooltip:Hide() end
+    end)
     btn:SetScript('OnClick', function() showArmoryDialog(charName) end)
     return btn
 end
@@ -391,7 +430,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
     sizeBadgeFrame:SetSize(84, 22)
     sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
-    tintBorder(sizeBadgeFrame, styleCol, 0.65)
+    tintBorder(sizeBadgeFrame, styleCol, 0.35)
     local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
     sizeBadge:SetPoint('CENTER')
     sizeBadge:SetText(T(STYLE_LABELS[s.style] or 'Прогрес'))
@@ -418,7 +457,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     rlText:SetText(string.format('%s · %d ppl', tostring(s.rl or ''), size) .. (s.relayed and (' · ' .. T('неперевірена копія')) or ''))
 
     -- Structured metadata panel (Schedule / Loot / Roster)
-    local metaPanel = UIStyle.PanelFrame(card, 'panelEdge')
+    local metaPanel = makeRecessedBox(card)
     metaPanel:SetSize(CARD_W - 24, 64)
     metaPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -52)
 
@@ -453,7 +492,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
         pill:SetSize(78, 22)
         pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -138)
         local rc = cnt > 0 and (ROLE_COLORS[roleKey] or c.text) or c.mutedText
-        tintBorder(pill, rc, cnt > 0 and 0.65 or 0.30)
+        tintBorder(pill, rc, cnt > 0 and 0.35 or 0.18)
         local pText = makeLabel(pill, 11, cnt > 0, rc)
         pText:SetPoint('CENTER')
         pText:SetText(T(ROLE_LABELS[roleKey]) .. ': ' .. cnt)
@@ -461,7 +500,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     end
 
     if hasDesc or cardH > 210 then
-        local descPanel = UIStyle.PanelFrame(card, 'panelEdge')
+        local descPanel = makeRecessedBox(card)
         descPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -168)
         descPanel:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 46)
         local descColor = hasDesc and c.mutedText or { c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.45 }
@@ -2029,13 +2068,766 @@ local function renderDetails()
     scrollChild:SetHeight(math.max(math.abs(leftY) + 20, 480))
 end
 
+local function getMyOwnedStatics()
+    local me = Statics:GetPlayerIdentity()
+    local out = {}
+    if not me then return out end
+    for _, s in ipairs(Statics:ListStatics()) do
+        if s.rl == me and not s.relayed then
+            out[#out + 1] = s
+        end
+    end
+    return out
+end
+
+local function openInviteModal(fa, ownStatics)
+    if not fa or not ownStatics or #ownStatics == 0 then return end
+    if inviteModal then
+        inviteModal:Hide()
+        inviteModal = nil
+    end
+    local c = UIStyle.Colors
+    local dlg = CreateFrame('Frame', 'OldKrakenStaticsFaInviteDialog', UIParent)
+    dlg:SetSize(380, 266)
+    dlg:SetPoint('CENTER')
+    dlg:EnableMouse(true)
+    dlg:SetMovable(true)
+    dlg:SetClampedToScreen(true)
+    dlg:RegisterForDrag('LeftButton')
+    dlg:SetScript('OnDragStart', dlg.StartMoving)
+    dlg:SetScript('OnDragStop', dlg.StopMovingOrSizing)
+    UIStyle.Window(dlg)
+    dlg:SetFrameStrata('FULLSCREEN_DIALOG')
+    dlg:SetFrameLevel(100)
+    inviteModal = dlg
+
+    local selectedIdx = 1
+    local selectedRole = (fa.roles and fa.roles[1]) or 'D'
+    local reserveMode = false
+
+    local title = makeLabel(dlg, 14, true, c.brandGold)
+    title:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -8)
+    title:SetText(string.format(T('Запросити: %s'), fa.name))
+
+    local closeBtn = makeButton(dlg, nil, { rounded = true })
+    closeBtn:SetSize(22, 22)
+    closeBtn:SetPoint('TOPRIGHT', dlg, 'TOPRIGHT', -8, -4)
+    closeBtn:SetText('×')
+    closeBtn:SetScript('OnClick', function() dlg:Hide() end)
+
+    local stLbl = makeLabel(dlg, 12, false, c.mutedText)
+    stLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -44)
+    stLbl:SetText(T('Статик:'))
+
+    local stBtn = makeButton(dlg, nil, { rounded = true })
+    stBtn:SetSize(352, 26)
+    stBtn:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -62)
+
+    local roleLbl = makeLabel(dlg, 12, false, c.mutedText)
+    roleLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -96)
+    roleLbl:SetText(T('Роль:'))
+
+    local roleBtns = {}
+    for i, rKey in ipairs({ 'T', 'H', 'D' }) do
+        local rb = makeButton(dlg, false)
+        rb:SetSize(112, 26)
+        rb:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14 + (i - 1) * 120, -114)
+        rb:SetText(T(ROLE_LABELS[rKey]))
+        roleBtns[rKey] = rb
+    end
+
+    local slotBtn = makeButton(dlg, false)
+    slotBtn:SetSize(352, 26)
+    slotBtn:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -148)
+
+    local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
+    errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -182)
+    errLbl:SetText('')
+
+    local sendBtn = makeButton(dlg, 'primary', { rounded = true })
+    sendBtn:SetSize(168, 28)
+    sendBtn:SetPoint('BOTTOMLEFT', dlg, 'BOTTOMLEFT', 14, 14)
+    sendBtn:SetText(T('Надіслати запрошення'))
+
+    local cancelBtn = makeButton(dlg, nil, { rounded = true })
+    cancelBtn:SetSize(168, 28)
+    cancelBtn:SetPoint('BOTTOMRIGHT', dlg, 'BOTTOMRIGHT', -14, 14)
+    cancelBtn:SetText(T('Скасувати'))
+    cancelBtn:SetScript('OnClick', function() dlg:Hide() end)
+
+    local function syncModal()
+        local s = ownStatics[selectedIdx] or ownStatics[1]
+        local mainCnt = Statics:GetRosterCounts(s)
+        local sz = tonumber(s.size) or 20
+        local full = mainCnt >= sz
+        if full then reserveMode = true end
+        stBtn:SetText(string.format('%s (%d/%d)', s.name, mainCnt, sz))
+        for rKey, rb in pairs(roleBtns) do
+            stylePillButton(rb, selectedRole == rKey)
+        end
+        stylePillButton(slotBtn, reserveMode)
+        slotBtn:SetText(reserveMode and T('Куди: Резерв / заміна') or T('Куди: Основний склад'))
+        setBtnEnabled(slotBtn, not full)
+
+        local alreadyIn = Statics:IsInRoster(s.id, fa.name)
+        local sent = Statics:GetSentFreeAgentInvite(s.id, fa.name)
+        if alreadyIn then
+            errLbl:SetText(T('Гравець уже є у складі цього статика.'))
+            setBtnEnabled(sendBtn, false)
+        elseif sent and (sent.status == 'pending' or sent.status == 'waiting') then
+            errLbl:SetText(sent.status == 'waiting' and T('Запрошення вже в черзі та чекає входу гравця.') or T('Запрошення вже надіслано та очікує відповіді.'))
+            setBtnEnabled(sendBtn, false)
+        elseif not (type(Statics.ResolveOnlineAlias) == 'function' and Statics:ResolveOnlineAlias(fa.name, fa.owner) or Statics:IsPlayerOnline(fa.name)) then
+            errLbl:SetText(T('Гравець зараз офлайн — запрошення стане в чергу та дійде при вході.'))
+            setBtnEnabled(sendBtn, true)
+        else
+            errLbl:SetText('')
+            setBtnEnabled(sendBtn, true)
+        end
+    end
+
+    stBtn:SetScript('OnClick', function()
+        selectedIdx = (selectedIdx % #ownStatics) + 1
+        reserveMode = false
+        syncModal()
+    end)
+    for rKey, rb in pairs(roleBtns) do
+        rb:SetScript('OnClick', function()
+            selectedRole = rKey
+            syncModal()
+        end)
+    end
+    slotBtn:SetScript('OnClick', function()
+        reserveMode = not reserveMode
+        syncModal()
+    end)
+    sendBtn:SetScript('OnClick', function()
+        local s = ownStatics[selectedIdx] or ownStatics[1]
+        local ok, reason = Statics:InviteFreeAgent(fa.name, s.id, { role = selectedRole, reserve = reserveMode })
+        if ok then
+            dlg:Hide()
+            refreshUI()
+        else
+            errLbl:SetText(tostring(reason or 'error'))
+        end
+    end)
+
+    syncModal()
+    dlg:Show()
+end
+
+local faAuthorModal = nil
+local function openFreeAgentModal()
+    if faAuthorModal then
+        faAuthorModal:Hide()
+        faAuthorModal = nil
+    end
+    local c = UIStyle.Colors
+    local chars = OldKraken.GuildRosterAlts and OldKraken.GuildRosterAlts.GetOwnCharacters
+        and OldKraken.GuildRosterAlts:GetOwnCharacters() or {}
+    if #chars == 0 then
+        local me = Statics:GetPlayerIdentity() or 'Player'
+        local _, classFile = UnitClass and UnitClass('player')
+        local lvl = UnitLevel and UnitLevel('player') or 60
+        chars = { { name = me, level = lvl, classFile = classFile or 'WARRIOR', isMain = true } }
+    end
+    local myAgents = type(Statics.GetMyFreeAgents) == 'function' and Statics:GetMyFreeAgents() or {}
+    local existing = myAgents[1]
+    local defChar = chars[1]
+    local draft
+    if existing then
+        draft = {
+            name = existing.name,
+            classFile = existing.classFile,
+            level = existing.level,
+            roles = { unpack(existing.roles or { 'D' }) },
+            days = { unpack(existing.days or { 'Сб', 'Нд' }) },
+            timeStart = existing.timeStart or '19:00',
+            timeEnd = existing.timeEnd or '23:00',
+            style = existing.style or 'progress',
+            note = existing.note or '',
+        }
+    else
+        draft = {
+            name = defChar.name,
+            classFile = defChar.classFile,
+            level = defChar.level,
+            roles = { 'D' },
+            days = { 'Сб', 'Нд' },
+            timeStart = '19:00',
+            timeEnd = '23:00',
+            style = 'progress',
+            note = '',
+        }
+    end
+
+    local dlg = CreateFrame('Frame', 'OldKrakenStaticsFaAuthorDialog', UIParent)
+    dlg:SetSize(520, 418)
+    dlg:SetPoint('CENTER')
+    dlg:EnableMouse(true)
+    dlg:SetMovable(true)
+    dlg:SetClampedToScreen(true)
+    dlg:RegisterForDrag('LeftButton')
+    dlg:SetScript('OnDragStart', dlg.StartMoving)
+    dlg:SetScript('OnDragStop', dlg.StopMovingOrSizing)
+    UIStyle.Window(dlg)
+    dlg:SetFrameStrata('FULLSCREEN_DIALOG')
+    dlg:SetFrameLevel(100)
+    faAuthorModal = dlg
+
+    local hdr = makeLabel(dlg, 14, true, c.brandGold)
+    hdr:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -8)
+    hdr:SetText(T('Моя анкета фрі-агента'))
+
+    local closeBtn = makeButton(dlg, nil, { rounded = true })
+    closeBtn:SetSize(22, 22)
+    closeBtn:SetPoint('TOPRIGHT', dlg, 'TOPRIGHT', -8, -4)
+    closeBtn:SetText('×')
+    closeBtn:SetScript('OnClick', function() dlg:Hide() end)
+
+    local sub = makeLabel(dlg, 11, false, c.mutedText)
+    sub:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -42)
+    sub:SetText(T('РЛ бачитимуть вашу анкету на вітрині та зможуть запросити у статик.'))
+
+    -- Character picker
+    local chLbl = makeLabel(dlg, 11, false, c.mutedText)
+    chLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -68)
+    chLbl:SetText(T('Персонаж:'))
+
+    local chIdx = 1
+    for i, ch in ipairs(chars) do
+        if ch.name == draft.name then chIdx = i; break end
+    end
+    local chBtn = makeButton(dlg, nil, { rounded = true })
+    chBtn:SetSize(230, 26)
+    chBtn:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -84)
+    local function updateChText()
+        local ch = chars[chIdx] or { name = draft.name, classFile = draft.classFile, level = draft.level }
+        chBtn:SetText(string.format('%s (%d %s)', ch.name, tonumber(ch.level) or 60, ch.classFile or ''))
+    end
+    updateChText()
+    chBtn:SetScript('OnClick', function()
+        if #chars <= 1 then return end
+        chIdx = (chIdx % #chars) + 1
+        local ch = chars[chIdx]
+        draft.name = ch.name
+        draft.classFile = ch.classFile
+        draft.level = ch.level
+        updateChText()
+    end)
+
+    -- Roles multi-select
+    local rLbl = makeLabel(dlg, 11, false, c.mutedText)
+    rLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 262, -68)
+    rLbl:SetText(T('Готові ролі (можна кілька):'))
+
+    local function hasVal(list, v)
+        for _, x in ipairs(list) do
+            if x == v then return true end
+        end
+        return false
+    end
+    local function toggleVal(list, v)
+        for i, x in ipairs(list) do
+            if x == v then
+                if #list > 1 then table.remove(list, i) end
+                return
+            end
+        end
+        list[#list + 1] = v
+    end
+
+    local roleBtns = {}
+    for i, rKey in ipairs({ 'T', 'H', 'D' }) do
+        local rb = makeButton(dlg, false)
+        rb:SetSize(76, 26)
+        rb:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 262 + (i - 1) * 82, -84)
+        rb:SetText(T(ROLE_LABELS[rKey]))
+        roleBtns[rKey] = rb
+    end
+
+    -- Days
+    local dLbl = makeLabel(dlg, 11, false, c.mutedText)
+    dLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -122)
+    dLbl:SetText(T('Зручні дні тижня:'))
+
+    local dayBtns = {}
+    for i, dName in ipairs(DAYS_ORDER) do
+        local db = makeButton(dlg, false)
+        db:SetSize(64, 24)
+        db:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16 + (i - 1) * 70, -138)
+        db:SetText(T(dName))
+        dayBtns[dName] = db
+    end
+
+    -- Time dropdowns (same 3-column TIME_OPTIONS menu as Static author) + style
+    local tLbl = makeLabel(dlg, 11, false, c.mutedText)
+    tLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -174)
+    tLbl:SetText(T('Час (від–до):'))
+
+    local modalMenus = {}
+    local function closeModalMenus(except)
+        for _, m in ipairs(modalMenus) do
+            if m ~= except and m.IsShown and m:IsShown() then m:Hide() end
+        end
+    end
+
+    local tStartBtn = makeSelectButton(dlg, 72, 26)
+    tStartBtn:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -190)
+    local tStartLbl = makeLabel(tStartBtn, 12, false, c.text)
+    tStartLbl:SetPoint('LEFT', tStartBtn, 'LEFT', 6, 0)
+    tStartLbl:SetPoint('RIGHT', tStartBtn, 'RIGHT', -18, 0)
+    tStartLbl:SetJustifyH('CENTER')
+    tStartLbl:SetText(draft.timeStart)
+
+    local tStartMenu = buildFlatMenu(dlg, tStartBtn, 188, TIME_OPTIONS, function() return draft.timeStart end, function(val)
+        draft.timeStart = val
+        tStartLbl:SetText(val)
+    end, 3, modalMenus)
+    if tStartMenu.SetFrameStrata then tStartMenu:SetFrameStrata('FULLSCREEN_DIALOG') end
+    if tStartMenu.SetFrameLevel then tStartMenu:SetFrameLevel(120) end
+    tStartBtn:SetScript('OnClick', function()
+        local show = not tStartMenu:IsShown()
+        closeModalMenus(tStartMenu)
+        if show then tStartMenu:Show() else tStartMenu:Hide() end
+    end)
+
+    local dashLbl = makeLabel(dlg, 12, false, c.mutedText)
+    dashLbl:SetPoint('LEFT', tStartBtn, 'RIGHT', 6, 0)
+    dashLbl:SetText('–')
+
+    local tEndBtn = makeSelectButton(dlg, 72, 26)
+    tEndBtn:SetPoint('LEFT', dashLbl, 'RIGHT', 6, 0)
+    local tEndLbl = makeLabel(tEndBtn, 12, false, c.text)
+    tEndLbl:SetPoint('LEFT', tEndBtn, 'LEFT', 6, 0)
+    tEndLbl:SetPoint('RIGHT', tEndBtn, 'RIGHT', -18, 0)
+    tEndLbl:SetJustifyH('CENTER')
+    tEndLbl:SetText(draft.timeEnd)
+
+    local tEndMenu = buildFlatMenu(dlg, tEndBtn, 188, TIME_OPTIONS, function() return draft.timeEnd end, function(val)
+        draft.timeEnd = val
+        tEndLbl:SetText(val)
+    end, 3, modalMenus)
+    if tEndMenu.SetFrameStrata then tEndMenu:SetFrameStrata('FULLSCREEN_DIALOG') end
+    if tEndMenu.SetFrameLevel then tEndMenu:SetFrameLevel(120) end
+    tEndBtn:SetScript('OnClick', function()
+        local show = not tEndMenu:IsShown()
+        closeModalMenus(tEndMenu)
+        if show then tEndMenu:Show() else tEndMenu:Hide() end
+    end)
+
+    local stLbl = makeLabel(dlg, 11, false, c.mutedText)
+    stLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 230, -174)
+    stLbl:SetText(T('Формат:'))
+
+    local styleBtns = {}
+    for i, opt in ipairs(STYLE_OPTIONS) do
+        local sb = makeButton(dlg, false)
+        sb:SetSize(86, 26)
+        sb:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 230 + (i - 1) * 92, -190)
+        sb:SetText(T(opt.label))
+        styleBtns[opt.value] = sb
+    end
+
+    local function syncPills()
+        for rKey, rb in pairs(roleBtns) do stylePillButton(rb, hasVal(draft.roles, rKey)) end
+        for dName, db in pairs(dayBtns) do stylePillButton(db, hasVal(draft.days, dName)) end
+        for val, sb in pairs(styleBtns) do stylePillButton(sb, draft.style == val) end
+    end
+    for rKey, rb in pairs(roleBtns) do
+        rb:SetScript('OnClick', function() toggleVal(draft.roles, rKey); syncPills() end)
+    end
+    for dName, db in pairs(dayBtns) do
+        db:SetScript('OnClick', function() toggleVal(draft.days, dName); syncPills() end)
+    end
+    for val, sb in pairs(styleBtns) do
+        sb:SetScript('OnClick', function() draft.style = val; syncPills() end)
+    end
+    syncPills()
+
+    -- Note (multi-line panel, matching static application note box)
+    local nLbl = makeLabel(dlg, 11, false, c.mutedText)
+    nLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -228)
+    nLbl:SetText(T('Коментар для РЛів:'))
+
+    local noteCounter = makeLabel(dlg, 11, false, c.mutedText)
+    noteCounter:SetPoint('TOPRIGHT', dlg, 'TOPRIGHT', -16, -228)
+    noteCounter:SetText(string.format('%d / 150 B', #(draft.note or '')))
+
+    local notePanel = CreateFrame('Frame', nil, dlg)
+    notePanel:SetSize(488, 68)
+    notePanel:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -246)
+    UIStyle.Panel(notePanel, 0, 0, 488, 68)
+    notePanel:EnableMouse(true)
+
+    local noteBox = CreateFrame('EditBox', nil, notePanel)
+    noteBox:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 8, -6)
+    noteBox:SetPoint('BOTTOMRIGHT', notePanel, 'BOTTOMRIGHT', -8, 6)
+    noteBox:SetWidth(472)
+    noteBox:SetMultiLine(true)
+    noteBox:SetAutoFocus(false)
+    noteBox:SetMaxBytes(150)
+    if UIStyle.Font then UIStyle.Font(noteBox, 12) end
+    noteBox:SetTextColor(c.text[1], c.text[2], c.text[3])
+    noteBox:SetText(draft.note or '')
+    noteBox:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
+    noteBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    noteBox:SetScript('OnTextChanged', function(self)
+        local raw = self:GetText() or ''
+        local clean = Statics:TrimUtf8(raw:gsub('[\r\n]+', ' '), 150)
+        if clean ~= raw then
+            self:SetText(clean)
+        end
+        draft.note = clean
+        noteCounter:SetText(string.format('%d / 150 B', #clean))
+    end)
+    notePanel:SetScript('OnMouseDown', function() noteBox:SetFocus() end)
+
+    local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
+    errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -322)
+    errLbl:SetText('')
+
+    local saveBtn = makeButton(dlg, 'primary', { rounded = true })
+    saveBtn:SetSize(176, 28)
+    saveBtn:SetPoint('BOTTOMLEFT', dlg, 'BOTTOMLEFT', 16, 16)
+    saveBtn:SetText(existing and T('Зберегти зміни') or T('Опублікувати анкету'))
+    saveBtn:SetScript('OnClick', function()
+        local ok, reason = Statics:PublishFreeAgent(draft)
+        if ok then
+            dlg:Hide()
+            refreshUI()
+        else
+            if reason == 'invalid_time' then
+                errLbl:SetText(T('Невірний формат часу. Вкажіть ГГ:ХХ (напр. 19:00).'))
+            else
+                errLbl:SetText(tostring(reason or 'error'))
+            end
+        end
+    end)
+
+    if #myAgents > 0 then
+        local remBtn = makeButton(dlg, 'danger', { rounded = true })
+        remBtn:SetSize(148, 28)
+        remBtn:SetPoint('LEFT', saveBtn, 'RIGHT', 10, 0)
+        remBtn:SetText(T('Зняти з вітрини'))
+        remBtn:SetScript('OnClick', function()
+            Statics:RemoveFreeAgent(draft.name)
+            dlg:Hide()
+            refreshUI()
+        end)
+    end
+
+    local cancelBtn = makeButton(dlg, nil, { rounded = true })
+    cancelBtn:SetSize(110, 28)
+    cancelBtn:SetPoint('BOTTOMRIGHT', dlg, 'BOTTOMRIGHT', -16, 16)
+    cancelBtn:SetText(T('Скасувати'))
+    cancelBtn:SetScript('OnClick', function() dlg:Hide() end)
+
+    dlg:Show()
+end
+
+local function renderFreeAgents()
+    local c = UIStyle.Colors
+    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    filterBar:SetSize(CONTENT_W, 44)
+    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
+
+    local filterLbl = makeLabel(filterBar, 12, false, c.mutedText)
+    filterLbl:SetPoint('LEFT', filterBar, 'LEFT', 12, 0)
+    filterLbl:SetText(T('Роль:'))
+
+    local rx = 56
+    for _, rKey in ipairs({ 'T', 'H', 'D' }) do
+        local rBtn = makeButton(filterBar, false)
+        rBtn:SetSize(74, 28)
+        rBtn:SetPoint('LEFT', filterBar, 'LEFT', rx, 0)
+        stylePillButton(rBtn, faFilters.role == rKey)
+        rBtn:SetText(T(ROLE_LABELS[rKey]))
+        rBtn:SetScript('OnClick', function()
+            if faFilters.role == rKey then
+                faFilters.role = nil
+            else
+                faFilters.role = rKey
+            end
+            refreshUI()
+        end)
+        rx = rx + 80
+    end
+
+    local onlineBtn = makeButton(filterBar, false)
+    onlineBtn:SetSize(112, 28)
+    onlineBtn:SetPoint('LEFT', filterBar, 'LEFT', rx + 4, 0)
+    stylePillButton(onlineBtn, faFilters.onlineOnly)
+    onlineBtn:SetText(T('Лише онлайн'))
+    onlineBtn:SetScript('OnClick', function()
+        faFilters.onlineOnly = not faFilters.onlineOnly
+        refreshUI()
+    end)
+
+    local myAgents = type(Statics.GetMyFreeAgents) == 'function' and Statics:GetMyFreeAgents() or {}
+    local myBtn = makeButton(filterBar, 'primary', { rounded = true })
+    myBtn:SetSize(148, 28)
+    myBtn:SetPoint('RIGHT', filterBar, 'RIGHT', -10, 0)
+    myBtn:SetText(#myAgents > 0 and T('Моя анкета') or T('+ Моя анкета'))
+    myBtn:SetScript('OnClick', function()
+        openFreeAgentModal()
+    end)
+
+    local invites = type(Statics.GetMyFreeAgentInvites) == 'function' and Statics:GetMyFreeAgentInvites() or {}
+    local pendingInvCount = 0
+    for _, inv in ipairs(invites) do
+        if inv.status == 'pending' then pendingInvCount = pendingInvCount + 1 end
+    end
+    local invBtn = makeButton(filterBar, false)
+    invBtn:SetSize(164, 28)
+    invBtn:SetPoint('RIGHT', myBtn, 'LEFT', -8, 0)
+    stylePillButton(invBtn, showFaInvites)
+    invBtn:SetText(string.format(T('Запрошення (%d)'), pendingInvCount))
+    invBtn:SetScript('OnClick', function()
+        showFaInvites = not showFaInvites
+        refreshUI()
+    end)
+
+    local cursorY = -56
+    if showFaInvites then
+        local panelH = math.max(54, 22 + #invites * 28)
+        local invPanel = track(CreateFrame('Frame', nil, scrollChild))
+        invPanel:SetSize(CONTENT_W, panelH)
+        invPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY)
+        UIStyle.Panel(invPanel, 0, 0, CONTENT_W, panelH)
+        if #invites == 0 then
+            local empty = makeLabel(invPanel, 12, false, c.mutedText)
+            empty:SetPoint('CENTER')
+            empty:SetText(T('Поки немає вхідних запрошень у статики.'))
+        else
+            for idx, inv in ipairs(invites) do
+                local rowY = -10 - (idx - 1) * 28
+                local lbl = makeLabel(invPanel, 12, false, c.text)
+                lbl:SetPoint('TOPLEFT', invPanel, 'TOPLEFT', 12, rowY - 3)
+                local slotTxt = inv.reserve and T('Резерв') or T('Основа')
+                lbl:SetText(string.format('%s · РЛ: %s · %s (%s)', inv.staticName or inv.staticId, inv.rl or '', T(ROLE_LABELS[inv.role] or 'ДД'), slotTxt))
+
+                if inv.status == 'pending' then
+                    local accBtn = makeButton(invPanel, 'primary', { rounded = true })
+                    accBtn:SetSize(92, 22)
+                    accBtn:SetPoint('TOPRIGHT', invPanel, 'TOPRIGHT', -110, rowY)
+                    accBtn:SetText(T('Прийняти'))
+                    accBtn:SetScript('OnClick', function()
+                        Statics:RespondFreeAgentInvite(inv.id, true)
+                        refreshUI()
+                    end)
+                    local decBtn = makeButton(invPanel, nil, { rounded = true })
+                    decBtn:SetSize(92, 22)
+                    decBtn:SetPoint('TOPRIGHT', invPanel, 'TOPRIGHT', -12, rowY)
+                    decBtn:SetText(T('Відхилити'))
+                    decBtn:SetScript('OnClick', function()
+                        Statics:RespondFreeAgentInvite(inv.id, false)
+                        refreshUI()
+                    end)
+                else
+                    local stLbl = makeLabel(invPanel, 12, true, statusColor(inv.status, c))
+                    stLbl:SetPoint('TOPRIGHT', invPanel, 'TOPRIGHT', -16, rowY - 3)
+                    stLbl:SetText(T(STATUS_LABELS[inv.status] or inv.status))
+                end
+            end
+        end
+        cursorY = cursorY - panelH - 12
+    end
+
+    local list = type(Statics.GetFreeAgents) == 'function' and Statics:GetFreeAgents(faFilters) or {}
+    local ownStatics = getMyOwnedStatics()
+    local me = Statics:GetPlayerIdentity()
+
+    if #list == 0 then
+        local emptyPanel = track(CreateFrame('Frame', nil, scrollChild))
+        emptyPanel:SetSize(CONTENT_W, 120)
+        emptyPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, cursorY)
+        UIStyle.Panel(emptyPanel, 0, 0, CONTENT_W, 120)
+        local emptyLbl = makeLabel(emptyPanel, 13, false, c.mutedText)
+        emptyLbl:SetPoint('CENTER')
+        emptyLbl:SetText(T('Поки немає вільних агентів за обраними фільтрами. Натисніть «+ Моя анкета», щоб опублікувати свою.'))
+        scrollChild:SetHeight(math.abs(cursorY) + 140)
+        return
+    end
+
+    local FA_CARD_H = 152
+    for idx, fa in ipairs(list) do
+        local col = (idx - 1) % 2
+        local row = math.floor((idx - 1) / 2)
+        local x = col * (CARD_W + CARD_GAP)
+        local y = cursorY - row * (FA_CARD_H + CARD_GAP)
+
+        local card = track(CreateFrame('Frame', nil, scrollChild))
+        card:SetSize(CARD_W, FA_CARD_H)
+        card:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', x, y)
+        UIStyle.Panel(card, 0, 0, CARD_W, FA_CARD_H)
+
+        local onlineAlias = type(Statics.ResolveOnlineAlias) == 'function'
+            and Statics:ResolveOnlineAlias(fa.name, fa.owner)
+            or (Statics:IsPlayerOnline(fa.name) and fa.name or nil)
+        local isOwnFa = (fa.owner == me or fa.name == me)
+            or (type(Statics.IsSameAltGroup) == 'function' and (Statics:IsSameAltGroup(me, fa.name) or (fa.owner and Statics:IsSameAltGroup(me, fa.owner))))
+
+        local dot = card:CreateTexture(nil, 'ARTWORK')
+        dot:SetSize(9, 9)
+        dot:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -14)
+        dot:SetTexture(onlineAlias and ONLINE_TEX or OFFLINE_TEX)
+
+        local nameLbl = makeLabel(card, 14, true, c.text)
+        nameLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
+        nameLbl:SetWidth(226)
+        nameLbl:SetJustifyH('LEFT')
+        nameLbl:SetText(coloredName(fa.name, fa.classFile))
+
+        local styleColor = STYLE_COLORS[fa.style] or c.brandGold
+        local styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
+        styleBadgeFrame:SetSize(84, 22)
+        styleBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
+        tintBorder(styleBadgeFrame, styleColor, 0.35)
+        local styleBadge = makeLabel(styleBadgeFrame, 11, true, styleColor)
+        styleBadge:SetPoint('CENTER')
+        styleBadge:SetText(T(STYLE_LABELS[fa.style] or 'Прогрес'))
+
+        local armoryBtn = makeButton(card, nil, { rounded = true })
+        armoryBtn:SetSize(58, 22)
+        armoryBtn:SetPoint('RIGHT', styleBadgeFrame, 'LEFT', -6, 0)
+        tintBorder(armoryBtn, c.mutedText, 0.25)
+        armoryBtn:SetText(T('Armory'))
+        armoryBtn:SetScript('OnClick', function()
+            showArmoryDialog(fa.name)
+        end)
+
+        local roleX = 12
+        for _, rKey in ipairs(fa.roles or {}) do
+            local rc = ROLE_COLORS[rKey] or c.text
+            local pill = UIStyle.PanelFrame(card, 'panelEdge')
+            pill:SetSize(52, 20)
+            pill:SetPoint('TOPLEFT', card, 'TOPLEFT', roleX, -35)
+            tintBorder(pill, rc, 0.35)
+            local pLbl = makeLabel(pill, 11, true, rc)
+            pLbl:SetPoint('CENTER')
+            pLbl:SetText(T(ROLE_LABELS[rKey] or rKey))
+            roleX = roleX + 58
+        end
+
+        local schedLbl = makeLabel(card, 11, false, c.mutedText)
+        schedLbl:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -39)
+        schedLbl:SetJustifyH('RIGHT')
+        schedLbl:SetText(string.format('%s · %s–%s', table.concat(fa.days or {}, ', '), fa.timeStart or '', fa.timeEnd or ''))
+
+        local noteBox = makeRecessedBox(card)
+        noteBox:SetSize(CARD_W - 24, 44)
+        noteBox:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -62)
+        if noteBox.SetClipsChildren then noteBox:SetClipsChildren(true) end
+        local noteLbl = makeLabel(noteBox, 11, false, c.text)
+        noteLbl:SetPoint('TOPLEFT', noteBox, 'TOPLEFT', 8, -5)
+        noteLbl:SetPoint('BOTTOMRIGHT', noteBox, 'BOTTOMRIGHT', -8, 5)
+        noteLbl:SetJustifyH('LEFT')
+        noteLbl:SetJustifyV('TOP')
+        noteLbl:SetWordWrap(true)
+        local hasNote = fa.note and fa.note ~= ''
+        noteLbl:SetText(hasNote and fa.note or T('Без коментаря'))
+        if not hasNote then
+            noteLbl:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3])
+        elseif GameTooltip then
+            noteBox:EnableMouse(true)
+            noteBox:SetScript('OnEnter', function(self)
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(fa.name or '')
+                GameTooltip:AddLine(fa.note, 1, 1, 1, true)
+                GameTooltip:Show()
+            end)
+            noteBox:SetScript('OnLeave', function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+        end
+
+        local wBtn = makeButton(card, nil, { rounded = true })
+        wBtn:SetSize(188, 26)
+        wBtn:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 10)
+        local isAltOnline = onlineAlias ~= nil and onlineAlias ~= fa.name
+        wBtn:SetText(isAltOnline and T('Шепнути (твінк)') or (onlineAlias and T('Шепнути') or T('Офлайн')))
+        setBtnEnabled(wBtn, onlineAlias ~= nil and not isOwnFa)
+        if isAltOnline and GameTooltip then
+            wBtn:SetScript('OnEnter', function(self)
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(fa.name or '')
+                GameTooltip:AddLine(string.format(T('Зараз онлайн на персонажі: %s'), tostring(onlineAlias)), 1, 1, 1, true)
+                GameTooltip:Show()
+            end)
+            wBtn:SetScript('OnLeave', function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+        end
+        wBtn:SetScript('OnClick', function()
+            if onlineAlias then
+                local msg = isAltOnline
+                    and string.format(T('Привіт! Пишу щодо анкети фрі-агента (%s) в Old Kraken...'), fa.name or '')
+                    or T('Привіт! Бачу твою анкету фрі-агента в Old Kraken...')
+                openWhisperTo(onlineAlias, msg)
+            end
+        end)
+
+        local invCardBtn = makeButton(card, 'primary', { rounded = true })
+        invCardBtn:SetSize(204, 26)
+        invCardBtn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 10)
+        if isOwnFa then
+            invCardBtn:SetText(T('Редагувати анкету'))
+            invCardBtn:SetScript('OnClick', function()
+                openFreeAgentModal()
+            end)
+        elseif #ownStatics == 0 then
+            invCardBtn:SetText(T('Запросити в статик'))
+            setBtnEnabled(invCardBtn, false)
+        else
+            local singleStatic = (#ownStatics == 1) and ownStatics[1] or nil
+            local sentInv = singleStatic and type(Statics.GetSentFreeAgentInvite) == 'function'
+                and Statics:GetSentFreeAgentInvite(singleStatic.id, fa.name) or nil
+            local inSingleRoster = singleStatic and Statics:IsInRoster(singleStatic.id, fa.name)
+            if inSingleRoster then
+                invCardBtn:SetText(T('У складі статика'))
+                setBtnEnabled(invCardBtn, false)
+            elseif sentInv and sentInv.status == 'waiting' then
+                invCardBtn:SetText(T('Запрошено (чекає входу)'))
+                setBtnEnabled(invCardBtn, false)
+            elseif sentInv and sentInv.status == 'pending' then
+                invCardBtn:SetText(T('Запрошено (очікує)'))
+                setBtnEnabled(invCardBtn, false)
+            elseif sentInv and sentInv.status == 'declined' then
+                invCardBtn:SetText(T('Відхилено · ще раз'))
+                invCardBtn:SetScript('OnClick', function()
+                    openInviteModal(fa, ownStatics)
+                end)
+            else
+                invCardBtn:SetText(T('Запросити в статик'))
+                invCardBtn:SetScript('OnClick', function()
+                    openInviteModal(fa, ownStatics)
+                end)
+            end
+        end
+    end
+
+    local rows = math.ceil(#list / 2)
+    scrollChild:SetHeight(math.abs(cursorY) + rows * (FA_CARD_H + CARD_GAP) + 20)
+end
+
 refreshUI = function()
     if not pageFrame or not scrollChild then return end
     clearDynamic()
+    if modeTabBrowse and modeTabAgents then
+        local isFa = (currentView == 'freeAgents' or currentView == 'freeAgentAuthor')
+        stylePillButton(modeTabBrowse, not isFa)
+        stylePillButton(modeTabAgents, isFa)
+        local faList = type(Statics.GetFreeAgents) == 'function' and Statics:GetFreeAgents() or {}
+        modeTabAgents:SetText(string.format(T('Вільні агенти (%d)'), #faList))
+    end
     if currentView == 'author' then
         renderAuthor()
     elseif currentView == 'details' then
         renderDetails()
+    elseif currentView == 'freeAgents' then
+        renderFreeAgents()
     else
         renderBrowse()
     end
@@ -2060,8 +2852,24 @@ local function createPage(parent)
 
     local topOffset = (OldKraken.UIHub and OldKraken.UIHub.geometry
         and (OldKraken.UIHub.geometry.titleHeight + OldKraken.UIHub.geometry.spacing)) or 47
-    local headerLine = makeDivider(pageFrame, CONTENT_W, nil, 2)
-    headerLine:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -(topOffset - 14))
+
+    modeTabBrowse = makeButton(pageFrame, false)
+    modeTabBrowse:SetSize(134, 24)
+    modeTabBrowse:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 112, -2)
+    modeTabBrowse:SetText(T('Вітрина статиків'))
+    modeTabBrowse:SetScript('OnClick', function()
+        currentView = 'browse'
+        refreshUI()
+    end)
+
+    modeTabAgents = makeButton(pageFrame, false)
+    modeTabAgents:SetSize(148, 24)
+    modeTabAgents:SetPoint('LEFT', modeTabBrowse, 'RIGHT', 6, 0)
+    modeTabAgents:SetText(T('Вільні агенти (0)'))
+    modeTabAgents:SetScript('OnClick', function()
+        currentView = 'freeAgents'
+        refreshUI()
+    end)
 
     local scroll = CreateFrame('ScrollFrame', 'OldKrakenStaticsScroll', pageFrame, 'UIPanelScrollFrameTemplate')
     scroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -topOffset)

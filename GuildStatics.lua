@@ -184,6 +184,10 @@ local function ensureStorage()
     if type(bucket.inboxApps) ~= 'table' then bucket.inboxApps = {} end
     if type(bucket.appDecisions) ~= 'table' then bucket.appDecisions = {} end
     if type(bucket.announceCooldowns) ~= 'table' then bucket.announceCooldowns = {} end
+    if type(bucket.freeAgents) ~= 'table' then bucket.freeAgents = {} end
+    if type(bucket.freeAgentTombstones) ~= 'table' then bucket.freeAgentTombstones = {} end
+    if type(bucket.myFaInvites) ~= 'table' then bucket.myFaInvites = {} end
+    if type(bucket.sentFaInvites) ~= 'table' then bucket.sentFaInvites = {} end
     if scopeKey ~= key then
         pendingStaticRelays = {}
         pendingUnknownSyncSenders = {}
@@ -675,6 +679,9 @@ local function applyIncomingQuery()
             comm:SendProtocol('STDEL', p)
         end
     end
+    if Statics._syncMyFreeAgents then
+        Statics._syncMyFreeAgents(serverNow)
+    end
 end
 
 local function findInboxApp(staticId, applicant)
@@ -773,11 +780,28 @@ if comm and type(comm.RegisterHandler) == 'function' then
     comm:RegisterHandler('STQ', function() applyIncomingQuery() end)
     comm:RegisterHandler('STAPP', function(sender, _, payload) applyIncomingApplication(sender, payload) end)
     comm:RegisterHandler('STRESP', function(sender, _, payload) applyIncomingResponse(sender, payload) end)
+    comm:RegisterHandler('STFA', function(sender, _, payload) if Statics._applyIncomingFreeAgent then Statics._applyIncomingFreeAgent(sender, payload, false) end end)
+    comm:RegisterHandler('STFARELAY', function(sender, _, payload) if Statics._applyIncomingFreeAgent then Statics._applyIncomingFreeAgent(sender, payload, true) end end)
+    comm:RegisterHandler('STFAINV', function(sender, _, payload) if Statics._applyIncomingFaInvite then Statics._applyIncomingFaInvite(sender, payload) end end)
+    comm:RegisterHandler('STFAINVR', function(sender, _, payload) if Statics._applyIncomingFaInviteResponse then Statics._applyIncomingFaInviteResponse(sender, payload) end end)
 end
 
 if type(OldKraken.On) == 'function' then
     OldKraken:On('COMM_WHISPER_DROPPED', function(kind, target, _, dropID)
-        if kind ~= 'STAPP' or not ensureStorage() then return end
+        if not ensureStorage() then return end
+        if kind == 'STFAINV' then
+            local changed = false
+            for _, inv in pairs(storage.sentFaInvites) do
+                if inv.status == 'pending' and ((dropID and inv.commId == dropID) or (not dropID and target and (inv.targetName == target or inv.targetOwner == target))) then
+                    inv.status = 'waiting'
+                    inv.commId = nil
+                    changed = true
+                end
+            end
+            if changed then fireChanged() end
+            return
+        end
+        if kind ~= 'STAPP' then return end
         local changed = false
         for key, app in pairs(storage.myApps) do
             if app.status == 'pending' and ((dropID and app.commId == dropID) or (not dropID and target and app.rl == target)) then
@@ -801,6 +825,9 @@ if type(OldKraken.On) == 'function' then
     end)
 
     OldKraken:On('ROSTER_ADDON_CHANGED', function()
+        if Statics.SendPendingFaInvites then
+            Statics:SendPendingFaInvites()
+        end
         if not ensureStorage() or not next(pendingUnknownSyncSenders) then return end
         local resolved = {}
         for sender in pairs(pendingUnknownSyncSenders) do
@@ -1537,4 +1564,536 @@ if type(CreateFrame) == 'function' then
             if not inviteJob and type(inviteFrame.Hide) == 'function' then inviteFrame:Hide() end
         end
     end)
+end
+
+
+-- Free Agents (v1 prototype)
+local MAX_FREE_AGENTS = 100
+local FREE_AGENT_TTL = 1209600 -- 14 days
+local INVITE_TTL = 604800 -- 7 days
+
+local function encodeRolesBits(roles)
+    local map = {}
+    if type(roles) == 'table' then
+        for _, r in ipairs(roles) do
+            if VALID_ROLES[r] then map[r] = true end
+        end
+    end
+    return (map.T and '1' or '0') .. (map.H and '1' or '0') .. (map.D and '1' or '0')
+end
+
+local function decodeRolesBits(bits)
+    if type(bits) ~= 'string' or #bits ~= 3 then return nil end
+    local out = {}
+    local order = { 'T', 'H', 'D' }
+    for i = 1, 3 do
+        local ch = bits:sub(i, i)
+        if ch ~= '0' and ch ~= '1' then return nil end
+        if ch == '1' then out[#out + 1] = order[i] end
+    end
+    return #out > 0 and out or nil
+end
+
+local function normalizeRoles(roles)
+    if type(roles) ~= 'table' then return {} end
+    local seen, out = {}, {}
+    for _, r in ipairs(roles) do
+        if VALID_ROLES[r] and not seen[r] then
+            seen[r] = true
+            out[#out + 1] = r
+        end
+    end
+    return out
+end
+
+local function encodeFreeAgent(fa, activeFlag)
+    if type(fa) ~= 'table' then return nil end
+    local fields = {
+        fa.name,
+        fa.owner or fa.name,
+        CLASS_TO_CODE[fa.classFile] or fa.classFile or 'WR',
+        tostring(fa.level or 60),
+        encodeRolesBits(fa.roles),
+        encodeDaysBits(fa.days),
+        fa.timeStart or '19:00',
+        fa.timeEnd or '23:00',
+        fa.style or 'progress',
+        fa.note or '',
+        tostring(fa.rev or 1),
+        tostring(fa.updatedAt or 0),
+        activeFlag and '1' or '0',
+    }
+    local payload = codec._pack(fields)
+    if not payload or #payload > 2560 then return nil end
+    return payload
+end
+
+local function decodeFreeAgent(payload)
+    local fields = codec._unpackFields(payload, 13)
+    if not fields or #fields ~= 13 then return nil end
+    local name, owner, cls, lvl = fields[1], fields[2], fields[3], tonumber(fields[4])
+    local roles = decodeRolesBits(fields[5])
+    local days = decodeDaysBits(fields[6])
+    local timeStart, timeEnd, style, note = fields[7], fields[8], fields[9], fields[10]
+    local rev, updatedAt = tonumber(fields[11]), tonumber(fields[12])
+    local activeFlag = fields[13]
+    if not validText(name, 1, 64) or not validText(owner, 1, 64) or not validText(cls, 1, 24) then return nil end
+    if not lvl or lvl < 1 or lvl > 80 then return nil end
+    if not roles or not days or #days == 0 then return nil end
+    if not isValidTime(timeStart) or not isValidTime(timeEnd) then return nil end
+    if not VALID_STYLES[style] then return nil end
+    if type(note) ~= 'string' or #note > MAX_NOTE_BYTES or note:find('[%z\1-\31\127]') then return nil end
+    if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
+    if not updatedAt or updatedAt < 0 then return nil end
+    if activeFlag ~= '0' and activeFlag ~= '1' then return nil end
+    return {
+        name = name,
+        owner = owner,
+        classFile = CODE_TO_CLASS[cls] or cls,
+        level = lvl,
+        roles = roles,
+        days = days,
+        timeStart = timeStart,
+        timeEnd = timeEnd,
+        style = style,
+        note = note,
+        rev = rev,
+        updatedAt = updatedAt,
+    }, (activeFlag == '1')
+end
+
+local function pruneFreeAgents(now)
+    if not storage then return end
+    for name, fa in pairs(storage.freeAgents) do
+        if type(fa) ~= 'table' or (now - (fa.updatedAt or 0)) > FREE_AGENT_TTL then
+            storage.freeAgents[name] = nil
+        end
+    end
+    for name, t in pairs(storage.freeAgentTombstones) do
+        if type(t) ~= 'table' or (now - (t.deletedAt or 0)) > FREE_AGENT_TTL then
+            storage.freeAgentTombstones[name] = nil
+        end
+    end
+    for id, inv in pairs(storage.myFaInvites) do
+        if type(inv) ~= 'table' or (now - (inv.updatedAt or 0)) > INVITE_TTL then
+            storage.myFaInvites[id] = nil
+        end
+    end
+    for id, inv in pairs(storage.sentFaInvites) do
+        if type(inv) ~= 'table' or (now - (inv.updatedAt or 0)) > INVITE_TTL then
+            storage.sentFaInvites[id] = nil
+        end
+    end
+end
+
+local pendingFaRelays = {}
+local nextFaInviteAttempt = {}
+
+function Statics._syncMyFreeAgents(now)
+    if not ensureStorage() or not comm or not comm.ready then return end
+    pruneFreeAgents(now)
+    for _, fa in pairs(storage.freeAgents) do
+        if fa.owner == identity or fa.name == identity then
+            local p = encodeFreeAgent(fa, true)
+            if p then comm:SendProtocol('STFA', p) end
+        elseif C_Timer and type(C_Timer.After) == 'function' and not pendingFaRelays[fa.name] then
+            local faName, rev, currentScope = fa.name, fa.rev, scopeKey
+            pendingFaRelays[faName] = rev
+            C_Timer.After(math.random(2, 15), function()
+                if pendingFaRelays[faName] ~= rev then return end
+                pendingFaRelays[faName] = nil
+                if not ensureStorage() or scopeKey ~= currentScope then return end
+                local cur = storage.freeAgents[faName]
+                if not cur or cur.rev ~= rev or storage.freeAgentTombstones[faName] then return end
+                local p = encodeFreeAgent(cur, true)
+                if p and #(comm.queue or {}) <= 8 then
+                    comm:SendProtocol('STFARELAY', p)
+                end
+            end)
+        end
+    end
+end
+
+function Statics:ResolveOnlineAlias(charName, ownerName)
+    if type(charName) == 'string' and charName ~= '' and self:IsPlayerOnline(charName) then
+        return charName
+    end
+    if type(ownerName) == 'string' and ownerName ~= '' and self:IsPlayerOnline(ownerName) then
+        return ownerName
+    end
+    local alts = OldKraken.GuildRosterAlts
+    if alts and type(alts.GetMemberGroup) == 'function' then
+        local g = (type(charName) == 'string' and charName ~= '' and alts:GetMemberGroup(charName))
+            or (type(ownerName) == 'string' and ownerName ~= '' and alts:GetMemberGroup(ownerName))
+        if g and type(g.members) == 'table' then
+            for _, m in ipairs(g.members) do
+                if type(m) == 'string' and m ~= '' and self:IsPlayerOnline(m) then
+                    return m
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function Statics:IsSameAltGroup(a, b)
+    if type(a) ~= 'string' or type(b) ~= 'string' or a == '' or b == '' then return false end
+    if a == b then return true end
+    local alts = OldKraken.GuildRosterAlts
+    if alts and type(alts.GetMemberGroup) == 'function' then
+        local g = alts:GetMemberGroup(a)
+        if g and type(g.members) == 'table' then
+            for _, m in ipairs(g.members) do
+                if m == b then return true end
+            end
+        end
+    end
+    return false
+end
+
+function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
+    if not ensureStorage() then return end
+    local fa, isActive = decodeFreeAgent(payload)
+    if not fa then return end
+    if isRelay then
+        if not isActive then return end
+    elseif sender ~= fa.owner and sender ~= fa.name and not Statics:IsSameAltGroup(sender, fa.owner or fa.name) then
+        return
+    end
+    local now = nowTime()
+    if (now - fa.updatedAt) > FREE_AGENT_TTL then return end
+    local existing = storage.freeAgents[fa.name]
+    local tomb = storage.freeAgentTombstones[fa.name]
+    if isActive then
+        if tomb and fa.rev <= (tomb.rev or 0) then return end
+        if existing and (existing.rev > fa.rev or (existing.rev == fa.rev and (existing.updatedAt or 0) >= fa.updatedAt)) then return end
+        local cnt = 0
+        for _ in pairs(storage.freeAgents) do cnt = cnt + 1 end
+        if not existing and cnt >= MAX_FREE_AGENTS then return end
+        if isRelay then
+            pendingFaRelays[fa.name] = nil
+        end
+        storage.freeAgentTombstones[fa.name] = nil
+        storage.freeAgents[fa.name] = fa
+    else
+        if tomb and (tomb.rev or 0) >= fa.rev then return end
+        if existing and existing.rev > fa.rev then return end
+        storage.freeAgents[fa.name] = nil
+        storage.freeAgentTombstones[fa.name] = { rev = fa.rev, deletedAt = fa.updatedAt }
+    end
+    fireChanged()
+end
+
+function Statics._applyIncomingFaInvite(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 8)
+    if not fields or #fields ~= 8 then return end
+    local id, staticId, staticName, rl, targetName, role, reserveFlag, note = fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], fields[7], fields[8]
+    if sender ~= rl then return end
+    if not validText(id, 1, 48) or not validText(staticId, 1, 32) or not validText(staticName, 1, MAX_NAME_BYTES) then return end
+    if not validText(targetName, 1, 64) or not VALID_ROLES[role] then return end
+    if reserveFlag ~= '0' and reserveFlag ~= '1' then return end
+    if type(note) ~= 'string' or #note > MAX_NOTE_BYTES then return end
+
+    local now = nowTime()
+    storage.myFaInvites[id] = {
+        id = id,
+        staticId = staticId,
+        staticName = staticName,
+        rl = rl,
+        targetName = targetName,
+        role = role,
+        reserve = (reserveFlag == '1'),
+        note = note,
+        status = 'pending',
+        updatedAt = now,
+    }
+    chatInfo(string.format(T('Отримано запрошення в статик «%s» від %s (%s).'), staticName, rl, targetName))
+    fireChanged()
+end
+
+function Statics._applyIncomingFaInviteResponse(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 4)
+    if not fields or #fields ~= 4 then return end
+    local id, staticId, targetName, decision = fields[1], fields[2], fields[3], fields[4]
+    if decision ~= 'accepted' and decision ~= 'declined' then return end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return end
+    local inv = storage.sentFaInvites[staticId .. '\001' .. targetName]
+    if not inv or inv.id ~= id then return end
+    if inv.targetOwner and sender ~= inv.targetOwner and sender ~= targetName
+        and not Statics:IsSameAltGroup(sender, targetName)
+        and not Statics:IsSameAltGroup(sender, inv.targetOwner) then
+        return
+    end
+
+    local now = nowTime()
+    inv.status = decision
+    inv.updatedAt = now
+    if decision == 'accepted' then
+        local mainCount = self:GetRosterCounts(s)
+        local isReserve = inv.reserve or (mainCount >= (tonumber(s.size) or 20))
+        if not self:IsInRoster(s.id, targetName) and #s.roster < MAX_ROSTER then
+            s.roster[#s.roster + 1] = {
+                name = targetName,
+                classFile = inv.classFile or 'WARRIOR',
+                role = inv.role or 'D',
+                reserve = isReserve and true or nil,
+            }
+            if not isReserve and s.needs and (s.needs[inv.role] or 0) > 0 then
+                s.needs[inv.role] = s.needs[inv.role] - 1
+            end
+            s.rev = (s.rev or 1) + 1
+            s.updatedAt = now
+            local spayload = encodeStatic(s)
+            if spayload and comm and comm.ready then
+                comm:SendProtocol('STUPD', spayload)
+            end
+        end
+        chatInfo(string.format(T('%s прийняв(ла) запрошення в статик «%s».'), targetName, s.name))
+    else
+        chatInfo(string.format(T('%s відхилив(ла) запрошення в статик «%s».'), targetName, s.name))
+    end
+    fireChanged()
+end
+
+function Statics:GetFreeAgents(filters)
+    if not ensureStorage() then return {} end
+    pruneFreeAgents(nowTime())
+    local f = type(filters) == 'table' and filters or {}
+    local q = type(f.search) == 'string' and f.search ~= '' and toLower(f.search) or nil
+    local out = {}
+    for _, fa in pairs(storage.freeAgents) do
+        local ok = true
+        if f.role and VALID_ROLES[f.role] then
+            local hasRole = false
+            for _, r in ipairs(fa.roles or {}) do
+                if r == f.role then hasRole = true; break end
+            end
+            if not hasRole then ok = false end
+        end
+        if ok and f.day and DAY_INDEX[f.day] then
+            local hasDay = false
+            for _, d in ipairs(fa.days or {}) do
+                if d == f.day then hasDay = true; break end
+            end
+            if not hasDay then ok = false end
+        end
+        if ok and f.style and VALID_STYLES[f.style] and fa.style ~= f.style then ok = false end
+        if ok and f.onlineOnly and not self:ResolveOnlineAlias(fa.name, fa.owner) then ok = false end
+        if ok and q then
+            local nm = toLower(fa.name or '')
+            local nt = toLower(fa.note or '')
+            if not nm:find(q, 1, true) and not nt:find(q, 1, true) then ok = false end
+        end
+        if ok then out[#out + 1] = fa end
+    end
+    table.sort(out, function(a, b)
+        local oa = self:ResolveOnlineAlias(a.name, a.owner) and 1 or 0
+        local ob = self:ResolveOnlineAlias(b.name, b.owner) and 1 or 0
+        if oa ~= ob then return oa > ob end
+        if (a.updatedAt or 0) ~= (b.updatedAt or 0) then return (a.updatedAt or 0) > (b.updatedAt or 0) end
+        return tostring(a.name or '') < tostring(b.name or '')
+    end)
+    return out
+end
+
+function Statics:GetMyFreeAgents()
+    if not ensureStorage() then return {} end
+    local out = {}
+    for _, fa in pairs(storage.freeAgents) do
+        if fa.owner == identity or fa.name == identity then
+            out[#out + 1] = fa
+        end
+    end
+    table.sort(out, function(a, b) return tostring(a.name or '') < tostring(b.name or '') end)
+    return out
+end
+
+function Statics:PublishFreeAgent(opts)
+    if not ensureStorage() or not identity or type(opts) ~= 'table' then return nil, 'invalid' end
+    local name = opts.name or identity
+    if not validText(name, 1, 64) then return nil, 'invalid_name' end
+    local roles = normalizeRoles(opts.roles)
+    if #roles == 0 then return nil, 'invalid_roles' end
+    local days = normalizeDays(opts.days)
+    if #days == 0 then return nil, 'invalid_days' end
+    local timeStart = opts.timeStart or '19:00'
+    local timeEnd = opts.timeEnd or '23:00'
+    if not isValidTime(timeStart) or not isValidTime(timeEnd) then return nil, 'invalid_time' end
+    local style = VALID_STYLES[opts.style] and opts.style or 'progress'
+    local note = type(opts.note) == 'string' and opts.note or ''
+    if #note > MAX_NOTE_BYTES or note:find('[%z\1-\31\127]') then return nil, 'invalid_note' end
+
+    local existing = storage.freeAgents[name]
+    local tomb = storage.freeAgentTombstones[name]
+    local rev = math.max(existing and existing.rev or 0, tomb and tomb.rev or 0) + 1
+    local now = nowTime()
+    local fa = {
+        name = name,
+        owner = identity,
+        classFile = opts.classFile or 'WARRIOR',
+        level = tonumber(opts.level) or 60,
+        roles = roles,
+        days = days,
+        timeStart = timeStart,
+        timeEnd = timeEnd,
+        style = style,
+        note = note,
+        rev = rev,
+        updatedAt = now,
+    }
+    storage.freeAgentTombstones[name] = nil
+    storage.freeAgents[name] = fa
+    local p = encodeFreeAgent(fa, true)
+    if p and comm and comm.ready then
+        comm:SendProtocol('STFA', p)
+    end
+    fireChanged()
+    return fa
+end
+
+function Statics:RemoveFreeAgent(charName)
+    if not ensureStorage() or not identity then return false end
+    local name = charName or identity
+    local existing = storage.freeAgents[name]
+    if not existing or (existing.owner ~= identity and existing.name ~= identity) then return false end
+    local rev = (existing.rev or 1) + 1
+    local now = nowTime()
+    storage.freeAgents[name] = nil
+    storage.freeAgentTombstones[name] = { rev = rev, deletedAt = now }
+    local stub = {
+        name = existing.name,
+        owner = existing.owner or identity,
+        classFile = existing.classFile,
+        level = existing.level,
+        roles = existing.roles,
+        days = existing.days,
+        timeStart = existing.timeStart,
+        timeEnd = existing.timeEnd,
+        style = existing.style,
+        note = '',
+        rev = rev,
+        updatedAt = now,
+    }
+    local p = encodeFreeAgent(stub, false)
+    if p and comm and comm.ready then
+        comm:SendProtocol('STFA', p)
+    end
+    fireChanged()
+    return true
+end
+
+function Statics:GetSentFreeAgentInvite(staticId, targetName)
+    if not ensureStorage() or not staticId or not targetName then return nil end
+    return storage.sentFaInvites[staticId .. '\001' .. targetName]
+end
+
+function Statics:InviteFreeAgent(targetName, staticId, opts)
+    if not ensureStorage() or not identity then return false, 'not_ready' end
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return false, 'not_owner' end
+    local fa = storage.freeAgents[targetName]
+    if not fa then return false, 'not_found' end
+    if self:IsInRoster(staticId, targetName) then return false, 'already_in_roster' end
+    local key = staticId .. '\001' .. targetName
+    local prev = storage.sentFaInvites[key]
+    if prev and (prev.status == 'pending' or prev.status == 'waiting') then return false, 'already_invited' end
+
+    local o = type(opts) == 'table' and opts or {}
+    local role = VALID_ROLES[o.role] and o.role or (fa.roles and fa.roles[1]) or 'D'
+    local mainCount = self:GetRosterCounts(s)
+    local isReserve = (o.reserve == true) or (mainCount >= (tonumber(s.size) or 20))
+    local note = type(o.note) == 'string' and o.note:sub(1, MAX_NOTE_BYTES) or ''
+
+    local id = string.format('fai_%d_%d', nowTime(), math.random(100, 999))
+    local payload = codec._pack({ id, s.id, s.name, identity, targetName, role, isReserve and '1' or '0', note })
+    if not payload or #payload > 2560 then return false, 'payload_too_large' end
+
+    local recipient = self:ResolveOnlineAlias(targetName, fa.owner)
+    local status = 'waiting'
+    local commId = nil
+    if recipient and comm and comm.ready then
+        local ok, sentId = comm:SendProtocol('STFAINV', payload, recipient)
+        if ok then
+            status = 'pending'
+            commId = sentId
+        end
+    end
+    storage.sentFaInvites[key] = {
+        id = id,
+        staticId = s.id,
+        targetName = targetName,
+        targetOwner = fa.owner,
+        classFile = fa.classFile,
+        role = role,
+        reserve = isReserve,
+        note = note,
+        commId = commId,
+        status = status,
+        updatedAt = nowTime(),
+    }
+    fireChanged()
+    return true, status
+end
+
+function Statics:SendPendingFaInvites()
+    if not ensureStorage() or not identity or not comm or not comm.ready then return 0 end
+    local now = nowTime()
+    local sent = 0
+    for _, inv in pairs(storage.sentFaInvites) do
+        if type(inv) == 'table' and inv.status == 'waiting' and (not nextFaInviteAttempt[inv.id] or now >= nextFaInviteAttempt[inv.id]) then
+            local s = storage.items[inv.staticId]
+            if s and s.rl == identity then
+                local recipient = self:ResolveOnlineAlias(inv.targetName, inv.targetOwner)
+                if recipient then
+                    nextFaInviteAttempt[inv.id] = now + 30
+                    local payload = codec._pack({ inv.id, s.id, s.name, identity, inv.targetName, inv.role or 'D', inv.reserve and '1' or '0', inv.note or '' })
+                    if payload and #payload <= 2560 then
+                        local ok, sentId = comm:SendProtocol('STFAINV', payload, recipient)
+                        if ok then
+                            inv.status = 'pending'
+                            inv.commId = sentId
+                            inv.updatedAt = now
+                            sent = sent + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if sent > 0 then fireChanged() end
+    return sent
+end
+
+function Statics:GetMyFreeAgentInvites()
+    if not ensureStorage() then return {} end
+    pruneFreeAgents(nowTime())
+    local out = {}
+    for _, inv in pairs(storage.myFaInvites) do
+        out[#out + 1] = inv
+    end
+    table.sort(out, function(a, b) return (a.updatedAt or 0) > (b.updatedAt or 0) end)
+    return out
+end
+
+function Statics:RespondFreeAgentInvite(inviteId, accept)
+    if not ensureStorage() or not comm or not comm.ready then return false end
+    local inv = storage.myFaInvites[inviteId]
+    if not inv or inv.status ~= 'pending' then return false end
+    local decision = accept and 'accepted' or 'declined'
+    local payload = codec._pack({ inv.id, inv.staticId, inv.targetName, decision })
+    local ok = comm:SendProtocol('STFAINVR', payload, inv.rl)
+    if not ok then return false end
+    inv.status = decision
+    inv.updatedAt = nowTime()
+    if accept then
+        local fa = storage.freeAgents[inv.targetName]
+        if fa and (fa.owner == identity or fa.name == identity) and not inv.reserve then
+            self:RemoveFreeAgent(inv.targetName)
+        end
+    end
+    fireChanged()
+    return true
 end
