@@ -76,7 +76,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 - `WorkshopDeliveries.lua` на file scope робить `local orders = OldKraken.WorkshopOrders` → **мусить вантажитися після `WorkshopOrders.lua`**.
 - `UIHub.lua` вантажиться **до** сторінок: кожна сторінка реєструється через `UIHub:RegisterPage(key, title, shortcut, create)` на file scope, і **порядок реєстрації = порядок вкладок**.
 - `ActivityCatalog.lua` вантажиться до `GuildEvents.lua` і `GroupFinderUI.lua`, які читають його на file scope.
-- `GuildRosterHistory.lua` і `GuildChat.lua` вантажаться відразу після `GuildRoster.lua`; `WhatsNew.lua` — останнім, після `ChatLayoutSwitcher.lua`.
+- `GuildRosterHistory.lua` вантажиться відразу після `GuildRoster.lua`; `GuildRosterAlts.lua` і `GuildRosterObservations.lua` — після історії; `GuildChat.lua` — після спостережень. `WhatsNew.lua` — останнім, після `ChatLayoutSwitcher.lua`.
 - **Файли, які додаєш у `OldKraken.toc`, мають існувати** — CI (`validate-pr.yml`) і обидва packaging-воркфлоу парсять TOC через `awk` і падають, якщо файлу немає.
 
 ---
