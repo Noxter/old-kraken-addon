@@ -1801,8 +1801,12 @@ local function CreateRosterWindow(parent)
     filtersButton:SetText(T("Фільтри"))
     frame.filtersButton = filtersButton
 
-    local filtersCatcher = CreateFrame("Button", nil, frame)
-    filtersCatcher:SetAllPoints(frame)
+    local catcherParent = UIParent or frame
+    local filtersCatcher = CreateFrame("Button", nil, catcherParent)
+    filtersCatcher:SetAllPoints(catcherParent)
+    if type(filtersCatcher.SetFrameStrata) == "function" and type(frame.GetFrameStrata) == "function" then
+        filtersCatcher:SetFrameStrata(frame:GetFrameStrata())
+    end
     if type(filtersCatcher.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
         filtersCatcher:SetFrameLevel((frame:GetFrameLevel() or 1) + 18)
     end
@@ -1811,6 +1815,7 @@ local function CreateRosterWindow(parent)
         filtersCatcher:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     end
     filtersCatcher:Hide()
+    frame.filtersCatcher = filtersCatcher
 
     local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", frame)
     filtersPopover:SetSize(288, 102)
@@ -3139,7 +3144,11 @@ end
 
 local function sanitizeTsvCell(value)
     local s = tostring(value or '')
-    return (string.gsub(s, '[\t\r\n]+', ' '))
+    s = string.gsub(s, '[\t\r\n]+', ' ')
+    if string.match(s, '^%s*[=+%-@]') then
+        s = "'" .. s
+    end
+    return s
 end
 
 function Roster:BuildExportTSV(list)
