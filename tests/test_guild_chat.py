@@ -1067,6 +1067,31 @@ local cm = lastMessages(2)
 assert(string.find(cm[1], '|cffffd966богдан, го в рейд|r', 1, true) ~= nil, 'Cyrillic mention must highlight case-insensitively')
 assert(string.find(cm[2], '|cffffd966', 1, true) == nil, 'Cyrillic inflected word богдану must not highlight')
 
+-- UTF-8 word boundaries across scripts and Unicode punctuation/symbols.
+UnitName = function(unit)
+    if unit == 'player' then return 'Noxter', 'Moon' end
+    return nil
+end
+chat:ClearHistory()
+chat:RecordMessage('αNoxter is prefixed by a Greek letter', 'Veles-Forever', 'Player-2', mentionBaseTime + 30)
+chat:RecordMessage('Noxterα has a Greek-letter suffix', 'Veles-Forever', 'Player-2', mentionBaseTime + 31)
+chat:RecordMessage('NoxterԱ has an Armenian-letter suffix', 'Veles-Forever', 'Player-2', mentionBaseTime + 32)
+chat:RecordMessage('Noxter; is followed by Greek punctuation', 'Veles-Forever', 'Player-2', mentionBaseTime + 33)
+chat:RecordMessage('Noxter— is followed by an em dash', 'Veles-Forever', 'Player-2', mentionBaseTime + 34)
+chat:RecordMessage('Noxter🙂 is followed by an emoji', 'Veles-Forever', 'Player-2', mentionBaseTime + 35)
+chat:RecordMessage('Noxter' .. string.char(208) .. ' is followed by malformed UTF-8', 'Veles-Forever', 'Player-2', mentionBaseTime + 36)
+chat:RecordMessage(string.char(208) .. 'Noxter has malformed UTF-8 before it', 'Veles-Forever', 'Player-2', mentionBaseTime + 37)
+chat:MarkDirty()
+local um = lastMessages(8)
+assert(string.find(um[1], '|cffffd966', 1, true) == nil, 'Greek letter before the name must prevent a word boundary')
+assert(string.find(um[2], '|cffffd966', 1, true) == nil, 'Greek letter after the name must prevent a word boundary')
+assert(string.find(um[3], '|cffffd966', 1, true) == nil, 'Armenian letter after the name must prevent a word boundary')
+assert(string.find(um[4], '|cffffd966Noxter; is followed by Greek punctuation|r', 1, true) ~= nil, 'Unicode punctuation must create a word boundary')
+assert(string.find(um[5], '|cffffd966Noxter— is followed by an em dash|r', 1, true) ~= nil, 'supplemental punctuation must create a word boundary')
+assert(string.find(um[6], '|cffffd966Noxter🙂 is followed by an emoji|r', 1, true) ~= nil, 'emoji must create a word boundary')
+assert(string.find(um[7], '|cffffd966', 1, true) == nil, 'malformed UTF-8 after the name must fail closed')
+assert(string.find(um[8], '|cffffd966', 1, true) == nil, 'malformed UTF-8 before the name must fail closed')
+
 UnitName = origUnitName
 GetNumGuildMembers = origNumMembers
 GetGuildRosterInfo = origRosterInfo2

@@ -634,28 +634,103 @@ local function isAsciiWordByte(b)
     return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
 end
 
+local function decodeUtf8Codepoint(str, pos)
+    local first = string.byte(str, pos)
+    if not first then return nil end
+    if first < 128 then return first, pos + 1 end
+
+    local count, codepoint, minimum
+    if first >= 194 and first <= 223 then
+        count, codepoint, minimum = 2, first - 192, 128
+    elseif first >= 224 and first <= 239 then
+        count, codepoint, minimum = 3, first - 224, 2048
+    elseif first >= 240 and first <= 244 then
+        count, codepoint, minimum = 4, first - 240, 65536
+    else
+        return nil
+    end
+
+    for offset = 1, count - 1 do
+        local byte = string.byte(str, pos + offset)
+        if not byte or byte < 128 or byte > 191 then return nil end
+        codepoint = codepoint * 64 + byte - 128
+    end
+
+    if codepoint < minimum or codepoint > 1114111
+        or (codepoint >= 55296 and codepoint <= 57343) then
+        return nil
+    end
+    return codepoint, pos + count
+end
+
+local function isUnicodeSeparatorOrPunctuation(codepoint)
+    if codepoint == 160 or codepoint == 5760
+        or (codepoint >= 8192 and codepoint <= 8202)
+        or codepoint == 8232 or codepoint == 8233 or codepoint == 8239
+        or codepoint == 8287 or codepoint == 12288 then
+        return true
+    end
+
+    if codepoint == 161 or codepoint == 167 or codepoint == 171
+        or codepoint == 182 or codepoint == 183 or codepoint == 187
+        or codepoint == 191 or codepoint == 894 or codepoint == 903
+        or (codepoint >= 1370 and codepoint <= 1375)
+        or codepoint == 1417 or codepoint == 1418
+        or codepoint == 1470 or codepoint == 1472 or codepoint == 1475 or codepoint == 1478
+        or (codepoint >= 1545 and codepoint <= 1546)
+        or (codepoint >= 1548 and codepoint <= 1549)
+        or (codepoint >= 1563 and codepoint <= 1567)
+        or (codepoint >= 1642 and codepoint <= 1645)
+        or codepoint == 1748 or (codepoint >= 2404 and codepoint <= 2405)
+        or codepoint == 3663 or (codepoint >= 3674 and codepoint <= 3675)
+        or (codepoint >= 3841 and codepoint <= 3851)
+        or (codepoint >= 4170 and codepoint <= 4175)
+        or (codepoint >= 4960 and codepoint <= 4968)
+        or (codepoint >= 6094 and codepoint <= 6095)
+        or (codepoint >= 7124 and codepoint <= 7130)
+        or (codepoint >= 8208 and codepoint <= 8303)
+        or (codepoint >= 11776 and codepoint <= 11903)
+        or (codepoint >= 12289 and codepoint <= 12351)
+        or (codepoint >= 65104 and codepoint <= 65135)
+        or (codepoint >= 65281 and codepoint <= 65295)
+        or (codepoint >= 65306 and codepoint <= 65312)
+        or (codepoint >= 65339 and codepoint <= 65344)
+        or (codepoint >= 65371 and codepoint <= 65381)
+        or (codepoint >= 9728 and codepoint <= 10175)
+        or (codepoint >= 127744 and codepoint <= 129791) then
+        return true
+    end
+    return false
+end
+
+local function isWordCodepoint(codepoint)
+    if codepoint < 128 then return isAsciiWordByte(codepoint) end
+    -- Unknown non-ASCII codepoints are treated as word characters (fail closed).
+    return not isUnicodeSeparatorOrPunctuation(codepoint)
+end
+
 local function isWordBoundaryBefore(str, pos)
     if pos <= 1 then return true end
-    local b = string.byte(str, pos - 1)
-    if not b then return true end
-    if isAsciiWordByte(b) then return false end
-    if b >= 128 and b <= 191 and pos >= 3 then
-        local lead = string.byte(str, pos - 2)
-        if lead == 208 or lead == 209 or lead == 210 then return false end
+    local startPos = pos - 1
+    local byte = string.byte(str, startPos)
+    local continuationCount = 0
+    while byte and byte >= 128 and byte <= 191 and continuationCount < 3 do
+        startPos = startPos - 1
+        continuationCount = continuationCount + 1
+        byte = string.byte(str, startPos)
     end
-    return true
+    if not byte then return true end
+
+    local codepoint, nextPos = decodeUtf8Codepoint(str, startPos)
+    if not codepoint or nextPos ~= pos then return false end
+    return not isWordCodepoint(codepoint)
 end
 
 local function isWordBoundaryAfter(str, endPos)
     if endPos >= #str then return true end
-    local b = string.byte(str, endPos + 1)
-    if not b then return true end
-    if isAsciiWordByte(b) then return false end
-    if (b == 208 or b == 209 or b == 210) and endPos + 2 <= #str then
-        local cont = string.byte(str, endPos + 2)
-        if cont and cont >= 128 and cont <= 191 then return false end
-    end
-    return true
+    local codepoint = decodeUtf8Codepoint(str, endPos + 1)
+    if not codepoint then return false end
+    return not isWordCodepoint(codepoint)
 end
 
 local function getCurrentPlayerNameParts()
