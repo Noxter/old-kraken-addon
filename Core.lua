@@ -485,8 +485,27 @@ local function isOldKrakenButtonTarget()
     return isOldKrakenMenuFrame(UIDROPDOWNMENU_INIT_MENU)
 end
 
+local function getTargetDropDownScale(list)
+    local hub = OldKraken and OldKraken.UIHub
+    local f = hub and hub.frame
+    local hubScale = (f and type(f.GetScale) == 'function' and tonumber((f:GetScale()))) or 1
+    if not hubScale or hubScale <= 0 then hubScale = 1 end
+    local parent = list and type(list.GetParent) == 'function' and list:GetParent() or nil
+    if parent == nil then
+        local uiScale = UIParent and type(UIParent.GetScale) == 'function' and tonumber((UIParent:GetScale())) or 1
+        if uiScale and uiScale > 0 then
+            return uiScale * hubScale
+        end
+    end
+    return hubScale
+end
+
 local function restoreDropDownList(list)
     if not list or type(list) ~= 'table' then return end
+    if list.oldKrakenPrevScale and type(list.SetScale) == 'function' then
+        list:SetScale(list.oldKrakenPrevScale)
+        list.oldKrakenPrevScale = nil
+    end
     if list.oldKrakenStrata and type(list.SetFrameStrata) == 'function' then
         list:SetFrameStrata(list.oldKrakenStrata)
         list.oldKrakenStrata = nil
@@ -586,16 +605,20 @@ function OldKraken.UIStyle.StyleDropDownList(list, predicate)
     for _, tex in ipairs(list.oldKrakenSkinTextures) do
         if tex and tex.Show then tex:Show() end
     end
-    if not activePred then
-        local maxButtons = UIDROPDOWNMENU_MAXBUTTONS or 32
-        for i = 1, maxButtons do
-            local btnName = listName and (listName .. 'Button' .. i)
-            local normalText = btnName and _G[btnName .. 'NormalText']
-            if normalText and OldKraken.UIStyle.Font then
-                OldKraken.UIStyle.Font(normalText, 13)
-                if normalText.SetShadowColor then normalText:SetShadowColor(0, 0, 0, 0.9) end
-                if normalText.SetShadowOffset then normalText:SetShadowOffset(1, -1) end
-            end
+    if type(list.SetScale) == 'function' then
+        if list.oldKrakenPrevScale == nil and type(list.GetScale) == 'function' then
+            list.oldKrakenPrevScale = tonumber((list:GetScale())) or 1
+        end
+        list:SetScale(getTargetDropDownScale(list))
+    end
+    local maxButtons = UIDROPDOWNMENU_MAXBUTTONS or 32
+    for i = 1, maxButtons do
+        local btnName = listName and (listName .. 'Button' .. i)
+        local normalText = btnName and _G[btnName .. 'NormalText']
+        if normalText and OldKraken.UIStyle.Font then
+            OldKraken.UIStyle.Font(normalText, 13)
+            if normalText.SetShadowColor then normalText:SetShadowColor(0, 0, 0, 0.9) end
+            if normalText.SetShadowOffset then normalText:SetShadowOffset(1, -1) end
         end
     end
     attachDropDownListHooks(list)
@@ -619,6 +642,21 @@ local function ensureDropdownButtonHook()
             end
         end
     end)
+end
+
+function OldKraken.UIStyle.PrepareContextMenu(menu)
+    if type(menu) ~= 'table' then return end
+    menu.oldKrakenStyled = true
+    ensureDropdownButtonHook()
+    for _, listName in ipairs({'DropDownList1', 'DropDownList2'}) do
+        local list = _G and _G[listName]
+        if list and type(list) == 'table' then
+            if list.oldKrakenStylePredicate == nil then
+                list.oldKrakenStylePredicate = isOldKrakenDropdownOpen
+            end
+            attachDropDownListHooks(list)
+        end
+    end
 end
 
 function OldKraken.UIStyle.Dropdown(frame, options)

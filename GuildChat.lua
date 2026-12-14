@@ -554,8 +554,17 @@ end
 local function showCopyDialog(titleText, bodyText)
     local d = ensureCopyDialog()
     local text = bodyText or ''
+    local isSingleLine = not string.find(text, '\n', 1, true) and #text <= 80
+    if type(d.SetSize) == 'function' then
+        d:SetSize(isSingleLine and 360 or 600, isSingleLine and 120 or 360)
+    end
+    if type(d.edit.SetWidth) == 'function' then
+        d.edit:SetWidth(isSingleLine and 300 or 540)
+    end
     d.title:SetText(titleText)
-    if d.edit.SetHeight then d.edit:SetHeight(estimateTextHeight(text)) end
+    if d.edit.SetHeight then
+        d.edit:SetHeight(isSingleLine and 32 or estimateTextHeight(text))
+    end
     d.edit:SetText(text)
     if d.scroll and d.scroll.UpdateScrollChildRect then d.scroll:UpdateScrollChildRect() end
     d:Show()
@@ -568,6 +577,11 @@ local function openAuthorMenu(author)
     pageState.ctxAuthor = author
     if not pageState.ctxMenu then
         pageState.ctxMenu = CreateFrame('Frame', 'OldKrakenGuildChatAuthorMenu', UIParent, 'UIDropDownMenuTemplate')
+        if UIStyle and type(UIStyle.PrepareContextMenu) == 'function' then
+            UIStyle.PrepareContextMenu(pageState.ctxMenu)
+        else
+            pageState.ctxMenu.oldKrakenStyled = true
+        end
         UIDropDownMenu_Initialize(pageState.ctxMenu, function(_, level)
             local target = pageState.ctxAuthor
             if not target then return end
@@ -605,7 +619,25 @@ local function openAuthorMenu(author)
         end, 'MENU')
     end
     if type(ToggleDropDownMenu) == 'function' then
+        if UIStyle and type(UIStyle.PrepareContextMenu) == 'function' then
+            UIStyle.PrepareContextMenu(pageState.ctxMenu)
+        end
         ToggleDropDownMenu(1, nil, pageState.ctxMenu, 'cursor', 0, 0)
+        local list = _G and _G.DropDownList1
+        if list and list.IsShown and list:IsShown() then
+            if UIStyle and type(UIStyle.StyleDropDownList) == 'function' then
+                UIStyle.StyleDropDownList(list)
+            end
+            if type(GetCursorPosition) == 'function' and type(list.ClearAllPoints) == 'function'
+                and type(list.SetPoint) == 'function' and type(list.GetEffectiveScale) == 'function' then
+                local cx, cy = GetCursorPosition()
+                local eff = tonumber((list:GetEffectiveScale())) or 1
+                if cx and cy and eff > 0 then
+                    list:ClearAllPoints()
+                    list:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', cx / eff, cy / eff)
+                end
+            end
+        end
     end
 end
 
@@ -629,6 +661,7 @@ local function syncScrollbar()
 end
 
 local MENTION_HIGHLIGHT_HEX = 'ffd966'
+local MENTION_NAME_HEX = '5ef2e4'
 
 local function isAsciiWordByte(b)
     return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
@@ -798,10 +831,112 @@ local function isMentionOfCurrentPlayer(entry)
     return false
 end
 
+local function highlightPlainSegment(segment, fullLower, firstLower, rosterNames)
+    if segment == '' then return '', false end
+    local lowerSeg = utf8Lower(segment)
+    local hasSurname = fullLower ~= firstLower
+    local fullLen = #fullLower
+    local out = {}
+    local cursor = 1
+    local searchFrom = 1
+    local matched = false
+
+    while true do
+        local s, e = string.find(lowerSeg, firstLower, searchFrom, true)
+        if not s then break end
+        local matchEnd = nil
+        if isWordBoundaryBefore(lowerSeg, s) then
+            if hasSurname and string.sub(lowerSeg, s, s + fullLen - 1) == fullLower and isWordBoundaryAfter(lowerSeg, s + fullLen - 1) then
+                matchEnd = s + fullLen - 1
+            elseif isWordBoundaryAfter(lowerSeg, e) then
+                local suppressed = false
+                if rosterNames then
+                    local afterSpace, nextWord = string.match(lowerSeg, '^(%s+)([^%s%c%p]+)', e + 1)
+                    if afterSpace and nextWord then
+                        local candidateFull = firstLower .. ' ' .. nextWord
+                        if candidateFull ~= fullLower and rosterNames[candidateFull] then
+                            suppressed = true
+                        end
+                    end
+                end
+                if not suppressed then
+                    matchEnd = e
+                end
+            end
+        end
+        if matchEnd then
+            matched = true
+            if s > cursor then
+                out[#out + 1] = string.sub(segment, cursor, s - 1)
+            end
+            out[#out + 1] = '|cff' .. MENTION_NAME_HEX .. string.sub(segment, s, matchEnd) .. '|r|cff' .. MENTION_HIGHLIGHT_HEX
+            cursor = matchEnd + 1
+            searchFrom = matchEnd + 1
+        else
+            searchFrom = e + 1
+        end
+    end
+
+    if not matched then return segment, false end
+    if cursor <= #segment then
+        out[#out + 1] = string.sub(segment, cursor)
+    end
+    return table.concat(out), true
+end
+
 local function highlightMentionText(msg)
     if not isUsableString(msg) then return msg end
-    local colored = string.gsub(msg, '|r', '|r|cff' .. MENTION_HIGHLIGHT_HEX)
-    return '|cff' .. MENTION_HIGHLIGHT_HEX .. colored .. '|r'
+    local fullLower, firstLower = getCurrentPlayerNameParts()
+    if not fullLower or not firstLower then
+        local colored = string.gsub(msg, '|r', '|r|cff' .. MENTION_HIGHLIGHT_HEX)
+        return '|cff' .. MENTION_HIGHLIGHT_HEX .. colored .. '|r'
+    end
+    local rosterNames = (fullLower ~= firstLower) and getRosterNamesCache() or nil
+    local out = {}
+    local pos = 1
+    local len = #msg
+    while pos <= len do
+        local pipe = string.find(msg, '|', pos, true)
+        if not pipe then
+            local seg = highlightPlainSegment(string.sub(msg, pos), fullLower, firstLower, rosterNames)
+            out[#out + 1] = seg
+            break
+        end
+        if pipe > pos then
+            local seg = highlightPlainSegment(string.sub(msg, pos, pipe - 1), fullLower, firstLower, rosterNames)
+            out[#out + 1] = seg
+        end
+        local nextChar = string.sub(msg, pipe + 1, pipe + 1)
+        if nextChar == 'r' then
+            out[#out + 1] = '|r|cff' .. MENTION_HIGHLIGHT_HEX
+            pos = pipe + 2
+        elseif nextChar == 'c' and string.match(msg, '^|c%x%x%x%x%x%x%x%x', pipe) then
+            out[#out + 1] = string.sub(msg, pipe, pipe + 9)
+            pos = pipe + 10
+        elseif nextChar == 'H' then
+            local _, hEnd = string.find(msg, '^|H[^|]*|h.-|h', pipe)
+            if hEnd then
+                out[#out + 1] = string.sub(msg, pipe, hEnd)
+                pos = hEnd + 1
+            else
+                out[#out + 1] = '|'
+                pos = pipe + 1
+            end
+        elseif nextChar == 'T' then
+            local _, tEnd = string.find(msg, '^|T[^|]*|t', pipe)
+            if tEnd then
+                out[#out + 1] = string.sub(msg, pipe, tEnd)
+                pos = tEnd + 1
+            else
+                out[#out + 1] = '|'
+                pos = pipe + 1
+            end
+        else
+            out[#out + 1] = '|'
+            pos = pipe + 1
+        end
+    end
+    return '|cff' .. MENTION_HIGHLIGHT_HEX .. table.concat(out) .. '|r'
 end
 
 local function formatFeedLine(e)
