@@ -683,9 +683,13 @@ local listener=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE'}) do pcall(listener.RegisterEvent,listener,event) end
 local function isFrameVisible(f)
     if type(f) ~= 'table' then return false end
-    if type(f.IsVisible) == 'function' then return f:IsVisible() end
-    if type(f.IsShown) == 'function' then return f:IsShown() end
-    return false
+    local shown = type(f.IsShown) == 'function' and f:IsShown()
+    if not shown then return false end
+    if type(f.IsVisible) == 'function' then
+        local vis = f:IsVisible()
+        if type(vis) == 'boolean' then return vis end
+    end
+    return true
 end
 local function refreshCraftersPreview()
     if window and window.orderForm and type(window.orderForm.UpdateOrderCraftersPreview) == 'function'
@@ -693,12 +697,26 @@ local function refreshCraftersPreview()
         window.orderForm.UpdateOrderCraftersPreview()
     end
 end
+local rosterRefreshPending = false
 listener:SetScript('OnEvent',function(_,event)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     connect()
-    if event=='GUILD_ROSTER_UPDATE' then
-        if refresh and window and window:IsShown() then refresh() end
-        refreshCraftersPreview()
+    if event=='GUILD_ROSTER_UPDATE' and not rosterRefreshPending then
+        local showList = refresh and isFrameVisible(window)
+        local showCreate = isFrameVisible(window and window.createForm)
+        if showList or showCreate then
+            if C_Timer and type(C_Timer.After) == 'function' then
+                rosterRefreshPending = true
+                C_Timer.After(0.25, function()
+                    rosterRefreshPending = false
+                    if refresh and isFrameVisible(window) then refresh() end
+                    refreshCraftersPreview()
+                end)
+            else
+                if showList then refresh() end
+                refreshCraftersPreview()
+            end
+        end
     end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.orders.event', debugprofilestop() - t0) end
 end)

@@ -3512,13 +3512,23 @@ if OldKraken.UIHub then
     end)
 end
 
+local function isFrameVisible(f)
+    if type(f) ~= 'table' then return false end
+    local shown = type(f.IsShown) == 'function' and f:IsShown()
+    if not shown then return false end
+    if type(f.IsVisible) == 'function' then
+        local vis = f:IsVisible()
+        if type(vis) == 'boolean' then return vis end
+    end
+    return true
+end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
 if type(eventFrame.Hide) == 'function' then eventFrame:Hide() end
 function Roster:ScheduleRefresh(reload)
     pendingLoad = pendingLoad or reload == true
     pendingRender = true
-    if ((rosterFrame and rosterFrame:IsShown()) or (rankDialog and rankDialog:IsShown())) and type(eventFrame.Show) == 'function' then eventFrame:Show() end
+    if (isFrameVisible(rosterFrame) or isFrameVisible(rankDialog)) and type(eventFrame.Show) == 'function' then eventFrame:Show() end
 end
 eventFrame:SetScript('OnUpdate', function(_, elapsed)
     if not pendingRender then
@@ -3529,7 +3539,7 @@ eventFrame:SetScript('OnUpdate', function(_, elapsed)
     refreshElapsed = refreshElapsed + elapsed
     if refreshElapsed < 0.15 then return end
     refreshElapsed = 0
-    if (not rosterFrame or not rosterFrame:IsShown()) and (not rankDialog or not rankDialog:IsShown()) then
+    if not isFrameVisible(rosterFrame) and not isFrameVisible(rankDialog) then
         if type(eventFrame.Hide) == 'function' then eventFrame:Hide() end
         return
     end

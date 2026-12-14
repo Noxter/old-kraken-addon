@@ -3439,6 +3439,57 @@ def test_workshop_wkrelay_suppression():
     ''')
 
 
+def test_workshop_orders_roster_burst_coalescing():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    tick = mod['tick']
+    c = make_client('Alice')
+    tick(c)
+    c.execute('''
+        OldKraken.WorkshopOrders:Show()
+        local w = OldKrakenWorkshopOrdersFrame
+        assert(w and type(w.orderForm) == 'table')
+        if type(w.createForm) ~= 'table' then w.createForm = w.orderForm end
+        w.createForm:Show()
+        local previewCalls = 0
+        local origPreview = w.orderForm.UpdateOrderCraftersPreview
+        w.orderForm.UpdateOrderCraftersPreview = function(...)
+            previewCalls = previewCalls + 1
+            if origPreview then return origPreview(...) end
+        end
+
+        local listener
+        for _, f in ipairs(frames) do
+            if f.events and f.events.GUILD_ROSTER_UPDATE and f.scripts and f.scripts.OnEvent then
+                listener = f
+            end
+        end
+        assert(listener, 'WorkshopOrders GUILD_ROSTER_UPDATE listener must exist')
+
+        local queued = {}
+        local origAfter = C_Timer.After
+        C_Timer.After = function(delay, fn)
+            queued[#queued + 1] = { delay = delay, fn = fn }
+        end
+
+        for _ = 1, 10 do
+            listener.scripts.OnEvent(listener, 'GUILD_ROSTER_UPDATE')
+        end
+        assert(previewCalls == 0, 'burst GUILD_ROSTER_UPDATE must defer UpdateOrderCraftersPreview')
+        assert(#queued == 1, 'burst GUILD_ROSTER_UPDATE must schedule only one 0.25s timer')
+        queued[1].fn()
+        assert(previewCalls == 1, 'deferred timer must run UpdateOrderCraftersPreview once')
+
+        -- Hidden window + hidden createForm must not schedule anything
+        w:Hide()
+        w.createForm:Hide()
+        queued = {}
+        listener.scripts.OnEvent(listener, 'GUILD_ROSTER_UPDATE')
+        assert(#queued == 0, 'hidden WorkshopOrders must not schedule roster refresh')
+        C_Timer.After = origAfter
+    ''')
+
+
 if __name__ == '__main__':
     test_core_perf_commands_and_metrics()
     test_comm_hex_codec_and_cache_counters()
@@ -3451,6 +3502,7 @@ if __name__ == '__main__':
     test_comm_traffic_counters_and_commands()
     test_workshop_orders_worelay_suppression()
     test_workshop_wkrelay_suppression()
+    test_workshop_orders_roster_burst_coalescing()
     test_workshop_recipes_first_open_perf_labels()
     test_workshop_recipes_targeted_count_invalidation()
     test_workshop_recipes_render_name_cache_and_sort_keys()
