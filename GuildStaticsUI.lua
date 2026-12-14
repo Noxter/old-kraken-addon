@@ -38,11 +38,11 @@ for h = 0, 23 do
     TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:30', h)
 end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
-local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено', removed = 'Виключено' }
+local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено', declined = 'Відхилено', removed = 'Виключено' }
 
 local function statusColor(status, c)
     if status == 'accepted' then return { 0.41, 0.86, 0.55 } end
-    if status == 'rejected' then return { 1, 0.48, 0.43 } end
+    if status == 'rejected' or status == 'declined' then return { 1, 0.48, 0.43 } end
     if status == 'removed' then return c.mutedText end
     return c.brandGold
 end
