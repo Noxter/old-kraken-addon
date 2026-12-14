@@ -60,7 +60,7 @@
 ```
 Database.lua          Locale.lua          Core.lua            UIHub.lua
 Communication.lua     GuildRoster.lua     GuildRosterHistory.lua
-GuildRosterAlts.lua   GuildChat.lua         ActivityCatalog.lua
+GuildRosterAlts.lua   GuildRosterObservations.lua  GuildChat.lua  ActivityCatalog.lua
 GroupFinder.lua       GroupFinderIntegration.lua   GroupFinderChat.lua
 ItemLinkLocale.lua    GroupFinderUI.lua     GroupFinderAPI.lua
 GuildEvents.lua       Workshop.lua          WorkshopRecipes.lua
