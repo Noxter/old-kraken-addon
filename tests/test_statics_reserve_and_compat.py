@@ -845,6 +845,86 @@ def test_reserve_toggle_role_needs_accounting_r3():
     ''')
 
 
+def test_candidate_clone_rejects_malformed_saved_roster_atomically():
+    lua = make_env('Лидер')
+    lua.execute("""
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local function makeStatic(name)
+            return S:SaveStatic({
+                name = name, size = 10, style = 'progress', loot = 'MS > OS',
+                days = { 'Ср' }, timeStart = '20:00', timeEnd = '23:00', open = true,
+                needs = { T = 1, H = 1, D = 2 },
+                roster = {
+                    { name = 'Лидер', classFile = 'WARRIOR', role = 'T' },
+                    { name = 'Alice', classFile = 'MAGE', role = 'D' },
+                },
+            })
+        end
+        local function corrupt(s)
+            -- ipairs() ignores this key, but a complete roster validator must reject it.
+            s.roster[0] = { name = 'Hidden', classFile = 'MAGE', role = 'D' }
+            return s.roster[0]
+        end
+        local function assertUnchanged(s, hidden, rev, queueCount)
+            assert(s.roster[0] == hidden, 'Malformed key must not be silently dropped')
+            assert(#s.roster == 2, 'Existing contiguous records must remain intact')
+            assert(s.rev == rev, 'Rejected mutation must not increment rev')
+            assert(#comm.queue == queueCount, 'Rejected mutation must not enqueue sync')
+        end
+
+        -- SetRosterMemberReserve
+        local s1 = makeStatic('Malformed reserve')
+        local h1, rev1 = corrupt(s1), s1.rev
+        comm.queue = {}
+        local ok1, err1 = S:SetRosterMemberReserve(s1.id, 'Alice', true)
+        assert(ok1 == false and err1 == 'invalid_roster')
+        assertUnchanged(s1, h1, rev1, 0)
+
+        -- RemoveRosterMember
+        local s2 = makeStatic('Malformed remove')
+        local h2, rev2 = corrupt(s2), s2.rev
+        comm.queue = {}
+        local ok2, err2 = S:RemoveRosterMember(s2.id, 'Alice')
+        assert(ok2 == false and err2 == 'invalid_roster')
+        assertUnchanged(s2, h2, rev2, 0)
+
+        -- DecideApplication must leave the pending application and decision ledger untouched.
+        local s3 = makeStatic('Malformed application')
+        local submitted, appId = S:SubmitApplication(s3.id, {
+            applicant = 'Bob', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full',
+        })
+        assert(submitted == true)
+        local inbox = S:GetInboxForStatic(s3.id)
+        assert(#inbox == 1 and inbox[1].id == appId)
+        local h3, rev3 = corrupt(s3), s3.rev
+        comm.queue = {}
+        local ok3, err3 = S:DecideApplication(appId, 'accepted')
+        assert(ok3 == false and err3 == 'invalid_roster')
+        assert(inbox[1].status == 'pending', 'Application status must remain pending')
+        assert(OldKraken.DB.statics.guilds['Forever\\001Old Kraken'].appDecisions[appId] == nil,
+            'Decision ledger must remain unchanged')
+        assertUnchanged(s3, h3, rev3, 0)
+
+        -- Incoming Free Agent invite response must not accept or commit a partial roster.
+        local s4 = makeStatic('Malformed free-agent response')
+        local bucket = OldKraken.DB.statics.guilds['Forever\\001Old Kraken']
+        bucket.sentFaInvites[s4.id .. '\\001Alice'] = {
+            id = 'fa-response-1', targetName = 'Alice', status = 'pending',
+        }
+        local h4, rev4 = corrupt(s4), s4.rev
+        comm.queue = {}
+        local payload = OldKraken.GroupFinder._pack({
+            'fa-response-1', s4.id, 'Alice', 'accepted',
+        })
+        local ok4, err4 = S._applyIncomingFaInviteResponse('Alice', payload)
+        assert(ok4 == false and err4 == 'invalid_roster')
+        assert(bucket.sentFaInvites[s4.id .. '\\001Alice'].status == 'pending',
+            'Invite response must remain pending')
+        assertUnchanged(s4, h4, rev4, 0)
+    """)
+
+
 if __name__ == '__main__':
     test_release_policy_configuration_and_effective_floor()
     test_single_canonical_set_roster_member_reserve()
@@ -854,4 +934,5 @@ if __name__ == '__main__':
     test_stdel_round6_and_untrusted_relay()
     test_gate_and_protocol_ingress_separation_and_unknown_sender_r2()
     test_reserve_toggle_role_needs_accounting_r3()
+    test_candidate_clone_rejects_malformed_saved_roster_atomically()
     print('Statics reserve and compatibility checks passed')
