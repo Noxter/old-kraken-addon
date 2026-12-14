@@ -302,15 +302,8 @@ local function cloneRoster(roster)
 end
 
 local function cloneStaticForCandidate(s, now)
-    local roster = {}
-    for i, m in ipairs(s.roster or {}) do
-        roster[i] = {
-            name = m.name,
-            classFile = m.classFile,
-            role = m.role,
-            reserve = m.reserve == true and true or nil,
-        }
-    end
+    local roster, rosterErr = cloneRoster(s.roster)
+    if not roster then return nil, rosterErr end
     local needs = {}
     if type(s.needs) == 'table' then
         for k, v in pairs(s.needs) do needs[k] = v end
@@ -1058,7 +1051,8 @@ function Statics:SetRosterMemberReserve(staticId, memberName, inReserve)
         end
     end
     local now = nowTime()
-    local candidate = cloneStaticForCandidate(s, now)
+    local candidate, candidateErr = cloneStaticForCandidate(s, now)
+    if not candidate then return false, candidateErr or 'invalid_roster' end
     local target = candidate.roster[targetIdx]
     target.reserve = wantReserve and true or nil
     local role = target.role
@@ -1183,7 +1177,8 @@ function Statics:RemoveRosterMember(staticId, memberName)
     end
     if not removeIdx then return false, 'not_found' end
     local now = nowTime()
-    local candidate = cloneStaticForCandidate(s, now)
+    local candidate, candidateErr = cloneStaticForCandidate(s, now)
+    if not candidate then return false, candidateErr or 'invalid_roster' end
     table.remove(candidate.roster, removeIdx)
     local payload, encErr = encodeStatic(candidate)
     if not payload then return false, encErr or 'too_large' end
@@ -1349,7 +1344,9 @@ function Statics:DecideApplication(appId, decision)
     if decision == 'accepted' then
         local mainCount = self:GetRosterCounts(s)
         local isReserve = (app.attendance == 'reserve') or (mainCount >= (tonumber(s.size) or 20))
-        candidate = cloneStaticForCandidate(s, now)
+        local candidateErr
+        candidate, candidateErr = cloneStaticForCandidate(s, now)
+        if not candidate then return false, candidateErr or 'invalid_roster' end
         local addedToRoster = false
         if not self:IsInRoster(s.id, app.applicant) then
             candidate.roster[#candidate.roster + 1] = {
@@ -2033,7 +2030,9 @@ function Statics._applyIncomingFaInviteResponse(sender, payload)
         local isReserve = inv.reserve or (mainCount >= (tonumber(s.size) or 20))
         local candidate, spayload = nil, nil
         if not Statics:IsInRoster(s.id, targetName) then
-            candidate = cloneStaticForCandidate(s, now)
+            local candidateErr
+            candidate, candidateErr = cloneStaticForCandidate(s, now)
+            if not candidate then return false, candidateErr or 'invalid_roster' end
             candidate.roster[#candidate.roster + 1] = {
                 name = targetName,
                 classFile = inv.classFile or 'WARRIOR',
