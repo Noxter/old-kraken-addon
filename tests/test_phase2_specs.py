@@ -1,5 +1,6 @@
 from pathlib import Path
 import ast
+import json
 import runpy
 import re
 import unittest
@@ -662,7 +663,7 @@ assert(OldKraken.LocalizeSpecName('Custom Spec')=='Custom Spec')
     def test_full_spec_catalog_alias_symmetry(self):
         source = (ROOT / 'Locale.lua').read_text(encoding='utf-8')
         entries = re.findall(
-            r'\\{ en = "([^"]+)", ua = "([^"]+)", aliases = \\{([^}]*)\\} \\}',
+            r'\{ en = "([^"]+)", ua = "([^"]+)", aliases = \{([^}]*)\} \}',
             source,
         )
         self.assertEqual(len(entries), 24, 'catalog should contain 24 canonical specs; Holy, Protection and Retribution are shared across class trees')
@@ -678,13 +679,13 @@ assert(OldKraken.LocalizeSpecName('Custom Spec')=='Custom Spec')
                 aliases[name] = (en, ua)
 
         def lua_quote(value):
-            return "'" + value.replace('\\\\', '\\\\\\\\').replace("'", "\\\\'") + "'"
+            return json.dumps(value, ensure_ascii=False)
 
-        checks_ua = '\\n'.join(
+        checks_ua = '\n'.join(
             f"assert(OldKraken.LocalizeSpecName({lua_quote(name)}) == {lua_quote(ua)})"
             for name, (_, ua) in aliases.items()
         )
-        checks_en = '\\n'.join(
+        checks_en = '\n'.join(
             f"assert(OldKraken.LocalizeSpecName({lua_quote(name)}) == {lua_quote(en)})"
             for name, (en, _) in aliases.items()
         )
