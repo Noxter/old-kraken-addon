@@ -1124,6 +1124,7 @@ def test_free_agents_relay_and_tombstone_protection():
             'Existing newer own relay must be promoted without replacing its data')
 
         -- A confirmed alt can restore the main character's profile as authoritative.
+        db.freeAgents['Noxter'] = nil
         UnitName = function() return 'AltNoxter', nil end
         OldKraken.GuildRosterAlts = {
             GetMemberGroup = function(_, name)
