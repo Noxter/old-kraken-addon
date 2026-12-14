@@ -214,7 +214,7 @@ OldKraken/
 ## Сумісність
 
 - **Гра:** World of Warcraft (WoW Forever)
-- **Версія клієнта:** 1.60.1 (build 71346)
+- **Версія клієнта:** 1.60.1 (build 71427)
 - **Interface:** `16001`
 
 ---
