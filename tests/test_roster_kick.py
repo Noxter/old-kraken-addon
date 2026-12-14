@@ -117,7 +117,11 @@ def setup_env(lang='ukUA'):
             function f:Enable() self.enabled = true end
             function f:Disable() self.enabled = false end
             function f:SetAlpha(a) self.alpha = a end
-            function f:Show() self.shown = true end
+            function f:Show()
+                local wasShown = self.shown
+                self.shown = true
+                if not wasShown and self.scripts.OnShow then self.scripts.OnShow(self) end
+            end
             function f:Hide()
                 local wasShown = self.shown
                 self.shown = false
