@@ -46,6 +46,9 @@ OldKrakenRosterMemberMenu.buttons[3].scripts.OnClick(); assert(whispered=='Onlin
 row.scripts.OnClick(row,'RightButton')
 OldKrakenRosterMemberMenu.buttons[4].scripts.OnClick(); assert(OldKrakenCopyNameFrame.edit.text=='Online Member')
 row.scripts.OnClick(row,'RightButton'); assert(#OldKrakenRosterMemberMenu.items==4)
+row.cells[1].IsTruncated=function() return false end
+row.cells[2].IsTruncated=function() return false end
+row.cells[5].IsTruncated=function() return false end
 tooltipText=nil
 row.cellHovers[1].scripts.OnEnter(row.cellHovers[1]); assert(tooltipText==nil)
 row.cells[1].IsTruncated=function() return true end
