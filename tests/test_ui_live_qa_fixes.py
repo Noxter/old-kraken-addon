@@ -1435,6 +1435,23 @@ def test_statics_rl_roster_polish():
         assert(GameTooltip.shown and GameTooltip.text == 'Повернути в основу',
             'Expected reserve->main tooltip when member is in reserve')
         healerResBtnAfter.scripts.OnLeave(healerResBtnAfter)
+
+        -- Free agent modal noteBox must preserve trailing spaces while typing
+        local faTabBtn = findButtonByText(pageFrame, 'Вільні агенти (0)')
+        assert(faTabBtn, 'Expected Вільні агенти tab button')
+        faTabBtn.scripts.OnClick(faTabBtn)
+        local myFaBtn = findButtonByText(pageFrame, '+ Моя анкета')
+        assert(myFaBtn, 'Expected + Моя анкета button')
+        myFaBtn.scripts.OnClick(myFaBtn)
+        assert(OldKrakenStaticsFaAuthorDialog, 'Expected OldKrakenStaticsFaAuthorDialog')
+        local faNoteBox = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'EditBox' end)
+        assert(faNoteBox and faNoteBox.scripts and faNoteBox.scripts.OnTextChanged, 'Expected noteBox in FA modal')
+        faNoteBox.text = 'Шукаю '
+        faNoteBox.scripts.OnTextChanged(faNoteBox)
+        assert(faNoteBox:GetText() == 'Шукаю ', 'Trailing space must not be stripped while typing: got ' .. tostring(faNoteBox:GetText()))
+        faNoteBox.text = 'Шукаю \nрейд'
+        faNoteBox.scripts.OnTextChanged(faNoteBox)
+        assert(faNoteBox:GetText() == 'Шукаю  рейд', 'Newlines must still be sanitized to spaces: got ' .. tostring(faNoteBox:GetText()))
     ''')
 
 

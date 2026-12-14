@@ -2541,7 +2541,7 @@ local function openFreeAgentModal()
     noteBox:SetScript('OnTextChanged', function(self)
         local raw = self:GetText() or ''
         local clean = Statics:TrimUtf8(raw:gsub('[\r\n]+', ' '), 150)
-        if clean ~= raw then
+        if clean ~= raw and (raw:find('[\r\n]') or raw:find('[%z\1-\31\127]') or #raw > 150) then
             self:SetText(clean)
         end
         draft.note = clean
