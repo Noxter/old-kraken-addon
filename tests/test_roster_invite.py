@@ -72,6 +72,7 @@ row.cellHovers[4].scripts.OnEnter(row.cellHovers[4]); assert(tooltipText==nil)
 OldKraken.Communication.GetRosterSpec=function(_,name) if name=='Online Member' then return {name='Arms'} end end
 OldKraken.GuildRoster:Render()
 tooltipText=nil
+row.cellHovers[7].onlyIfTruncated=false -- addon tooltip remains unconditional
 row.cellHovers[7].scripts.OnEnter(row.cellHovers[7]); assert(tooltipText==row.cellHovers[7].fullText)
 row.cells[2].IsTruncated=function() return false end
 local offline=assert(rows['Offline Member'])
