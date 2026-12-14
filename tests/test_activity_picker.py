@@ -60,13 +60,18 @@ end
 assert(#createdFrames==allocated,'reopening creation must reuse cards')
 selectDropdown(ui.categoryButton,'raid')
 local raids=0
-for _,card in ipairs(picker.cards) do if card:IsShown() and card.entry and not card.entry.isAny then raids=raids+1 end end
-assert(raids==#OldKraken.ActivityCatalog.raid-1 and picker.offset==0)
+local hasUbrs=false
+for _,card in ipairs(picker.cards) do
+    if card:IsShown() and card.entry and not card.entry.isAny then
+        raids=raids+1
+        if card.entry.value=='ubrs' then hasUbrs=true end
+    end
+end
+assert(not hasUbrs,'ubrs must not appear in Group Finder raid picker')
+assert(raids==#OldKraken.ActivityCatalog.raid-2 and picker.offset==0)
 assert(picker.heading.text=='Оберіть рейд')
 picker.cards[2].scripts.OnClick(picker.cards[2])
-assert(picker:IsShown() and ui.minBox:GetText()=='60' and ui.maxLevelBox:GetText()=='60')
-for _,card in ipairs(picker.cards) do if type(card.entry)=='table' and card.entry.value=='ubrs' then card.scripts.OnClick(card) end end
-assert(ui.minBox:GetText()=='58' and ui.maxLevelBox:GetText()=='60' and ui.maxBox:GetText()=='10')
+assert(picker:IsShown() and ui.minBox:GetText()=='60' and ui.maxLevelBox:GetText()=='60' and ui.maxBox:GetText()=='10')
 selectDropdown(ui.categoryButton,'pvp')
 assert(picker:IsShown() and picker.heading.text=='Оберіть PvP-активність')
 local pvps=0
