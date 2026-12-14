@@ -159,7 +159,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 2)
+    assert(#wn:GetCards() == 3)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     canManageRoster = false
@@ -201,26 +201,34 @@ lua.execute('''
     assert(OldKrakenWhatsNewFrame:IsShown() == true)
     assert(OldKrakenWhatsNewFrame.raiseCalls == prevRaise + 1, 'Show() must raise OldKrakenWhatsNewFrame')
 
-    -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
+    -- 5. Card content, 3x1 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Зміна рангів учасників',
-            desc = 'Для ГМа та офіцерів: змінюйте ранг гравця прямо з його картки профілю в ростері.',
-            enTitle = 'Member Rank Changes',
-            enDesc = "For GM and officers: change a player's rank directly from their roster profile card.",
-            tab = 'roster',
+            title = 'Вільні агенти у статиках',
+            desc = 'Публікуйте анкету пошуку статика, переглядайте вільних агентів, надсилайте та приймайте приватні запрошення.',
+            enTitle = 'Free Agents in Statics',
+            enDesc = 'Publish a static-search profile, browse free agents, and send or accept private invites.',
+            tab = 'statics',
         },
         {
-            title = 'Керування резервом статика',
-            desc = 'РЛ може переводити учасників між основою та резервом, а якщо основа заповнена — прийняти нову заявку одразу в резерв.',
-            enTitle = 'Static Reserve Management',
-            enDesc = 'The RL can move members between main and reserve, and when the main roster is full, accept a new application directly into reserve.',
-            tab = 'statics',
+            title = 'Згадки в гільдійському чаті',
+            desc = 'Повідомлення зі згадкою вашого персонажа підсвічуються у вкладці чату, із підтримкою посилань та копіювання.',
+            enTitle = 'Guild Chat Mentions',
+            enDesc = 'Messages mentioning your character are highlighted in the chat tab, with link and copy support.',
+            tab = 'chat',
+        },
+        {
+            title = 'Фільтри ростера й експорт TSV',
+            desc = 'Розширений пошук за зоною, рангом і нотаткою, фільтри за рангом і рівнем, експорт у TSV та спостереження ростера.',
+            enTitle = 'Roster Filters & TSV Export',
+            enDesc = 'Extended search by zone, rank, and note, rank and level filters, TSV export, and roster observations.',
+            tab = 'roster',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 2 and #expected == 2, 'release must show exactly two 0.5.15 cards')
+    assert(#cards == 3 and #expected == 3, 'release must show exactly three 0.5.16 cards')
     local stale = {
+        'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
         'Чат гільдії та посилання', 'Переклад посилань у чаті', 'Швидкодія й стабільність UI',
     }
@@ -233,19 +241,19 @@ lua.execute('''
         end
     end
 
-    -- Two cards must fit the existing 3-column grid with dynamic single-row height.
+    -- Three cards must fit the existing 3-column grid with dynamic single-row height.
     assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 310, 'unexpected WhatsNew window size')
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
     end
-    assert(#panels == 2, 'both cards must be created at 270x152')
+    assert(#panels == 3, 'all three cards must be created at 270x152')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 0, '0.5.15 cards should not render Open buttons')
+    assert(#openButtons == 0, '0.5.16 cards should not render Open buttons')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()

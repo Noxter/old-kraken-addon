@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.16-alpha.1`, схема SavedVariables — `v6`, у TOC завантажуються 28 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
+> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.16-alpha.1`, схема SavedVariables — `v7`, у TOC завантажуються 28 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -102,9 +102,9 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 `## SavedVariables: OldKrakenDB` — один глобальний SavedVariables, `OldKraken.DB` — живий хендл.
 
-**`SCHEMA_VERSION = 6`** у `Database.lua`.
+**`SCHEMA_VERSION = 7`** у `Database.lua`.
 
-Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6:
+Міграції **адитивні й послідовні** (`schemaVersion < N`), виконуються в порядку 1 → 2 → 3 → 4 → 5 → 6 → 7:
 
 | Порог | Що додає |
 |---|---|
@@ -114,6 +114,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 | `< 4` | `guildChat` |
 | `< 5` | `roster.altLinks` та секції альтів |
 | `< 6` | `statics` для постійних рейдових складів |
+| `< 7` | `roster.observations` для локальних спостережень ростера |
 
 Правила:
 - **Ніколи не видаляй і не перейменовуй поля** в міграціях — «Schema migrations must preserve existing SavedVariables wherever possible». Додавай `EnsureTable` для нової секції + новий `schemaVersion`.
@@ -136,7 +137,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`, `_perfBootOnce`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 

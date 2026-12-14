@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STRESP`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STRESP` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STRESP`, `STFAINV`, `STFAINVR`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STRESP`/`STFAINV`/`STFAINVR` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -32,7 +32,7 @@
 | Рядок версії presence | 48 B | прийом |
 | `MAX_QUEUE` | 4096 | const |
 | `ACTION_RESERVE` | 256 | const |
-| `BACKGROUND_LIMIT` | 3584 (queue − reserve) | const |
+| `BACKGROUND_LIMIT` | 3840 (queue − reserve) | const |
 | `MAX_ASSEMBLIES` | 1024 одночасних збірок | const |
 | `CACHE_LIMIT` / `CACHE_TTL` | 4096 / 120 с | const |
 
@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **50 типів.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **54 типи.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -76,7 +76,7 @@
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
 
 - **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
-- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER`, `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
+- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER`, `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан; `STFA`/`STFARELAY`/`STFAINV`/`STFAINVR` — анкети вільних агентів, їхня ретрансляція (із відновленням власної анкети для групи альтів автора) та приватні `WHISPER`-only запрошення й відповіді. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
 
 ### Кодек
 
@@ -141,7 +141,7 @@
 
 ## 8. Guild Events (гільдійний календар)
 
-`GuildEvents.lua` (1666 рядків).
+`GuildEvents.lua` (3633 рядки).
 
 - **Relay authority — головне правило.** Подію може змінювати **лише власник**. Релейні копії — **display-only**: вони не анонсують, не скасовують, не приймають заявки.
   - `canJoin = not e.relayed and …` — на релейну подію **не можна записатися**.
@@ -187,7 +187,7 @@
 - Ліміти: професії — decode 38 полів, ≤ 12 професій на запис; рецепти — 1000 власників, 5000 записів/власник, каталог ≤ 10000, `sendQueue` ≤ 100 (TTL `WRLEARN` 120 с / `WRFORGET` 600 с); замовлення — 100 своїх + 100 спостережуваних, 20 кандидатів/ack, `RELAY_LIMIT = 1000`, `RELAY_TTL = 2592000`; синк — 2000 індексів, 8 одночасних вхідних, 10 задач, 60 с per-sender rate, чанк ≤ 112 полів і ≤ 2300 байт.
 - **`WOACT`/`WOPAYR` — свідомі no-op** (релейник не доведе особу). Не «дописуй» їм логіку.
 - `orderActionRelays`/`orderPaymentRelays` **стираються на кожному `connect()`** — вони транзитні, не персистяться між релоадами.
-- Каденс: `WOQUERY` кожні 180 с, `WRQ` кожні 180 с.
+- Каденс: `WOQUERY` кожні 180 с, `WRQ` кожні 600 с.
 - **UI:** `Workshop:SetView('professions'|'recipes'|'orders'|'orderCreate')`, `Navigate`/`Back`/`Show`; `Workshop.navigationStack` і `Workshop.currentView` скидаються на `connect()`.
 
 ---
@@ -203,7 +203,7 @@
 
 ### Ростер (`GuildRoster.lua`)
 
-- Фільтри: статус, клас, рівень, пошук. Сортування: `name|level|class|rank|zone`.
+- Фільтри: статус, клас, ранг, мін/макс рівень, наявність аддона (`addonFilter`), пошук (ім'я, зона, ранг, нотатка), плюс експорт `BuildExportTSV` (`Експорт TSV`). Сортування: `name|level|class|rank|zone`.
 - **Сортування за локацією — регістронезалежне** (попри те, що каже `README.md`).
 - Addon-фільтр ростера **не персиститься**.
 - Кнопки «Оновити» в ростері **не існує** (розділ про ростер у `README.md` помиляється); оновлення — через `/okr refresh`.
@@ -263,11 +263,12 @@ GROUP_FINDER_CHANGED            GROUP_FINDER_NEW              GROUP_FINDER_NEW_R
 GROUP_FINDER_APPLICATION_STATUS GROUP_FINDER_ALERT_SETTING    GROUP_FINDER_OFFLINE_CHANGED
 GUILD_EVENTS_CHANGED            GUILD_EVENTS_NEW              GUILD_EVENTS_NEW_SIGNUP
 GUILD_EVENTS_CANCELLED          GUILD_EVENTS_ALERT_SETTING    GUILD_STATICS_CHANGED
-GUILD_STATICS_NEW_APP            ROSTER_ADDON_CHANGED
+GUILD_STATICS_NEW_APP            ROSTER_ADDON_CHANGED          GUILD_ROSTER_ALTS_UPDATED
 WORKSHOP_INDEX_CHANGED        WORKSHOP_ITEM_DATA_CHANGED    WORKSHOP_ORDER_NOTICE
 WORKSHOP_PROFESSIONS_CHANGED    WORKSHOP_RECIPES_CHANGED      WORKSHOP_ALERT_SETTING
 VERSION_STATUS_CHANGED          VERSION_SETTING_CHANGED       COMPATIBILITY_GATE_CHANGED
-MINIMAP_BUTTON_SETTING          COMMUNICATION_SEND_FAILED     INITIALIZED
+MINIMAP_BUTTON_SETTING          GAME_MENU_BUTTON_SETTING      ITEM_LINK_LOCALE_SETTING
+COMMUNICATION_SEND_FAILED       COMM_WHISPER_DROPPED          INITIALIZED
 ```
 
 Додаючи нову подію — використовуй наявний префікс модуля (`WORKSHOP_*`, `GUILD_EVENTS_*`, `GUILD_STATICS_*`, `GROUP_FINDER_*`) і, якщо подія змінює персистентний стан, стріляй її **після** запису в БД.
@@ -298,7 +299,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **94 файли** `tests/test_*.py` у поточній гілці `alpha`.
+- **95 файлів** `tests/test_*.py` у поточній гілці `alpha`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.

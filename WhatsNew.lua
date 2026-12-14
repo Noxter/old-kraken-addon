@@ -8,16 +8,22 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Зміна рангів учасників',
-        desc = 'Для ГМа та офіцерів: змінюйте ранг гравця прямо з його картки профілю в ростері.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'roster',
+        title = 'Вільні агенти у статиках',
+        desc = 'Публікуйте анкету пошуку статика, переглядайте вільних агентів, надсилайте та приймайте приватні запрошення.',
+        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        tab = 'statics',
     },
     {
-        title = 'Керування резервом статика',
-        desc = 'РЛ може переводити учасників між основою та резервом, а якщо основа заповнена — прийняти нову заявку одразу в резерв.',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = 'statics',
+        title = 'Згадки в гільдійському чаті',
+        desc = 'Повідомлення зі згадкою вашого персонажа підсвічуються у вкладці чату, із підтримкою посилань та копіювання.',
+        icon = 'Interface\\Icons\\UI_Chat',
+        tab = 'chat',
+    },
+    {
+        title = 'Фільтри ростера й експорт TSV',
+        desc = 'Розширений пошук за зоною, рангом і нотаткою, фільтри за рангом і рівнем, експорт у TSV та спостереження ростера.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+        tab = 'roster',
     },
 }
 
