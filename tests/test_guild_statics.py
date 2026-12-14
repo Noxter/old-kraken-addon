@@ -1362,6 +1362,123 @@ def test_free_agents_english_localization():
     assert "declined = 'Відхилено'" in ui_src, 'STATUS_LABELS must include declined'
 
 
+def test_free_agents_direct_stfa_spoofing_and_tombstone_ownership():
+    lua = make_env(player_name='Listener')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local G = OldKraken.GroupFinder
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        local now = GetServerTime()
+
+        -- Legitimate profile for Victim (owner=Victim, name=Victim)
+        S._applyIncomingFreeAgent('Victim', G._pack({
+            'Victim', 'Victim', 'PR', '60', '010', '0000011', '19:00', '23:00', 'progress', 'Legit', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit')
+
+        -- 1. Direct active STFA from sender=Attacker with owner=Attacker, name=Victim must be rejected
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'Victim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'Spoofed', '99', tostring(now + 10), '1'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit' and db.freeAgents['Victim'].owner == 'Victim',
+            'Direct active STFA with spoofed name must not overwrite Victim')
+
+        -- Also rejected when no existing profile exists (UnknownVictim)
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'UnknownVictim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'SpoofedNew', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['UnknownVictim'] == nil, 'Direct active STFA with mismatched owner/name must be rejected')
+
+        -- Relayed copy must not bypass owner/name alt-group check
+        S._applyIncomingFreeAgent('Relayer', G._pack({
+            'UnknownVictim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', 'RelayedSpoof', '1', tostring(now), '1'
+        }), true)
+        assert(db.freeAgents['UnknownVictim'] == nil, 'Relayed STFA with mismatched owner/name must be rejected')
+
+        -- 2. Direct delete from sender=Attacker with owner=Attacker, name=Victim must not delete Victim or create tombstone
+        S._applyIncomingFreeAgent('Attacker', G._pack({
+            'Victim', 'Attacker', 'WR', '60', '001', '1000000', '19:00', '23:00', 'casual', '', '99', tostring(now + 20), '0'
+        }), false)
+        assert(db.freeAgents['Victim'] ~= nil and db.freeAgents['Victim'].note == 'Legit', 'Spoofed delete must not remove Victim')
+        assert(db.freeAgentTombstones['Victim'] == nil, 'Spoofed delete must not create tombstone for Victim')
+
+        -- 3. Configure confirmed alt groups: { MainA, AltA } and { MainB, AltB }
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'MainA' or name == 'AltA' then
+                    return { main = 'MainA', members = { 'MainA', 'AltA' } }
+                end
+                if name == 'MainB' or name == 'AltB' then
+                    return { main = 'MainB', members = { 'MainB', 'AltB' } }
+                end
+                return nil
+            end
+        }
+
+        -- Different alt groups rejected even when sender == owner
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'MainB', 'MainA', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'CrossGroup', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['MainB'] == nil, 'Different alt groups must be rejected even if sender == owner')
+
+        -- Unknown alt group rejected even when sender == owner
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'Stranger', 'MainA', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'UnknownGroup', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['Stranger'] == nil, 'Unknown alt group must be rejected even if sender == owner')
+
+        -- Same confirmed alt group accepted when sender is MainA (or AltA)
+        S._applyIncomingFreeAgent('MainA', G._pack({
+            'AltA', 'MainA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'ValidAlt', '1', tostring(now), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] ~= nil and db.freeAgents['AltA'].note == 'ValidAlt' and db.freeAgents['AltA'].owner == 'MainA',
+            'Confirmed alt group direct STFA must be accepted')
+
+        -- 4. Tombstone ownership continuity: OwnerA deletes AltA -> tombstone owner=MainA, rev=2
+        S._applyIncomingFreeAgent('AltA', G._pack({
+            'AltA', 'MainA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '2', tostring(now + 5), '0'
+        }), false)
+        assert(db.freeAgents['AltA'] == nil)
+        assert(db.freeAgentTombstones['AltA'] ~= nil and db.freeAgentTombstones['AltA'].owner == 'MainA' and db.freeAgentTombstones['AltA'].rev == 2)
+
+        -- OwnerB cannot bypass OwnerA tombstone with higher revision (even if AltA were somehow claimed by OwnerB)
+        S._applyIncomingFreeAgent('MainB', G._pack({
+            'AltA', 'MainB', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Hijack', '99', tostring(now + 50), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] == nil, 'Different owner with higher rev must not bypass tombstone')
+        assert(db.freeAgentTombstones['AltA'] ~= nil and db.freeAgentTombstones['AltA'].owner == 'MainA')
+
+        -- Direct delete from another owner cannot overwrite OwnerA tombstone
+        S._applyIncomingFreeAgent('MainB', G._pack({
+            'AltA', 'MainB', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '99', tostring(now + 60), '0'
+        }), false)
+        assert(db.freeAgentTombstones['AltA'].rev == 2 and db.freeAgentTombstones['AltA'].owner == 'MainA',
+            'Different owner must not overwrite existing tombstone')
+
+        -- Confirmed same alt group with higher rev CAN supersede own tombstone
+        S._applyIncomingFreeAgent('AltA', G._pack({
+            'AltA', 'AltA', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Restored', '3', tostring(now + 70), '1'
+        }), false)
+        assert(db.freeAgents['AltA'] ~= nil and db.freeAgents['AltA'].note == 'Restored')
+        assert(db.freeAgentTombstones['AltA'] == nil)
+
+        -- 5. Legacy tombstone without owner: fail-closed, does not invent owner, cannot be superseded
+        db.freeAgentTombstones['LegacyVictim'] = { rev = 1, deletedAt = now }
+        S._applyIncomingFreeAgent('LegacyVictim', G._pack({
+            'LegacyVictim', 'LegacyVictim', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Revive', '50', tostring(now + 100), '1'
+        }), false)
+        assert(db.freeAgents['LegacyVictim'] == nil, 'Legacy tombstone without owner must fail-closed on active STFA')
+        assert(db.freeAgentTombstones['LegacyVictim'] ~= nil and db.freeAgentTombstones['LegacyVictim'].owner == nil and db.freeAgentTombstones['LegacyVictim'].rev == 1,
+            'Legacy tombstone must not invent owner or be superseded')
+
+        S._applyIncomingFreeAgent('LegacyVictim', G._pack({
+            'LegacyVictim', 'LegacyVictim', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', '', '51', tostring(now + 110), '0'
+        }), false)
+        assert(db.freeAgentTombstones['LegacyVictim'].owner == nil and db.freeAgentTombstones['LegacyVictim'].rev == 1,
+            'Legacy tombstone without owner must not be overwritten by delete')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -1382,4 +1499,5 @@ if __name__ == '__main__':
     test_free_agents_invite_security_idempotency_drop_and_throttle()
     test_free_agents_invite_30s_throttle_first_send_and_drop()
     test_free_agents_english_localization()
+    test_free_agents_direct_stfa_spoofing_and_tombstone_ownership()
     print('Guild Statics checks passed')

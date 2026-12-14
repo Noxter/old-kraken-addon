@@ -1803,11 +1803,18 @@ function Statics:IsSameAltGroup(a, b)
     return false
 end
 
+local function canSupersedeFreeAgentTombstone(tomb, owner)
+    if not tomb then return true end
+    if type(tomb.owner) ~= 'string' or tomb.owner == '' then return false end
+    return Statics:IsSameAltGroup(tomb.owner, owner)
+end
+
 function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
     if not ensureStorage() then return end
     if not isStaticIngressAllowed(sender) then return end
     local fa, isActive = decodeFreeAgent(payload)
     if not fa then return end
+    if not Statics:IsSameAltGroup(fa.owner, fa.name) then return end
     if isRelay then
         if not isActive then return end
         if type(sender) ~= 'string' or sender == '' or sender == fa.owner or sender == fa.name
@@ -1838,7 +1845,7 @@ function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
         fa.relayed = true
         storage.freeAgents[fa.name] = fa
     elseif isActive then
-        if tomb and fa.rev <= (tomb.rev or 0) then return end
+        if tomb and (not canSupersedeFreeAgentTombstone(tomb, fa.owner) or fa.rev <= (tomb.rev or 0)) then return end
         if existing and not existing.relayed then
             if existing.owner ~= fa.owner and not Statics:IsSameAltGroup(existing.owner, fa.owner) then return end
             if existing.rev > fa.rev or (existing.rev == fa.rev and (existing.updatedAt or 0) >= fa.updatedAt) then return end
@@ -1851,7 +1858,7 @@ function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
         storage.freeAgentTombstones[fa.name] = nil
         storage.freeAgents[fa.name] = fa
     else
-        if tomb and (tomb.rev or 0) >= fa.rev then return end
+        if tomb and (not canSupersedeFreeAgentTombstone(tomb, fa.owner) or (tomb.rev or 0) >= fa.rev) then return end
         if existing and not existing.relayed then
             if existing.owner ~= fa.owner and not Statics:IsSameAltGroup(existing.owner, fa.owner) then return end
             if existing.rev > fa.rev then return end
