@@ -1458,6 +1458,85 @@ def test_statics_rl_roster_polish():
         faNoteBox.text = 'Шукаю \nрейд'
         faNoteBox.scripts.OnTextChanged(faNoteBox)
         assert(faNoteBox:GetText() == 'Шукаю  рейд', 'Newlines must still be sanitized to spaces: got ' .. tostring(faNoteBox:GetText()))
+        local pubBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Опублікувати анкету')
+        assert(pubBtn and pubBtn.enabled == true, 'Publish button for new profile must be enabled')
+
+        -- Editing existing free-agent profile disables Save Changes until a field actually changes
+        OldKraken.GuildStatics.GetMyFreeAgents = function()
+            return {{
+                name = 'Noxter',
+                classFile = 'WARRIOR',
+                level = 60,
+                roles = { 'D' },
+                days = { 'Сб', 'Нд' },
+                timeStart = '19:00',
+                timeEnd = '23:00',
+                style = 'progress',
+                note = 'Початково',
+            }}
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        local saveBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Зберегти зміни')
+        assert(saveBtn, 'Expected Зберегти зміни button when editing existing profile')
+        assert(saveBtn.enabled == false, 'Save Changes must be disabled when no changes were made')
+        local editNoteBox = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'EditBox' end)
+        editNoteBox.text = 'Оновлено'
+        editNoteBox.scripts.OnTextChanged(editNoteBox)
+        assert(saveBtn.enabled == true, 'Save Changes must be enabled after note edit')
+        editNoteBox.text = 'Початково'
+        editNoteBox.scripts.OnTextChanged(editNoteBox)
+        assert(saveBtn.enabled == false, 'Save Changes must disable again when reverted to original')
+        local tankBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Танк')
+        assert(tankBtn, 'Expected role pill button Танк')
+        tankBtn.scripts.OnClick(tankBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when role is toggled')
+        tankBtn.scripts.OnClick(tankBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when role is toggled back')
+        OldKrakenStaticsFaAuthorDialog:Hide()
+
+        -- Free agent card comment tooltip only appears when noteLbl:IsTruncated() is true
+        OldKraken.GuildStatics.GetFreeAgents = function()
+            return {{
+                name = 'Noxter',
+                classFile = 'WARRIOR',
+                level = 60,
+                roles = { 'D' },
+                days = { 'Сб', 'Нд' },
+                timeStart = '19:00',
+                timeEnd = '23:00',
+                style = 'progress',
+                note = 'Короткий коментар',
+            }}
+        end
+        faTabBtn.scripts.OnClick(faTabBtn)
+        local faNoteLbl = walk(scrollChild, function(n) return n._kind == 'FontString' and n.text == 'Короткий коментар' end)
+        assert(faNoteLbl and faNoteLbl.parent, 'Expected free-agent note label inside noteBox')
+        local faCardNoteBox = faNoteLbl.parent
+        GameTooltip.shown = false
+        GameTooltip.AddLine = GameTooltip.AddLine or function() end
+        faNoteLbl.IsTruncated = function() return false end
+        faCardNoteBox.scripts.OnEnter(faCardNoteBox)
+        assert(not GameTooltip.shown, 'Tooltip must not show when free-agent note is not truncated')
+        faNoteLbl.IsTruncated = function() return true end
+        faCardNoteBox.scripts.OnEnter(faCardNoteBox)
+        assert(GameTooltip.shown and GameTooltip.text == 'Noxter', 'Tooltip must show when free-agent note is truncated')
+        faCardNoteBox.scripts.OnLeave(faCardNoteBox)
+
+        -- Free agent modal inherits UIHub scale when opened
+        OldKraken.UIHub = OldKraken.UIHub or {}
+        OldKraken.UIHub.frame = { GetScale = function() return 1.25 end }
+        local origCreateFrame = CreateFrame
+        CreateFrame = function(...)
+            local f = origCreateFrame(...)
+            function f:SetScale(v) self.scale = v end
+            return f
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        assert(OldKrakenStaticsFaAuthorDialog.scale == 1.25,
+            'Expected OldKrakenStaticsFaAuthorDialog to inherit UIHub scale 1.25')
+        OldKrakenStaticsFaAuthorDialog:Hide()
+        OldKraken.UIHub.frame = nil
+        CreateFrame = origCreateFrame
     ''')
 
 

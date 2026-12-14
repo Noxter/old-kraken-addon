@@ -2146,6 +2146,16 @@ local function getMyOwnedStatics()
     return out
 end
 
+local function getHubScale()
+    local hub = OldKraken and OldKraken.UIHub
+    local f = hub and hub.frame
+    local s = f and type(f.GetScale) == 'function' and tonumber((f:GetScale()))
+    if s and s >= 0.75 and s <= 1.5 then return s end
+    local dbScale = OldKraken.DB and OldKraken.DB.settings and tonumber(OldKraken.DB.settings.uiScale)
+    if dbScale and dbScale >= 0.75 and dbScale <= 1.5 then return dbScale end
+    return 1
+end
+
 local function registerSpecialFrame(name)
     if type(UISpecialFrames) ~= 'table' or type(name) ~= 'string' or name == '' then return end
     for i = 1, #UISpecialFrames do
@@ -2173,6 +2183,7 @@ local function openInviteModal(fa, ownStatics)
     UIStyle.Window(dlg)
     dlg:SetFrameStrata('FULLSCREEN_DIALOG')
     dlg:SetFrameLevel(100)
+    if dlg.SetScale then dlg:SetScale(getHubScale()) end
     registerSpecialFrame('OldKrakenStaticsFaInviteDialog')
     inviteModal = dlg
 
@@ -2348,6 +2359,7 @@ local function openFreeAgentModal()
     UIStyle.Window(dlg)
     dlg:SetFrameStrata('FULLSCREEN_DIALOG')
     dlg:SetFrameLevel(100)
+    if dlg.SetScale then dlg:SetScale(getHubScale()) end
     registerSpecialFrame('OldKrakenStaticsFaAuthorDialog')
     faAuthorModal = dlg
 
@@ -2370,6 +2382,32 @@ local function openFreeAgentModal()
     chLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -68)
     chLbl:SetText(T('Персонаж:'))
 
+    local saveBtn = nil
+    local function sameSet(a, b)
+        local listA, listB = a or {}, b or {}
+        if #listA ~= #listB then return false end
+        local seen = {}
+        for _, v in ipairs(listA) do seen[v] = true end
+        for _, v in ipairs(listB) do
+            if not seen[v] then return false end
+        end
+        return true
+    end
+    local function hasDraftChanges()
+        if not existing then return true end
+        if draft.name ~= existing.name then return true end
+        if draft.timeStart ~= (existing.timeStart or '19:00') then return true end
+        if draft.timeEnd ~= (existing.timeEnd or '23:00') then return true end
+        if draft.style ~= (existing.style or 'progress') then return true end
+        if (draft.note or '') ~= (existing.note or '') then return true end
+        if not sameSet(draft.roles, existing.roles or { 'D' }) then return true end
+        if not sameSet(draft.days, existing.days or { 'Сб', 'Нд' }) then return true end
+        return false
+    end
+    local function syncSaveBtn()
+        if saveBtn then setBtnEnabled(saveBtn, hasDraftChanges()) end
+    end
+
     local chIdx = 1
     for i, ch in ipairs(chars) do
         if ch.name == draft.name then chIdx = i; break end
@@ -2390,6 +2428,7 @@ local function openFreeAgentModal()
         draft.classFile = ch.classFile
         draft.level = ch.level
         updateChText()
+        syncSaveBtn()
     end)
 
     -- Roles multi-select
@@ -2459,6 +2498,7 @@ local function openFreeAgentModal()
     local tStartMenu = buildFlatMenu(dlg, tStartBtn, 188, TIME_OPTIONS, function() return draft.timeStart end, function(val)
         draft.timeStart = val
         tStartLbl:SetText(val)
+        syncSaveBtn()
     end, 3, modalMenus)
     if tStartMenu.SetFrameStrata then tStartMenu:SetFrameStrata('FULLSCREEN_DIALOG') end
     if tStartMenu.SetFrameLevel then tStartMenu:SetFrameLevel(120) end
@@ -2483,6 +2523,7 @@ local function openFreeAgentModal()
     local tEndMenu = buildFlatMenu(dlg, tEndBtn, 188, TIME_OPTIONS, function() return draft.timeEnd end, function(val)
         draft.timeEnd = val
         tEndLbl:SetText(val)
+        syncSaveBtn()
     end, 3, modalMenus)
     if tEndMenu.SetFrameStrata then tEndMenu:SetFrameStrata('FULLSCREEN_DIALOG') end
     if tEndMenu.SetFrameLevel then tEndMenu:SetFrameLevel(120) end
@@ -2509,6 +2550,7 @@ local function openFreeAgentModal()
         for rKey, rb in pairs(roleBtns) do stylePillButton(rb, hasVal(draft.roles, rKey)) end
         for dName, db in pairs(dayBtns) do stylePillButton(db, hasVal(draft.days, dName)) end
         for val, sb in pairs(styleBtns) do stylePillButton(sb, draft.style == val) end
+        syncSaveBtn()
     end
     for rKey, rb in pairs(roleBtns) do
         rb:SetScript('OnClick', function() toggleVal(draft.roles, rKey); syncPills() end)
@@ -2556,6 +2598,7 @@ local function openFreeAgentModal()
         end
         draft.note = clean
         noteCounter:SetText(string.format('%d / 150 B', #clean))
+        syncSaveBtn()
     end)
     notePanel:SetScript('OnMouseDown', function() noteBox:SetFocus() end)
 
@@ -2563,10 +2606,11 @@ local function openFreeAgentModal()
     errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -322)
     errLbl:SetText('')
 
-    local saveBtn = makeButton(dlg, 'primary', { rounded = true })
+    saveBtn = makeButton(dlg, 'primary', { rounded = true })
     saveBtn:SetSize(176, 28)
     saveBtn:SetPoint('BOTTOMLEFT', dlg, 'BOTTOMLEFT', 16, 16)
     saveBtn:SetText(existing and T('Зберегти зміни') or T('Опублікувати анкету'))
+    syncSaveBtn()
     saveBtn:SetScript('OnClick', function()
         local ok, reason = Statics:PublishFreeAgent(draft)
         if ok then
@@ -2809,6 +2853,7 @@ local function renderFreeAgents()
         elseif GameTooltip then
             noteBox:EnableMouse(true)
             noteBox:SetScript('OnEnter', function(self)
+                if not (noteLbl.IsTruncated and noteLbl:IsTruncated()) then return end
                 GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                 GameTooltip:SetText(fa.name or '')
                 GameTooltip:AddLine(fa.note, 1, 1, 1, true)
