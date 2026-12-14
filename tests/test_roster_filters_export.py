@@ -42,6 +42,12 @@ def test_extended_search_and_filters():
         local frame = OldKrakenRosterFrame
         assert(frame ~= nil and frame.rankDropdown ~= nil)
         assert(frame.minLevelBox ~= nil and frame.maxLevelBox ~= nil and frame.exportButton ~= nil)
+        assert(frame.filtersCatcher ~= nil, 'outside-click catcher must be exposed for regression checks')
+        assert(frame.filtersCatcher.parent == (UIParent or frame), 'outside-click catcher must cover UIParent, not only the roster')
+        frame.filtersPopover:Show()
+        assert(frame.filtersCatcher.shown, 'showing the popover must show the outside-click catcher')
+        frame.filtersCatcher.scripts.OnClick(frame.filtersCatcher)
+        assert(not frame.filtersPopover.shown and not frame.filtersCatcher.shown, 'outside click must close the popover')
 
         local function visibleNames()
             local tsv = R:BuildExportTSV()
@@ -132,6 +138,28 @@ def test_tsv_export_and_officer_note_gate():
         local tsvOff = R:BuildExportTSV()
         assert(string.find(tsvOff, 'Officer note', 1, true) ~= nil, 'officer note header must appear with permission')
         assert(string.find(tsvOff, 'Офіцер 1', 1, true) ~= nil, 'officer note value must appear with permission')
+
+        -- Spreadsheet formula-like values must be exported as text.
+        local savedAlts = OldKraken.GuildRosterAlts
+        OldKraken.GuildRosterAlts = nil
+        local formulaTsv = R:BuildExportTSV({
+            {
+                name = '=HYPERLINK("https://example.invalid","click")',
+                rank = '+SUM(1,1)',
+                level = 60,
+                classFile = 'MAGE',
+                zone = ' @SUM(1,1)',
+                publicNote = '-1+1',
+                officerNote = '=2+2',
+                isOnline = true,
+            },
+        })
+        OldKraken.GuildRosterAlts = savedAlts
+        assert(string.find(formulaTsv, "'=HYPERLINK", 1, true) ~= nil, 'formula-like names must be forced to text')
+        assert(string.find(formulaTsv, "\t'+SUM", 1, true) ~= nil, 'formula-like ranks must be forced to text')
+        assert(string.find(formulaTsv, "\t' @SUM", 1, true) ~= nil, 'formula-like values after whitespace must be forced to text')
+        assert(string.find(formulaTsv, "\t'-1+1", 1, true) ~= nil, 'formula-like public notes must be forced to text')
+        assert(string.find(formulaTsv, "\t'=2+2", 1, true) ~= nil, 'formula-like officer notes must be forced to text')
 
         -- Export button opens copy dialog with TSV
         frame.exportButton.scripts.OnClick(frame.exportButton)
