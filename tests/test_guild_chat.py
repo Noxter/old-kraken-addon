@@ -1030,6 +1030,9 @@ chat:RecordMessage('Moon тут?', 'Veles-Forever', 'Player-2', mentionBaseTime 
 chat:RecordMessage('Привіт, Noxter Sun!', 'Veles-Forever', 'Player-2', mentionBaseTime + 16)
 chat:RecordMessage('Noxter Sun і Noxter, го!', 'Veles-Forever', 'Player-2', mentionBaseTime + 17)
 chat:RecordMessage('Я сам собі Noxter пишу', 'Noxter Moon-Forever', 'Player-1', mentionBaseTime + 18)
+local embeddedMentionLink = '|cffa335ee|Hitem:12345|h[Noxter Blade]|h|r'
+local embeddedMentionTexture = '|TInterface\\\\Icons\\\\INV_Misc_QuestionMark:16|t'
+chat:RecordMessage('До ' .. embeddedMentionLink .. ' після Noxter ' .. embeddedMentionTexture, 'Veles-Forever', 'Player-2', mentionBaseTime + 19)
 
 chat:MarkDirty()
 local function lastMessages(n)
@@ -1039,7 +1042,7 @@ local function lastMessages(n)
     end
     return out
 end
-local m = lastMessages(9)
+local m = lastMessages(10)
 assert(string.find(m[1], '|cffffd966Привіт, |cff5ef2e4noxter|r|cffffd966!|r', 1, true) ~= nil, 'first-name mention must be highlighted case-insensitively')
 assert(string.find(m[2], '|cffffd966Гайда, |cff5ef2e4Noxter Moon|r|cffffd966 у данж|r', 1, true) ~= nil, 'full-name mention must be highlighted')
 assert(string.find(m[3], '|cffffd966Лінк |cffa335ee|Hitem:12345|h[Меч]|h|r|cffffd966 для |cff5ef2e4Noxter|r|cffffd966|r', 1, true) ~= nil, 'item link color must be preserved and highlight restored after |r')
@@ -1049,6 +1052,10 @@ assert(string.find(m[6], '|cffffd966', 1, true) == nil, 'second name Moon alone 
 assert(string.find(m[7], '|cffffd966', 1, true) == nil, 'mention of another guild member Noxter Sun must not highlight for Noxter Moon')
 assert(string.find(m[8], '|cffffd966Noxter Sun і |cff5ef2e4Noxter|r|cffffd966, го!|r', 1, true) ~= nil, 'message mentioning both Noxter Sun and standalone Noxter must highlight only Noxter')
 assert(string.find(m[9], '|cffffd966', 1, true) == nil, 'own message must not highlight')
+assert(string.find(m[10], embeddedMentionLink, 1, true) ~= nil, 'WoW item link after plain text must remain byte-for-byte unchanged')
+assert(string.find(m[10], '|cffffd966 після |cff5ef2e4Noxter|r|cffffd966 ', 1, true) ~= nil, 'mention after a link must still be highlighted')
+assert(string.find(m[10], embeddedMentionTexture, 1, true) ~= nil, 'texture escape after plain text must remain unchanged')
+assert(string.find(m[10], '|cff5ef2e4Noxter Blade', 1, true) == nil, 'mention text inside item-link display name must not be highlighted')
 
 -- Raw stored message must remain untouched (local-only highlight)
 local rawEntries = chat:GetEntries()
