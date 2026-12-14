@@ -1833,6 +1833,37 @@ function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
     if isRelay then
         pendingFaRelays[fa.name] = nil
         if tomb then return end
+
+        -- A relayed copy of our own profile can restore authoritative ownership
+        -- after SavedVariables loss or when logging in from another machine.
+        if isOwnFreeAgent(fa) then
+            if existing and not existing.relayed then return end
+            if existing then
+                if not isOwnFreeAgent(existing)
+                    or not Statics:IsSameAltGroup(existing.owner, fa.owner) then
+                    return
+                end
+                -- Keep whichever copy has the newer revision/timestamp, but
+                -- promote the locally retained copy even when the relay is equal
+                -- or older: the current character/alt group confirms ownership.
+                if fa.rev > (existing.rev or 0)
+                    or (fa.rev == (existing.rev or 0)
+                        and (fa.updatedAt or 0) > (existing.updatedAt or 0)) then
+                    storage.freeAgents[fa.name] = fa
+                else
+                    fa = existing
+                end
+            else
+                local cnt = 0
+                for _ in pairs(storage.freeAgents) do cnt = cnt + 1 end
+                if cnt >= MAX_FREE_AGENTS then return end
+                storage.freeAgents[fa.name] = fa
+            end
+            fa.relayed = nil
+            fireChanged()
+            return
+        end
+
         if existing then
             if not existing.relayed then return end
             if existing.owner ~= fa.owner or fa.rev < existing.rev then return end
