@@ -3,7 +3,7 @@
 Інструкції для AI-агентів (OpenCode, Codex, Copilot, Antigravity, Gemini CLI, Claude Code) у цьому репозиторії.
 Файл **не дублює** `README.md` і `TESTING.md` — він фіксує те, що агент мусить знати, щоб не ламати аддон і не вигадувати API.
 
-> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.16-alpha.1`, схема SavedVariables — `v6`, у TOC завантажуються 27 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
+> **Цей файл описує актуальну гілку `alpha`: версія в `OldKraken.toc` — `0.5.16-alpha.1`, схема SavedVariables — `v6`, у TOC завантажуються 28 Lua-файлів.** Не припускай, що `main` має той самий стан: перевіряй її окремо.
 >
 > **Посилання тут — на імена функцій, констант і розділів, а не на номери рядків.** Гілка `alpha` рухається швидко, тож номери рядків застарівають. Шукай за символом: `grep -rn "ReceiveGroup" --include="*.lua" .`
 
@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-27 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
+28 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
 
 ---
 
