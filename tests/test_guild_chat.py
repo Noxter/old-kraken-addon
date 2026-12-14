@@ -6,6 +6,7 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 
 lua.execute('''
 OldKraken = { version = "0.5.10-alpha.1", Translate = function(s) return s end }
+UISpecialFrames = {}
 local listeners = {}
 function OldKraken:On(ev, fn)
     listeners[ev] = listeners[ev] or {}
@@ -282,6 +283,12 @@ copyBtn._scripts.OnClick(copyBtn)
 local copyDlg = OldKrakenGuildChatCopyDialog
 local copyScroll = OldKrakenGuildChatCopyScroll
 assert(copyDlg ~= nil and copyDlg.edit ~= nil, 'copy dialog and editBox must exist')
+copyBtn._scripts.OnClick(copyBtn)
+local copySpecialCount = 0
+for _, n in ipairs(UISpecialFrames or {}) do
+    if n == 'OldKrakenGuildChatCopyDialog' then copySpecialCount = copySpecialCount + 1 end
+end
+assert(copySpecialCount == 1, 'OldKrakenGuildChatCopyDialog must be registered once in UISpecialFrames')
 assert(copyDlg.edit.height >= 1901 * 15, 'copy EditBox height must expand for 1901+ messages')
 assert(copyScroll._scrollRectUpdates >= 1, 'ScrollFrame UpdateScrollChildRect must be called')
 

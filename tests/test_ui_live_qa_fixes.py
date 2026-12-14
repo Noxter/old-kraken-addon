@@ -1492,21 +1492,80 @@ def test_statics_rl_roster_polish():
         assert(saveBtn.enabled == true, 'Save Changes must enable when role is toggled')
         tankBtn.scripts.OnClick(tankBtn)
         assert(saveBtn.enabled == false, 'Save Changes must disable when role is toggled back')
+
+        local dayBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Пн')
+        assert(dayBtn, 'Expected day pill button Пн')
+        dayBtn.scripts.OnClick(dayBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when day is toggled')
+        dayBtn.scripts.OnClick(dayBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when day is toggled back')
+
+        local styleBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Казуал')
+        assert(styleBtn, 'Expected style pill button Казуал')
+        styleBtn.scripts.OnClick(styleBtn)
+        assert(saveBtn.enabled == true, 'Save Changes must enable when style changes')
+        local progBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Прогрес')
+        assert(progBtn, 'Expected style pill button Прогрес')
+        progBtn.scripts.OnClick(progBtn)
+        assert(saveBtn.enabled == false, 'Save Changes must disable when style reverts')
+
+        local chBtn = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Noxter (60 WARRIOR)')
+        assert(chBtn, 'Expected character picker button')
+        local prevGetOwnChars = OldKraken.GuildRosterAlts and OldKraken.GuildRosterAlts.GetOwnCharacters
+        OldKraken.GuildRosterAlts = OldKraken.GuildRosterAlts or {}
+        OldKraken.GuildRosterAlts.GetOwnCharacters = function()
+            return {
+                { name = 'Noxter', level = 60, classFile = 'WARRIOR', isMain = true },
+                { name = 'AltNoxter', level = 60, classFile = 'MAGE', isMain = false },
+            }
+        end
+        myFaBtn.scripts.OnClick(myFaBtn)
+        local saveBtn2 = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Зберегти зміни')
+        local chBtn2 = findButtonByText(OldKrakenStaticsFaAuthorDialog, 'Noxter (60 WARRIOR)')
+        assert(saveBtn2 and chBtn2 and saveBtn2.enabled == false)
+        chBtn2.scripts.OnClick(chBtn2)
+        assert(saveBtn2.enabled == true, 'Save Changes must enable when character changes')
+        chBtn2.scripts.OnClick(chBtn2)
+        assert(saveBtn2.enabled == false, 'Save Changes must disable when character reverts')
+
+        local time20Lbl = walk(OldKrakenStaticsFaAuthorDialog, function(n) return n._kind == 'FontString' and n.text == '20:00' end)
+        local time20Btn = time20Lbl and time20Lbl.parent
+        local time19Lbl = time20Btn and walk(time20Btn.parent, function(n) return n._kind == 'FontString' and n.text == '19:00' end)
+        local time19Btn = time19Lbl and time19Lbl.parent
+        assert(time20Btn and time19Btn, 'Expected time menu option buttons')
+        time20Btn.scripts.OnClick(time20Btn)
+        assert(saveBtn2.enabled == true, 'Save Changes must enable when start time changes')
+        time19Btn.scripts.OnClick(time19Btn)
+        assert(saveBtn2.enabled == false, 'Save Changes must disable when start time reverts')
+        OldKraken.GuildRosterAlts.GetOwnCharacters = prevGetOwnChars
         OldKrakenStaticsFaAuthorDialog:Hide()
 
         -- Free agent card comment tooltip only appears when noteLbl:IsTruncated() is true
         OldKraken.GuildStatics.GetFreeAgents = function()
-            return {{
-                name = 'Noxter',
-                classFile = 'WARRIOR',
-                level = 60,
-                roles = { 'D' },
-                days = { 'Сб', 'Нд' },
-                timeStart = '19:00',
-                timeEnd = '23:00',
-                style = 'progress',
-                note = 'Короткий коментар',
-            }}
+            return {
+                {
+                    name = 'Noxter',
+                    classFile = 'WARRIOR',
+                    level = 60,
+                    roles = { 'D' },
+                    days = { 'Сб', 'Нд' },
+                    timeStart = '19:00',
+                    timeEnd = '23:00',
+                    style = 'progress',
+                    note = 'Короткий коментар',
+                },
+                {
+                    name = 'OtherPlayer',
+                    classFile = 'PRIEST',
+                    level = 60,
+                    roles = { 'H' },
+                    days = { 'Сб', 'Нд' },
+                    timeStart = '19:00',
+                    timeEnd = '23:00',
+                    style = 'progress',
+                    note = 'Інший гравець',
+                },
+            }
         end
         faTabBtn.scripts.OnClick(faTabBtn)
         local faNoteLbl = walk(scrollChild, function(n) return n._kind == 'FontString' and n.text == 'Короткий коментар' end)
@@ -1535,6 +1594,23 @@ def test_statics_rl_roster_polish():
         assert(OldKrakenStaticsFaAuthorDialog.scale == 1.25,
             'Expected OldKrakenStaticsFaAuthorDialog to inherit UIHub scale 1.25')
         OldKrakenStaticsFaAuthorDialog:Hide()
+
+        OldKraken.GuildStatics.GetRosterCounts = OldKraken.GuildStatics.GetRosterCounts or function() return 2, 0, 20 end
+        OldKraken.GuildStatics.GetSentFreeAgentInvite = OldKraken.GuildStatics.GetSentFreeAgentInvite or function() return nil end
+        local invBtn = findButtonByText(scrollChild, 'Запросити в статик')
+        assert(invBtn, 'Expected Запросити в статик button on free-agent card')
+        invBtn.scripts.OnClick(invBtn)
+        assert(OldKrakenStaticsFaInviteDialog, 'Expected OldKrakenStaticsFaInviteDialog')
+        assert(OldKrakenStaticsFaInviteDialog.scale == 1.25,
+            'Expected OldKrakenStaticsFaInviteDialog to inherit UIHub scale 1.25')
+        invBtn.scripts.OnClick(invBtn)
+        local invSpecialCount = 0
+        for _, n in ipairs(UISpecialFrames or {}) do
+            if n == 'OldKrakenStaticsFaInviteDialog' then invSpecialCount = invSpecialCount + 1 end
+        end
+        assert(invSpecialCount == 1, 'OldKrakenStaticsFaInviteDialog must be registered once in UISpecialFrames')
+        OldKrakenStaticsFaInviteDialog:Hide()
+
         OldKraken.UIHub.frame = nil
         CreateFrame = origCreateFrame
     ''')
