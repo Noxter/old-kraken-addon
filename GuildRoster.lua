@@ -1720,15 +1720,16 @@ local function renderMassRankPanel(scrollOnly)
         end
     end
 
-    local countersSuffix = ''
+    local countersLine = ''
     if snapshot or massRankState.sentCommands > 0 or massRankState.confirmedSteps > 0 or massRankState.unknownCount > 0 then
-        countersSuffix = ' · ' .. string.format(
+        countersLine = string.format(
             T('Підтверджено: %d · Відправлено: %d · Невідомо: %d'),
             massRankState.confirmedSteps,
             massRankState.sentCommands,
             massRankState.unknownCount
         )
     end
+    massRankPanel.macroText:SetText(countersLine)
 
     local function setExecButtonState(isDanger, enabled, alphaVal)
         local btn = massRankPanel.executeButton
@@ -1750,24 +1751,22 @@ local function renderMassRankPanel(scrollOnly)
     end
 
     if massRankState.phase == 'stopped' then
-        massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or '') .. countersSuffix)
+        massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or ''))
         massRankPanel.summaryText:SetTextColor(danger[1], danger[2], danger[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
-        massRankPanel.macroText:SetText('—')
         setExecButtonState(true, false, 0.75)
         massRankPanel.executeButton:SetText(T('Зупинено'))
         massRankPanel.stopButton:Hide()
     elseif massRankState.phase == 'waiting' then
-        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber) .. countersSuffix)
+        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber))
         massRankPanel.summaryText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
         setExecButtonState(false, false, 0.55)
         massRankPanel.executeButton:SetText(T('Очікування...'))
         massRankPanel.stopButton:Show()
     elseif massRankState.phase == 'completed' or (#wave == 0 and massRankState.completedWaves > 0) then
-        massRankPanel.summaryText:SetText(string.format(T('Завершено за %d хвиль(і). Усі кроки підтверджено.'), massRankState.completedWaves) .. countersSuffix)
+        massRankPanel.summaryText:SetText(string.format(T('Завершено за %d хвиль(і). Усі кроки підтверджено.'), massRankState.completedWaves))
         massRankPanel.summaryText:SetTextColor(success[1], success[2], success[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
-        massRankPanel.macroText:SetText('—')
         setExecButtonState(false, false, 0.45)
         massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
@@ -1775,12 +1774,11 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.summaryText:SetText(T('Оберіть кандидатів (або відфільтруйте й натисніть «Обрати видимих»).'))
         massRankPanel.summaryText:SetTextColor(muted[1], muted[2], muted[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
-        massRankPanel.macroText:SetText('—')
         setExecButtonState(false, false, 0.45)
         massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
     else
-        local summaryLine = string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave) .. countersSuffix
+        local summaryLine = string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave)
         if massRankState.lastNotice then
             summaryLine = massRankState.lastNotice .. ' | ' .. summaryLine
             massRankPanel.summaryText:SetTextColor(warning[1], warning[2], warning[3])
@@ -1789,7 +1787,6 @@ local function renderMassRankPanel(scrollOnly)
         end
         massRankPanel.summaryText:SetText(summaryLine)
         massRankPanel.bytesText:SetText(string.format(T('Макрос: %d / %d B'), bytes, MAX_SECURE_MACRO_BYTES))
-        massRankPanel.macroText:SetText(string.gsub(macroText, '\n', ' | '))
         setExecButtonState(false, true, 1)
         massRankPanel.executeButton:SetText(string.format(T('Застосувати (%d ос.)'), #wave))
         massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0 or snapshot ~= nil)

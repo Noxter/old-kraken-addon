@@ -204,7 +204,7 @@ def test_3_multi_step_confirmation_and_counters():
         OldKraken.GuildRoster:Load()
         assert(rosterMembers[5][3] == 5, 'step 2 confirmed: rank 6 -> 5')
         assert(not p.executeButton.enabled, 'completed operation disables execute button')
-        assert(p.summaryText.text:find('Підтверджено: 2 · Відправлено: 2 · Невідомо: 0', 1, true),
+        assert(p.macroText.text:find('Підтверджено: 2 · Відправлено: 2 · Невідомо: 0', 1, true),
             'expected accurate counters in summary: ' .. tostring(p.summaryText.text))
     ''')
 
@@ -234,7 +234,7 @@ def test_4_and_5_partial_confirmation_timeout_unknown_and_no_auto_retry():
             runNextTimer()
         end
         assert(not p.executeButton.enabled, 'partial timeout must stop operation')
-        assert(p.summaryText.text:find('Підтверджено: 1 · Відправлено: 2 · Невідомо: 1', 1, true),
+        assert(p.macroText.text:find('Підтверджено: 1 · Відправлено: 2 · Невідомо: 1', 1, true),
             'unknown must NOT count as confirmed: ' .. tostring(p.summaryText.text))
         assert(#macroExecutions == 1, 'must never auto-retry ambiguous command')
 
@@ -260,7 +260,7 @@ def test_4_and_5_partial_confirmation_timeout_unknown_and_no_auto_retry():
         while #timers > 0 do
             runNextTimer()
         end
-        assert(p.summaryText.text:find('Підтверджено: 0 · Відправлено: 2 · Невідомо: 2', 1, true),
+        assert(p.macroText.text:find('Підтверджено: 0 · Відправлено: 2 · Невідомо: 2', 1, true),
             'full timeout counters mismatch: ' .. tostring(p.summaryText.text))
         assert(#macroExecutions == 2, 'must never auto-retry after full timeout')
     ''')
@@ -364,7 +364,7 @@ def test_8_combat_lockdown_refusal_preserves_confirmed_state():
         assert(p.executeButton:GetAttribute('type') == nil)
         assert(p.executeButton:GetAttribute('macrotext') == nil)
         assert(p.summaryText.text:find('Неможливо змінювати ранги під час бою', 1, true))
-        assert(p.summaryText.text:find('Підтверджено: 1', 1, true), 'confirmed wave 1 must be preserved')
+        assert(p.macroText.text:find('Підтверджено: 1', 1, true), 'confirmed wave 1 must be preserved')
 
         -- Leave combat and finish Wave 2
         inCombatLockdown = false
@@ -404,7 +404,7 @@ def test_9_hide_panel_and_tab_switch_neutralize_stale_callbacks_and_preserve_his
 
         -- User reopens tab, resets, and starts a brand new operation
         OldKrakenRosterFrame.massRankSubTab.scripts.OnClick(OldKrakenRosterFrame.massRankSubTab)
-        assert(p.summaryText.text:find('Підтверджено: 1', 1, true), 'confirmed history must be preserved on reopen')
+        assert(p.macroText.text:find('Підтверджено: 1', 1, true), 'confirmed history must be preserved on reopen')
         for _, child in ipairs(frames) do
             if child.parent == p and child.text == 'Скинути' then child.scripts.OnClick(child) end
         end
