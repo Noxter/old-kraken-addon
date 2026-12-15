@@ -2204,8 +2204,9 @@ local function createMassRankPanel(hostFrame)
 
     local summaryText = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
     summaryText:SetPoint('TOPLEFT', p, 'TOPLEFT', 14, -504)
-    summaryText:SetWidth(680)
+    summaryText:SetWidth(710)
     summaryText:SetJustifyH('LEFT')
+    if summaryText.SetWordWrap then summaryText:SetWordWrap(false) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(summaryText, 12, true) end
     p.summaryText = summaryText
 
@@ -2238,7 +2239,7 @@ local function createMassRankPanel(hostFrame)
                 end
             end
         end
-        stopMassRankWithReason(T('операцію зупинено користувачем. Натисніть «Скинути», щоб почати знову.'))
+        stopMassRankWithReason(T('операцію зупинено. Натисніть «Скинути».'))
         renderMassRankPanel()
     end)
     stopBtn:Hide()
