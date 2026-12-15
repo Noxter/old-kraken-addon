@@ -1702,12 +1702,17 @@ local function renderMassRankPanel(scrollOnly)
             elseif st == 'error' then
                 row.statusText:SetText(T('[X] Зупинено'))
                 row.statusText:SetTextColor(danger[1], danger[2], danger[3])
-            elseif inWave[m.name] then
+            elseif massRankState.phase ~= 'stopped' and inWave[m.name] then
                 row.statusText:SetText(string.format(T('У хвилі #%d'), massRankState.waveNumber))
                 row.statusText:SetTextColor(selEdge[1], selEdge[2], selEdge[3])
             elseif checked then
-                row.statusText:SetText(T('В черзі'))
-                row.statusText:SetTextColor(0.93, 0.94, 0.96)
+                if massRankState.phase == 'stopped' then
+                    row.statusText:SetText(T('Зупинено'))
+                    row.statusText:SetTextColor(muted[1], muted[2], muted[3])
+                else
+                    row.statusText:SetText(T('В черзі'))
+                    row.statusText:SetTextColor(0.93, 0.94, 0.96)
+                end
             else
                 row.statusText:SetText('')
             end
@@ -2070,7 +2075,7 @@ local function createMassRankPanel(hostFrame)
     local waveDD = CreateFrame('Frame', 'OldKrakenMassRankWaveDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(waveDD, {rounded = true})
     waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 378, -42)
-    UIDropDownMenu_SetWidth(waveDD, 135)
+    UIDropDownMenu_SetWidth(waveDD, 150)
     UIDropDownMenu_JustifyText(waveDD, 'LEFT')
     UIDropDownMenu_Initialize(waveDD, function(_, level)
         if level ~= 1 then return end
@@ -2233,7 +2238,7 @@ local function createMassRankPanel(hostFrame)
                 end
             end
         end
-        stopMassRankWithReason(T('зупинено користувачем.'))
+        stopMassRankWithReason(T('операцію зупинено користувачем. Натисніть «Скинути», щоб почати знову.'))
         renderMassRankPanel()
     end)
     stopBtn:Hide()
