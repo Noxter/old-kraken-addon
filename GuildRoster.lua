@@ -1918,7 +1918,7 @@ local function createMassRankPanel(hostFrame)
     local fromDD = CreateFrame('Frame', 'OldKrakenMassRankFromDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(fromDD, {rounded = true})
     fromDD:SetPoint('TOPLEFT', p, 'TOPLEFT', -4, -6)
-    UIDropDownMenu_SetWidth(fromDD, 150)
+    UIDropDownMenu_SetWidth(fromDD, 144)
     UIDropDownMenu_JustifyText(fromDD, 'LEFT')
     UIDropDownMenu_Initialize(fromDD, function(_, level)
         if level ~= 1 then return end
@@ -1945,7 +1945,7 @@ local function createMassRankPanel(hostFrame)
     p.fromDropdown = fromDD
 
     local rankArrow = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    rankArrow:SetPoint('TOPLEFT', p, 'TOPLEFT', 169, -15)
+    rankArrow:SetPoint('TOPLEFT', p, 'TOPLEFT', 177, -15)
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rankArrow, 12, true) end
     local arrowCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
     rankArrow:SetTextColor(arrowCol[1], arrowCol[2], arrowCol[3])
@@ -1953,8 +1953,8 @@ local function createMassRankPanel(hostFrame)
 
     local targetDD = CreateFrame('Frame', 'OldKrakenMassRankTargetDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(targetDD, {rounded = true})
-    targetDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 184, -6)
-    UIDropDownMenu_SetWidth(targetDD, 150)
+    targetDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 180, -6)
+    UIDropDownMenu_SetWidth(targetDD, 144)
     UIDropDownMenu_JustifyText(targetDD, 'LEFT')
     UIDropDownMenu_Initialize(targetDD, function(_, level)
         if level ~= 1 or massRankState.snapshot ~= nil then return end
@@ -2074,8 +2074,8 @@ local function createMassRankPanel(hostFrame)
 
     local waveDD = CreateFrame('Frame', 'OldKrakenMassRankWaveDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(waveDD, {rounded = true})
-    waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 378, -42)
-    UIDropDownMenu_SetWidth(waveDD, 150)
+    waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 373, -42)
+    UIDropDownMenu_SetWidth(waveDD, 115)
     UIDropDownMenu_JustifyText(waveDD, 'LEFT')
     UIDropDownMenu_Initialize(waveDD, function(_, level)
         if level ~= 1 then return end
