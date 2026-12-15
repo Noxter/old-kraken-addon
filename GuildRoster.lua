@@ -2705,12 +2705,25 @@ local function UpdateFilterButtonLabels()
     if rosterFrame.sortDropdown then
         UIDropDownMenu_SetText(rosterFrame.sortDropdown, SortModeLabel())
     end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    local normalText = colors.text or {0.93, 0.94, 0.96}
+    local mutedText = colors.mutedText or {0.63, 0.67, 0.73}
+    local extActive = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
     if rosterFrame.filtersButton then
-        local active = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
         local lbl = type(rosterFrame.filtersButton.GetFontString) == 'function' and rosterFrame.filtersButton:GetFontString()
-        local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
         if lbl and type(lbl.SetTextColor) == 'function' then
-            local c = active and (colors.brandGold or {0.88, 0.69, 0.32}) or (colors.text or {0.93, 0.94, 0.96})
+            local c = extActive and gold or normalText
+            lbl:SetTextColor(c[1], c[2], c[3])
+        end
+    end
+    if rosterFrame.resetButton then
+        local anyFilter = extActive
+            or (settings and ((settings.search or '') ~= '' or settings.status ~= 'all' or settings.class ~= 'ALL'))
+            or addonFilter ~= 'all'
+        local lbl = type(rosterFrame.resetButton.GetFontString) == 'function' and rosterFrame.resetButton:GetFontString()
+        if lbl and type(lbl.SetTextColor) == 'function' then
+            local c = anyFilter and gold or mutedText
             lbl:SetTextColor(c[1], c[2], c[3])
         end
     end
@@ -2988,6 +3001,7 @@ local function CreateRosterWindow(parent)
         end
         local function showHistoryTab()
             if CloseMemberProfile then CloseMemberProfile() end
+            if frame.filtersPopover then frame.filtersPopover:Hide() end
             if frame.massRankPanel then frame.massRankPanel:Hide() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
@@ -3010,6 +3024,7 @@ local function CreateRosterWindow(parent)
             if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(false) end
             local function showMassRankTab()
                 if CloseMemberProfile then CloseMemberProfile() end
+                if frame.filtersPopover then frame.filtersPopover:Hide() end
                 if frame.historyPanel then frame.historyPanel:Hide() end
                 if not frame.massRankPanel then
                     frame.massRankPanel = createMassRankPanel(frame)
@@ -3176,11 +3191,11 @@ local function CreateRosterWindow(parent)
     local catcherParent = UIParent or frame
     local filtersCatcher = CreateFrame("Button", nil, catcherParent)
     filtersCatcher:SetAllPoints(catcherParent)
-    if type(filtersCatcher.SetFrameStrata) == "function" and type(frame.GetFrameStrata) == "function" then
-        filtersCatcher:SetFrameStrata(frame:GetFrameStrata())
+    if type(filtersCatcher.SetFrameStrata) == "function" then
+        filtersCatcher:SetFrameStrata("DIALOG")
     end
-    if type(filtersCatcher.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
-        filtersCatcher:SetFrameLevel((frame:GetFrameLevel() or 1) + 18)
+    if type(filtersCatcher.SetFrameLevel) == "function" then
+        filtersCatcher:SetFrameLevel(1)
     end
     if type(filtersCatcher.EnableMouse) == "function" then filtersCatcher:EnableMouse(true) end
     if type(filtersCatcher.RegisterForClicks) == "function" then
@@ -3189,11 +3204,14 @@ local function CreateRosterWindow(parent)
     filtersCatcher:Hide()
     frame.filtersCatcher = filtersCatcher
 
-    local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", frame)
+    local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", UIParent or frame)
     filtersPopover:SetSize(316, 190)
     filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
-    if type(filtersPopover.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
-        filtersPopover:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    if type(filtersPopover.SetFrameStrata) == "function" then
+        filtersPopover:SetFrameStrata("FULLSCREEN")
+    end
+    if type(filtersPopover.SetFrameLevel) == "function" then
+        filtersPopover:SetFrameLevel(10)
     end
     if type(filtersPopover.EnableMouse) == "function" then filtersPopover:EnableMouse(true) end
     local popColors = OldKraken.UIStyle.Colors or {}
@@ -3247,12 +3265,26 @@ local function CreateRosterWindow(parent)
     end
 
     filtersPopover:SetScript("OnShow", function()
+        if type(frame.GetEffectiveScale) == "function" and type(UIParent) == "table" and type(UIParent.GetEffectiveScale) == "function" and type(filtersPopover.SetScale) == "function" then
+            local uiScale = UIParent:GetEffectiveScale()
+            local frameScale = frame:GetEffectiveScale()
+            if type(uiScale) == "number" and uiScale > 0 and type(frameScale) == "number" and frameScale > 0 then
+                filtersPopover:SetScale(frameScale / uiScale)
+            end
+        end
+        filtersPopover:ClearAllPoints()
+        filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
+        if type(filtersCatcher.SetFrameStrata) == "function" then filtersCatcher:SetFrameStrata("DIALOG") end
+        if type(filtersCatcher.SetFrameLevel) == "function" then filtersCatcher:SetFrameLevel(1) end
+        if type(filtersPopover.SetFrameStrata) == "function" then filtersPopover:SetFrameStrata("FULLSCREEN") end
+        if type(filtersPopover.SetFrameLevel) == "function" then filtersPopover:SetFrameLevel(10) end
         filtersCatcher:Show()
         setPopoverSpecial(true)
     end)
     filtersPopover:SetScript("OnHide", function()
         filtersCatcher:Hide()
         setPopoverSpecial(false)
+        if type(CloseDropDownMenus) == "function" then CloseDropDownMenus() end
     end)
     filtersCatcher:SetScript("OnClick", function()
         filtersPopover:Hide()
@@ -3553,9 +3585,9 @@ local function CreateRosterWindow(parent)
     resetButton:SetSize(74, 34)
     resetButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 813, -59)
     resetButton:SetText(T("Скинути"))
-    local gold = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
+    local muted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
     local resetLabel = resetButton:GetFontString()
-    if resetLabel and gold then resetLabel:SetTextColor(gold[1], gold[2], gold[3]) end
+    if resetLabel and muted then resetLabel:SetTextColor(muted[1], muted[2], muted[3]) end
     resetButton:SetScript("OnClick", function()
         settings.search = ""
         settings.status = "all"
