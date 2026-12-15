@@ -234,8 +234,10 @@ def test_release_policy_configuration_and_effective_floor():
             assert(comm:CompareVersions('0.5.17-alpha.1', '0.5.17') == -1,
                 'A prerelease must remain below the stable floor')
 
-            -- Isolate the ordering assertion from any presence reply already queued during setup.
+            -- Isolate the ordering assertion from startup traffic and presence cooldown.
+            comm.queue = {}
             comm.lastPresenceReply = nil
+            comm.lastGatePublish = nil
             assert(comm:PublishCompatibilityGate(true) == true)
             local hereIndex, gateIndex
             for i, item in ipairs(comm.queue) do
