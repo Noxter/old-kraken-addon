@@ -58,9 +58,9 @@ local nextApplicationAttempt = {}
 local pendingFaRelays = {}
 local nextFaInviteAttempt = {}
 
-Statics.PROTOCOL_ENFORCEMENT_ENABLED = false
+Statics.PROTOCOL_ENFORCEMENT_ENABLED = true
 Statics.MIN_PROTOCOL_VERSION = nil
-Statics.USE_GLOBAL_GATE_FLOOR = false
+Statics.USE_GLOBAL_GATE_FLOOR = true
 
 local function nowTime()
     return type(GetServerTime) == 'function' and GetServerTime() or os.time()
