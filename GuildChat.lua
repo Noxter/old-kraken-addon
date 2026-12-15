@@ -76,15 +76,6 @@ local function stripWowFormatting(text)
     return clean
 end
 
-local function stripWowFormattingForMention(text)
-    if not isUsableString(text) then return '' end
-    local clean = string.gsub(text, '|H[^|]*|h.-|h', ' ')
-    clean = string.gsub(clean, '|c%x%x%x%x%x%x%x%x', '')
-    clean = string.gsub(clean, '|r', '')
-    clean = string.gsub(clean, '|T[^|]*|t', '')
-    return clean
-end
-
 local pendingItemIds = nil
 local itemRefreshPending = false
 
@@ -812,7 +803,7 @@ local function isMentionOfCurrentPlayer(entry)
     end
     local rawMsg = entry and entry.m or ''
     if not isUsableString(rawMsg) then return false end
-    local cleanMsg = utf8Lower(stripWowFormattingForMention(localizeLinks(rawMsg)))
+    local cleanMsg = utf8Lower(stripWowFormatting(localizeLinks(rawMsg)))
     if cleanMsg == '' then return false end
 
     local hasSurname = fullLower ~= firstLower

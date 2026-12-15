@@ -101,6 +101,17 @@ local function getRosterCounts(s)
     return mainCount, reserveCount, mainCount + reserveCount
 end
 
+local function reportStaticError(err)
+    if not OldKraken.PrintError then return end
+    if err == 'too_large' then
+        OldKraken:PrintError(T('Розмір даних статика перевищує ліміт мережевого пакета (2560 B).'))
+    elseif err == 'main_full' then
+        OldKraken:PrintError(T('Основний склад статика вже заповнений.'))
+    elseif err then
+        OldKraken:PrintError(T('Не вдалося виконати дію: ') .. tostring(err))
+    end
+end
+
 local function makeLabel(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
     if UIStyle.Font then UIStyle.Font(fs, size or 13, bold) end
@@ -1346,6 +1357,8 @@ local function renderAuthor()
             selectedStaticId = nil
             currentView = 'browse'
             refreshUI()
+        elseif err == 'too_large' or err == 'invalid_roster' then
+            reportStaticError(err)
         elseif OldKraken.PrintError then
             OldKraken:PrintError(T('Перевірте поля статика: ') .. tostring(err))
         end
@@ -1458,7 +1471,8 @@ local function renderAuthor()
                     accBtn:SetPoint('BOTTOMLEFT', aCard, 'BOTTOMLEFT', 10, 8)
                     accBtn:SetText(T('Прийняти'))
                     accBtn:SetScript('OnClick', function()
-                        Statics:DecideApplication(app.id, 'accepted')
+                        local ok, err = Statics:DecideApplication(app.id, 'accepted')
+                        if not ok then reportStaticError(err) end
                         refreshUI()
                     end)
 
@@ -1596,7 +1610,8 @@ local function renderAuthor()
                 end)
                 xBtn:SetScript('OnClick', function()
                     if editing then
-                        Statics:RemoveRosterMember(editing.id, m.name)
+                        local ok, err = Statics:RemoveRosterMember(editing.id, m.name)
+                        if not ok then reportStaticError(err) end
                         refreshUI()
                     else
                         local wasReserve = m.reserve == true
@@ -1648,8 +1663,11 @@ local function renderAuthor()
                 end
                 resBtn:SetScript('OnClick', function()
                     if editing then
-                        if Statics:SetRosterMemberReserve(editing.id, m.name, m.reserve ~= true) then
+                        local ok, err = Statics:SetRosterMemberReserve(editing.id, m.name, m.reserve ~= true)
+                        if ok then
                             refreshUI()
+                        else
+                            reportStaticError(err)
                         end
                     else
                         if m.reserve == true then
@@ -2228,6 +2246,9 @@ local function openInviteModal(fa, ownStatics)
 
     local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
     errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 14, -182)
+    errLbl:SetWidth(352)
+    if errLbl.SetJustifyH then errLbl:SetJustifyH('LEFT') end
+    if errLbl.SetWordWrap then errLbl:SetWordWrap(true) end
     errLbl:SetText('')
 
     local sendBtn = makeButton(dlg, 'primary', { rounded = true })
@@ -2257,19 +2278,11 @@ local function openInviteModal(fa, ownStatics)
 
         local alreadyIn = Statics:IsInRoster(s.id, fa.name)
         local sent = Statics:GetSentFreeAgentInvite(s.id, fa.name)
-        local maxRoster = Statics.MAX_ROSTER or 40
-        local rosterFull = #(s.roster or {}) >= maxRoster
-        if fa.relayed then
-            errLbl:SetText(T('Неперевірена релей-копія: запрошення недоступне до прямого оновлення.'))
-            setBtnEnabled(sendBtn, false)
-        elseif alreadyIn then
+        if alreadyIn then
             errLbl:SetText(T('Гравець уже є у складі цього статика.'))
             setBtnEnabled(sendBtn, false)
         elseif sent and (sent.status == 'pending' or sent.status == 'waiting') then
             errLbl:SetText(sent.status == 'waiting' and T('Запрошення вже в черзі та чекає входу гравця.') or T('Запрошення вже надіслано та очікує відповіді.'))
-            setBtnEnabled(sendBtn, false)
-        elseif rosterFull then
-            errLbl:SetText(T('Ростер статика заповнений (максимум 40 учасників).'))
             setBtnEnabled(sendBtn, false)
         elseif not (type(Statics.ResolveOnlineAlias) == 'function' and Statics:ResolveOnlineAlias(fa.name, fa.owner) or Statics:IsPlayerOnline(fa.name)) then
             errLbl:SetText(T('Гравець зараз офлайн — запрошення стане в чергу та дійде при вході.'))
@@ -2612,6 +2625,9 @@ local function openFreeAgentModal()
 
     local errLbl = makeLabel(dlg, 11, false, { 1, 0.48, 0.43 })
     errLbl:SetPoint('TOPLEFT', dlg, 'TOPLEFT', 16, -322)
+    errLbl:SetWidth(488)
+    if errLbl.SetJustifyH then errLbl:SetJustifyH('LEFT') end
+    if errLbl.SetWordWrap then errLbl:SetWordWrap(true) end
     errLbl:SetText('')
 
     saveBtn = makeButton(dlg, 'primary', { rounded = true })
@@ -2733,6 +2749,9 @@ local function renderFreeAgents()
                 local rowY = -10 - (idx - 1) * 28
                 local lbl = makeLabel(invPanel, 12, false, c.text)
                 lbl:SetPoint('TOPLEFT', invPanel, 'TOPLEFT', 12, rowY - 3)
+                lbl:SetPoint('TOPRIGHT', invPanel, 'TOPRIGHT', -212, rowY - 3)
+                if lbl.SetJustifyH then lbl:SetJustifyH('LEFT') end
+                if lbl.SetWordWrap then lbl:SetWordWrap(false) end
                 local slotTxt = inv.reserve and T('Резерв') or T('Основа')
                 lbl:SetText(string.format('%s · РЛ: %s · %s (%s)', inv.staticName or inv.staticId, inv.rl or '', T(ROLE_LABELS[inv.role] or 'ДД'), slotTxt))
 
@@ -2774,6 +2793,9 @@ local function renderFreeAgents()
         UIStyle.Panel(emptyPanel, 0, 0, CONTENT_W, 120)
         local emptyLbl = makeLabel(emptyPanel, 13, false, c.mutedText)
         emptyLbl:SetPoint('CENTER')
+        emptyLbl:SetWidth(CONTENT_W - 24)
+        if emptyLbl.SetJustifyH then emptyLbl:SetJustifyH('CENTER') end
+        if emptyLbl.SetWordWrap then emptyLbl:SetWordWrap(true) end
         emptyLbl:SetText(T('Поки немає вільних агентів за обраними фільтрами. Натисніть «+ Моя анкета», щоб опублікувати свою.'))
         scrollChild:SetHeight(math.abs(cursorY) + 140)
         return
@@ -2806,7 +2828,7 @@ local function renderFreeAgents()
         nameLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
         nameLbl:SetWidth(226)
         nameLbl:SetJustifyH('LEFT')
-        nameLbl:SetText(coloredName(fa.name, fa.classFile) .. (fa.relayed and (' · |cffffc36b' .. T('неперевірена копія') .. '|r') or ''))
+        nameLbl:SetText(coloredName(fa.name, fa.classFile))
 
         local styleColor = STYLE_COLORS[fa.style] or c.brandGold
         local styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
@@ -2875,60 +2897,37 @@ local function renderFreeAgents()
         local wBtn = makeButton(card, nil, { rounded = true })
         wBtn:SetSize(188, 26)
         wBtn:SetPoint('BOTTOMLEFT', card, 'BOTTOMLEFT', 12, 10)
-        if isOwnFa and fa.relayed then
-            wBtn:SetText(T('Відхилити'))
-            setBtnEnabled(wBtn, true)
-            wBtn:SetScript('OnClick', function()
-                if type(Statics.DismissRelayedFreeAgent) == 'function' then
-                    Statics:DismissRelayedFreeAgent(fa.name)
-                end
-                refreshUI()
+        local isAltOnline = onlineAlias ~= nil and onlineAlias ~= fa.name
+        wBtn:SetText(isAltOnline and T('Шепнути (твінк)') or (onlineAlias and T('Шепнути') or T('Офлайн')))
+        setBtnEnabled(wBtn, onlineAlias ~= nil and not isOwnFa)
+        if isAltOnline and GameTooltip then
+            wBtn:SetScript('OnEnter', function(self)
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(fa.name or '')
+                GameTooltip:AddLine(string.format(T('Зараз онлайн на персонажі: %s'), tostring(onlineAlias)), 1, 1, 1, true)
+                GameTooltip:Show()
             end)
-        else
-            local isAltOnline = onlineAlias ~= nil and onlineAlias ~= fa.name
-            wBtn:SetText(isAltOnline and T('Шепнути (твінк)') or (onlineAlias and T('Шепнути') or T('Офлайн')))
-            setBtnEnabled(wBtn, onlineAlias ~= nil and not isOwnFa)
-            if isAltOnline and GameTooltip then
-                wBtn:SetScript('OnEnter', function(self)
-                    GameTooltip:SetOwner(self, 'ANCHOR_TOP')
-                    GameTooltip:SetText(fa.name or '')
-                    GameTooltip:AddLine(string.format(T('Зараз онлайн на персонажі: %s'), tostring(onlineAlias)), 1, 1, 1, true)
-                    GameTooltip:Show()
-                end)
-                wBtn:SetScript('OnLeave', function()
-                    if GameTooltip then GameTooltip:Hide() end
-                end)
-            end
-            wBtn:SetScript('OnClick', function()
-                if onlineAlias then
-                    local msg = isAltOnline
-                        and string.format(T('Привіт! Пишу щодо анкети фрі-агента (%s) в Old Kraken...'), fa.name or '')
-                        or T('Привіт! Бачу твою анкету фрі-агента в Old Kraken...')
-                    openWhisperTo(onlineAlias, msg)
-                end
+            wBtn:SetScript('OnLeave', function()
+                if GameTooltip then GameTooltip:Hide() end
             end)
         end
+        wBtn:SetScript('OnClick', function()
+            if onlineAlias then
+                local msg = isAltOnline
+                    and string.format(T('Привіт! Пишу щодо анкети фрі-агента (%s) в Old Kraken...'), fa.name or '')
+                    or T('Привіт! Бачу твою анкету фрі-агента в Old Kraken...')
+                openWhisperTo(onlineAlias, msg)
+            end
+        end)
 
         local invCardBtn = makeButton(card, 'primary', { rounded = true })
         invCardBtn:SetSize(204, 26)
         invCardBtn:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -12, 10)
-        if isOwnFa and fa.relayed then
-            invCardBtn:SetText(T('Підтвердити анкету'))
-            setBtnEnabled(invCardBtn, true)
-            invCardBtn:SetScript('OnClick', function()
-                if type(Statics.ConfirmRelayedFreeAgent) == 'function' then
-                    Statics:ConfirmRelayedFreeAgent(fa.name)
-                end
-                refreshUI()
-            end)
-        elseif isOwnFa then
+        if isOwnFa then
             invCardBtn:SetText(T('Редагувати анкету'))
             invCardBtn:SetScript('OnClick', function()
                 openFreeAgentModal()
             end)
-        elseif fa.relayed then
-            invCardBtn:SetText(T('Неперевірена копія'))
-            setBtnEnabled(invCardBtn, false)
         elseif #ownStatics == 0 then
             invCardBtn:SetText(T('Запросити в статик'))
             setBtnEnabled(invCardBtn, false)

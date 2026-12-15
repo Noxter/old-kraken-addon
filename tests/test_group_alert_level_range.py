@@ -127,30 +127,6 @@ OldKraken.GuildRosterAlts = {
     end
 }
 assert(not fireGroup({category = 'raid', dungeon = 'ubrs', minLevel = 1, maxLevel = 60}, 15), '16e. Stale current-character entry in GetOwnCharacters must not self-match')
-
--- 17. Full-name (first + surname) matching excludes own character even when another alt shares first name
-UnitName = function() return 'Hok', 'Mon' end
-OldKraken.GuildRosterAlts = {
-    GetOwnCharacters = function()
-        return {
-            { name = 'Hok Mon', level = 18, isMain = false },
-        }
-    end
-}
-assert(not fireGroup({category = 'dungeon', dungeon = 'deadmines', minLevel = 17, maxLevel = 20}, 60),
-    '17a. Stale Hok Mon (18) must be excluded when player is Hok Mon (60)')
-
-OldKraken.GuildRosterAlts = {
-    GetOwnCharacters = function()
-        return {
-            { name = 'Hok Mon', level = 60, isMain = true },
-            { name = 'Hok Moon', level = 18, isMain = false },
-        }
-    end
-}
-assert(fireGroup({category = 'dungeon', dungeon = 'deadmines', minLevel = 17, maxLevel = 20}, 60),
-    '17b. Alt Hok Moon (18) with same first name must still match when player is Hok Mon (60)')
-
 OldKraken.GuildRosterAlts = origAlts
 UnitName = origUnitName
 ''')

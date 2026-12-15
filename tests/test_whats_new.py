@@ -204,29 +204,29 @@ lua.execute('''
     -- 5. Card content, 3x1 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Вільні агенти у статиках',
-            desc = 'Публікуйте анкету пошуку статика, переглядайте вільних агентів, надсилайте та приймайте приватні запрошення.',
-            enTitle = 'Free Agents in Statics',
-            enDesc = 'Publish a static-search profile, browse free agents, and send or accept private invites.',
+            title = 'Резервісти понад 40 учасників',
+            desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
+            enTitle = 'Reserves beyond 40 members',
+            enDesc = 'Statics can now hold reserve members beyond the old 40-entry cap, including for 40-player raids.',
             tab = 'statics',
         },
         {
-            title = 'Згадки в гільдійському чаті',
-            desc = 'Повідомлення зі згадкою вашого персонажа підсвічуються у вкладці чату, із підтримкою посилань та копіювання.',
-            enTitle = 'Guild Chat Mentions',
-            enDesc = 'Messages mentioning your character are highlighted in the chat tab, with link and copy support.',
-            tab = 'chat',
+            title = 'Масова зміна рангів',
+            desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
+            enTitle = 'Bulk Rank Changes',
+            enDesc = 'GM and officer tool: change ranks for a group of characters at once, filtering by mains, alts, and current rank.',
+            tab = 'roster',
         },
         {
-            title = 'Фільтри ростера й експорт TSV',
-            desc = 'Розширений пошук за зоною, рангом і нотаткою, фільтри за рангом і рівнем та експорт у TSV.',
-            enTitle = 'Roster Filters & TSV Export',
-            enDesc = 'Extended search by zone, rank, and note, rank and level filters, and TSV export.',
+            title = 'Фільтр неактивності в ростері',
+            desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
+            enTitle = 'Roster Inactivity Filter',
+            enDesc = 'Filter and sort the roster by last login time to quickly find inactive members.',
             tab = 'roster',
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 3 and #expected == 3, 'release must show exactly three 0.5.16 cards')
+    assert(#cards == 3 and #expected == 3, 'release must show exactly three 0.5.17 cards')
     local stale = {
         'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
@@ -253,7 +253,7 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 0, '0.5.16 cards should not render Open buttons')
+    assert(#openButtons == 0, '0.5.17 cards should not render Open buttons')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()

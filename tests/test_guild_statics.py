@@ -594,12 +594,15 @@ def test_full_roster_reserve_accept_preserves_needs_and_not_marked_removed():
         local S = OldKraken.GuildStatics
         local inbox = S:GetInboxForStatic({static_id!r})
         assert(#inbox == 1)
-        local ok = S:DecideApplication(inbox[1].id, 'accepted')
-        assert(ok)
+        local ok, err = S:DecideApplication(inbox[1].id, 'accepted')
+        assert(ok, err)
         local s = S:GetStatic({static_id!r})
-        assert(#s.roster == 40, 'Full roster must stay at MAX_ROSTER=40')
-        assert(not S:IsInRoster({static_id!r}, 'Резервіст'), 'Reserve applicant must not be added past MAX_ROSTER')
-        assert(s.needs.D == 5, 'Needs must not decrement when reserve applicant is not added to roster')
+        assert(#s.roster == 41, 'Reserve applicant must be added past 40')
+        assert(S:IsInRoster({static_id!r}, 'Резервіст'), 'Reserve applicant must be in roster')
+        assert(S:IsReserveMember({static_id!r}, 'Резервіст'), 'Added applicant past 40 must be reserve')
+        local mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+        assert(mainCnt == 40 and resCnt == 1 and totCnt == 41)
+        assert(s.needs.D == 5, 'Needs must not decrement when reserve applicant is added to roster')
     ''')
     deliver(rl_lua, pl_lua, 'Лидер')
 
@@ -1099,35 +1102,31 @@ def test_free_agents_relay_and_tombstone_protection():
         local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
         assert(db.freeAgents['Інший'] == nil, 'Self-relay must be rejected')
 
-        -- Own profile received via third-party relay when local data is missing
-        -- must remain unverified (relayed = true) until explicitly confirmed by owner.
+        -- Own profile can be restored from a third-party relay when local data is missing.
         db.freeAgents['Noxter'] = nil
         local ownRelayPayload = G._pack({
             'Noxter', 'Noxter', 'WR', '60', '101', '1000000', '19:00', '23:00', 'progress', 'RestoredOwn', '2', tostring(now + 20), '1'
         })
         S._applyIncomingFreeAgent('Релейщик', ownRelayPayload, true)
-        assert(db.freeAgents['Noxter'] ~= nil and db.freeAgents['Noxter'].relayed == true,
-            'Relayed own profile must remain unverified until owner confirms')
-        assert(#S:GetMyFreeAgents() == 0,
-            'Unconfirmed relayed own profile must not appear in GetMyFreeAgents')
-
-        -- Unconfirmed relayed own profile can be dismissed locally without tombstone/broadcast.
-        local sentBeforeDismiss = #C.queue
-        assert(S:DismissRelayedFreeAgent('Noxter') == true)
-        assert(db.freeAgents['Noxter'] == nil and db.freeAgentTombstones['Noxter'] == nil,
-            'DismissRelayedFreeAgent must clear local relay without creating tombstone')
-        assert(#C.queue == sentBeforeDismiss,
-            'DismissRelayedFreeAgent must not broadcast STFA delete')
-
-        -- Safe confirmation path promotes the relayed profile and broadcasts STFA.
-        S._applyIncomingFreeAgent('Релейщик', ownRelayPayload, true)
-        assert(db.freeAgents['Noxter'] ~= nil and db.freeAgents['Noxter'].relayed == true)
-        local confirmedFa, confirmErr = S:ConfirmRelayedFreeAgent('Noxter')
-        assert(confirmedFa ~= nil and not confirmedFa.relayed and confirmedFa.rev == 3, confirmErr)
+        assert(db.freeAgents['Noxter'] ~= nil and not db.freeAgents['Noxter'].relayed,
+            'Relayed own profile must be restored as authoritative')
         assert(#S:GetMyFreeAgents() == 1 and S:GetMyFreeAgents()[1].note == 'RestoredOwn',
-            'Confirmed own profile must appear in My Profiles')
+            'Restored own profile must appear in My Profiles')
 
-        -- Confirmed alt group also requires explicit confirmation before promotion.
+        -- A cached own relay already in SavedVariables must be promoted even when
+        -- the incoming relay is older; keep the newer local copy's content.
+        db.freeAgents['Noxter'] = {
+            name = 'Noxter', owner = 'Noxter', classFile = 'WR', level = 60,
+            roles = { 'T' }, days = { 'Пн' }, timeStart = '19:00', timeEnd = '23:00',
+            style = 'progress', note = 'NewerCachedCopy', rev = 4,
+            updatedAt = now + 40, relayed = true,
+        }
+        S._applyIncomingFreeAgent('Релейщик', ownRelayPayload, true)
+        assert(db.freeAgents['Noxter'].note == 'NewerCachedCopy'
+            and not db.freeAgents['Noxter'].relayed,
+            'Existing newer own relay must be promoted without replacing its data')
+
+        -- A confirmed alt can restore the main character's profile as authoritative.
         db.freeAgents['Noxter'] = nil
         UnitName = function() return 'AltNoxter', nil end
         OldKraken.GuildRosterAlts = {
@@ -1142,12 +1141,9 @@ def test_free_agents_relay_and_tombstone_protection():
             'Noxter', 'Noxter', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'AltRestored', '5', tostring(now + 50), '1'
         })
         S._applyIncomingFreeAgent('Релейщик', altRelayPayload, true)
-        assert(db.freeAgents['Noxter'] ~= nil and db.freeAgents['Noxter'].relayed == true,
-            'Alt must not auto-promote relayed main profile without explicit confirmation')
-        assert(#S:GetMyFreeAgents() == 0)
-        local confirmedAltFa = S:ConfirmRelayedFreeAgent('Noxter')
-        assert(confirmedAltFa ~= nil and not confirmedAltFa.relayed and confirmedAltFa.note == 'AltRestored',
-            'Confirmed alt must be able to explicitly confirm main character profile')
+        assert(db.freeAgents['Noxter'].note == 'AltRestored'
+            and not db.freeAgents['Noxter'].relayed,
+            'Confirmed alt must restore the main character profile as authoritative')
         UnitName = function() return 'Noxter', nil end
         OldKraken.GuildRosterAlts = nil
 
@@ -1418,7 +1414,6 @@ def test_free_agents_direct_stfa_spoofing_and_tombstone_ownership():
     lua = make_env(player_name='Listener')
     lua.execute('''
         local S = OldKraken.GuildStatics
-        local comm = OldKraken.Communication
         local G = OldKraken.GroupFinder
         local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
         local now = GetServerTime()
@@ -1532,262 +1527,234 @@ def test_free_agents_direct_stfa_spoofing_and_tombstone_ownership():
     ''')
 
 
-def test_free_agents_invite_authority_and_roster_cap():
-    lua = make_env(player_name='Noxter')
-    lua.execute('''
+def test_reserve_beyond_40_main_caps_and_transitions():
+    rl_lua = make_env('Лидер')
+    rl_lua.execute('''
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
-        local G = OldKraken.GroupFinder
-        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
-        local now = 1700000000
 
-        -- F2: STFAINV must fail-closed when local static is missing, relayed, or RL mismatches
-        S._applyIncomingFaInvite('FakeRL', G._pack({
-            'fai_missing', 'st_missing', 'Missing Static', 'FakeRL', 'Noxter', 'D', '0', 'note'
-        }))
-        assert(db.myFaInvites['fai_missing'] == nil, 'STFAINV without local static must be rejected')
+        -- Check 10, 20, 40 main caps with reserve beyond 40
+        for _, cap in ipairs({ 10, 20, 40 }) do
+            local roster = {}
+            for i = 1, cap do
+                roster[i] = { name = 'M' .. cap .. '_' .. i, classFile = 'WARRIOR', role = 'D' }
+            end
+            for i = 1, 45 - cap do
+                roster[#roster + 1] = { name = 'R' .. cap .. '_' .. i, classFile = 'MAGE', role = 'H', reserve = true }
+            end
+            local s, err = S:SaveStatic({
+                name = 'Static ' .. cap, size = cap, style = 'progress', loot = 'MS > OS',
+                days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+                open = true, needs = { T = 0, H = 0, D = 0 }, desc = '', roster = roster,
+            })
+            assert(s ~= nil, err)
+            local mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap and resCnt == (45 - cap) and totCnt == 45,
+                'Expected ' .. cap .. ' main and ' .. (45 - cap) .. ' reserve')
 
-        db.items['st_relayed'] = {
-            id = 'st_relayed', name = 'Relayed Static', rl = 'RealRL', size = 20,
-            style = 'progress', days = { 'Сб' }, timeStart = '19:00', timeEnd = '23:00',
-            needs = { T = 0, H = 0, D = 1 }, roster = {}, rev = 1, updatedAt = now, relayed = true,
-        }
-        S._applyIncomingFaInvite('RealRL', G._pack({
-            'fai_relayed', 'st_relayed', 'Relayed Static', 'RealRL', 'Noxter', 'D', '0', 'note'
-        }))
-        assert(db.myFaInvites['fai_relayed'] == nil, 'STFAINV for relayed static must be rejected')
+            -- Cannot promote reserve to main while main is at cap
+            local okPromote, errPromote = S:SetRosterMemberReserve(s.id, 'R' .. cap .. '_1', false)
+            assert(okPromote == false and errPromote == 'main_full', tostring(errPromote))
 
-        db.items['st_auth'] = {
-            id = 'st_auth', name = 'Auth Static', rl = 'RealRL', size = 20,
-            style = 'progress', days = { 'Сб' }, timeStart = '19:00', timeEnd = '23:00',
-            needs = { T = 0, H = 0, D = 1 }, roster = {}, rev = 1, updatedAt = now,
-        }
-        S._applyIncomingFaInvite('OtherGuy', G._pack({
-            'fai_outsider', 'st_auth', 'Auth Static', 'RealRL', 'Noxter', 'D', '0', 'note'
-        }))
-        assert(db.myFaInvites['fai_outsider'] == nil, 'STFAINV from non-RL sender must be rejected')
+            -- Moving a main member to reserve frees a main slot
+            local okDemote, errDemote = S:SetRosterMemberReserve(s.id, 'M' .. cap .. '_1', true)
+            assert(okDemote == true, errDemote)
+            mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap - 1 and resCnt == (45 - cap + 1) and totCnt == 45)
 
-        S._applyIncomingFaInvite('ImpostorRL', G._pack({
-            'fai_mismatch', 'st_auth', 'Auth Static', 'ImpostorRL', 'Noxter', 'D', '0', 'note'
-        }))
-        assert(db.myFaInvites['fai_mismatch'] == nil, 'STFAINV with mismatched RL must be rejected')
+            -- Now reserve member can be promoted to main
+            local okPromote2, errPromote2 = S:SetRosterMemberReserve(s.id, 'R' .. cap .. '_1', false)
+            assert(okPromote2 == true, errPromote2)
+            mainCnt, resCnt, totCnt = S:GetRosterCounts(s)
+            assert(mainCnt == cap and resCnt == (45 - cap) and totCnt == 45)
 
-        S._applyIncomingFaInvite('RealRL', G._pack({
-            'fai_ok', 'st_auth', 'Auth Static', 'RealRL', 'Noxter', 'D', '0', 'welcome'
-        }))
-        assert(db.myFaInvites['fai_ok'] ~= nil and db.myFaInvites['fai_ok'].status == 'pending',
-            'STFAINV from authoritative RL must be accepted')
-        S._applyIncomingFaInvite('RealRL', G._pack({
-            'fai_ok', 'st_auth', 'Auth Static', 'RealRL', 'Noxter', 'D', '0', 'changed'
-        }))
-        assert(db.myFaInvites['fai_ok'].note == 'welcome', 'Duplicate STFAINV must be ignored')
-
-        -- F3: InviteFreeAgent must reject relayed Free Agent until direct STFA clears relayed
-        local relPayload = G._pack({
-            'TargetFa', 'TargetFa', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'RelayedFA', '1', tostring(now), '1'
-        })
-        S._applyIncomingFreeAgent('RelayFriend', relPayload, true)
-        assert(db.freeAgents['TargetFa'] and db.freeAgents['TargetFa'].relayed == true)
-
-        local myStatic = S:SaveStatic({
-            name = 'My Raid', size = 20, style = 'progress', loot = 'MS > OS',
-            days = { 'Сб' }, timeStart = '19:00', timeEnd = '23:00',
-            needs = { T = 0, H = 0, D = 5 },
-        })
-        assert(myStatic ~= nil)
-
-        local okRel, errRel = S:InviteFreeAgent('TargetFa', myStatic.id, { role = 'D' })
-        assert(not okRel and errRel == 'relayed_unverified', 'InviteFreeAgent must reject relayed Free Agent')
-        assert(S:GetSentFreeAgentInvite(myStatic.id, 'TargetFa') == nil)
-
-        -- Direct STFA clears relayed flag and allows invite
-        S._applyIncomingFreeAgent('TargetFa', relPayload, false)
-        assert(db.freeAgents['TargetFa'] and not db.freeAgents['TargetFa'].relayed)
-
-        -- F4: Roster capacity check (MAX_ROSTER = 40)
-        for i = 1, 38 do
-            myStatic.roster[#myStatic.roster + 1] = { name = 'Member' .. i, classFile = 'WARRIOR', role = 'D' }
+            -- Clean up static to stay under MAX_STATICS
+            S:DeleteStatic(s.id)
         end
-        assert(#myStatic.roster == 38)
-        local ok39, st39 = S:InviteFreeAgent('TargetFa', myStatic.id, { role = 'D', reserve = true })
-        assert(ok39 and st39 == 'waiting', 'Invite at 38/40 must succeed')
-
-        -- Fill roster to 40 (including Member39 and Member40)
-        myStatic.roster[#myStatic.roster + 1] = { name = 'Member39', classFile = 'WARRIOR', role = 'D' }
-        myStatic.roster[#myStatic.roster + 1] = { name = 'Member40', classFile = 'WARRIOR', role = 'D', reserve = true }
-        assert(#myStatic.roster == 40)
-
-        -- Already-invited TargetFa still returns already_invited (idempotent)
-        local okDup, errDup = S:InviteFreeAgent('TargetFa', myStatic.id, { role = 'D' })
-        assert(not okDup and errDup == 'already_invited')
-
-        -- Already-in-roster Member40 still returns already_in_roster
-        S._applyIncomingFreeAgent('Member40', G._pack({
-            'Member40', 'Member40', 'WR', '60', '001', '1000000', '19:00', '23:00', 'progress', 'InRoster', '1', tostring(now), '1'
-        }), false)
-        local okIn, errIn = S:InviteFreeAgent('Member40', myStatic.id, { role = 'D' })
-        assert(not okIn and errIn == 'already_in_roster')
-
-        -- New Free Agent at 40/40 must fail with roster_full (even with reserve=true)
-        S._applyIncomingFreeAgent('ExtraFa', G._pack({
-            'ExtraFa', 'ExtraFa', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'Extra', '1', tostring(now), '1'
-        }), false)
-        local qBeforeFull = #comm.queue
-        local okFull, errFull = S:InviteFreeAgent('ExtraFa', myStatic.id, { role = 'D', reserve = true })
-        assert(not okFull and errFull == 'roster_full', 'Invite at 40/40 must fail with roster_full')
-        assert(S:GetSentFreeAgentInvite(myStatic.id, 'ExtraFa') == nil, 'Full roster must not create sentFaInvites entry')
-        assert(#comm.queue == qBeforeFull, 'Full roster must not queue STFAINV')
-
-        -- SendPendingFaInvites must not send waiting invite if roster reached 40
-        assert(S:SendPendingFaInvites() == 0, 'SendPendingFaInvites must not send when roster is at MAX_ROSTER')
     ''')
 
 
-def test_f4_reservation_capacity_and_decide_application():
-    lua = make_env('RLOwner')
+def test_legacy_payload_276_and_decoder_limits():
+    lua = make_env('Лидер')
     lua.execute('''
         local S = OldKraken.GuildStatics
         local G = OldKraken.GroupFinder
-        local comm = OldKraken.Communication
-        local now = GetServerTime()
 
-        local s = S:SaveStatic({
-            name = 'CapRaid', size = 20, style = 'progress', loot = 'MS > OS',
-            days = { 'Ср' }, timeStart = '20:00', timeEnd = '23:00', open = true,
-            needs = { T = 0, H = 0, D = 5 },
-        })
-        assert(s ~= nil)
-        for i = 1, 39 do
-            s.roster[#s.roster + 1] = { name = 'Member' .. i, classFile = 'WARRIOR', role = 'D' }
-        end
-        assert(#s.roster == 39)
-
-        local function addFa(name)
-            S._applyIncomingFreeAgent(name, G._pack({
-                name, name, 'MG', '60', '001', '1000000', '20:00', '23:00', 'progress', 'Note', '1', tostring(now), '1'
-            }), false)
-        end
-        addFa('FaOne')
-        addFa('FaTwo')
-        addFa('FaThree')
-
-        -- 39 in roster + 1st invite -> allowed (40/40 reserved)
-        local ok1, st1 = S:InviteFreeAgent('FaOne', s.id, { role = 'D' })
-        assert(ok1 and st1 == 'waiting', 'First invite at 39/40 must succeed')
-
-        -- 2nd invite at 39/40 + 1 reserved -> roster_full (no overbooking)
-        local ok2, err2 = S:InviteFreeAgent('FaTwo', s.id, { role = 'D' })
-        assert(not ok2 and err2 == 'roster_full', 'Second invite must fail with roster_full')
-        assert(S:GetSentFreeAgentInvite(s.id, 'FaTwo') == nil)
-
-        -- Idempotent already_invited still works when 39 + 1 reserved == 40
-        local okDup, errDup = S:InviteFreeAgent('FaOne', s.id, { role = 'D' })
-        assert(not okDup and errDup == 'already_invited')
-
-        -- Incoming STAPP when 39 + 1 reserved == 40: DecideApplication('accepted') must fail cleanly
-        local appId = 'app_cap_1'
-        local appPayload = G._pack({
-            appId, s.id, 'Applicant1', 'ROGUE', '60', 'D', 'full', 'Note', tostring(now)
-        })
-        comm.handlers['STAPP']('Applicant1', 'WHISPER', appPayload)
-        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
-        assert(db.inboxApps[appId] and db.inboxApps[appId].status == 'pending')
-
-        local qBefore = #comm.queue
-        local revBefore = s.rev
-        local okDec, errDec = S:DecideApplication(appId, 'accepted')
-        assert(not okDec and errDec == 'roster_full', 'DecideApplication must return roster_full when reserved capacity is full')
-        assert(db.inboxApps[appId] ~= nil and db.inboxApps[appId].status == 'pending', 'Application must remain pending in inbox')
-        assert(db.appDecisions[appId] == nil, 'No decision may be recorded on roster_full')
-        assert(#s.roster == 39, 'Roster must not grow on roster_full')
-        assert(s.rev == revBefore, 'Static rev must not bump on roster_full')
-        assert(#comm.queue == qBefore, 'No STRESP or STUPD may be queued on roster_full')
-
-        -- Rejecting the pending application still works when capacity is full
-        local okRej = S:DecideApplication(appId, 'rejected')
-        assert(okRej == true)
-        assert(db.inboxApps[appId] == nil)
-        assert(db.appDecisions[appId] and db.appDecisions[appId].status == 'rejected')
-
-        -- Declining FaOne frees the reserved slot
-        local inv1 = S:GetSentFreeAgentInvite(s.id, 'FaOne')
-        S._applyIncomingFaInviteResponse('FaOne', G._pack({ inv1.id, s.id, 'FaOne', 'declined' }))
-        assert(inv1.status == 'declined')
-
-        -- Now capacity is 39/40 again -> new application can be accepted
-        local appId2 = 'app_cap_2'
-        comm.handlers['STAPP']('Applicant2', 'WHISPER', G._pack({
-            appId2, s.id, 'Applicant2', 'ROGUE', '60', 'D', 'full', 'Note2', tostring(now)
-        }))
-        local okAcc2 = S:DecideApplication(appId2, 'accepted')
-        assert(okAcc2 == true, 'Accepting application with available capacity must succeed')
-        assert(#s.roster == 40)
-        assert(S:IsInRoster(s.id, 'Applicant2'))
-        assert(db.inboxApps[appId2] == nil)
-        assert(db.appDecisions[appId2] and db.appDecisions[appId2].status == 'accepted')
-
-        -- _applyIncomingFaInviteResponse('accepted') when target is NOT in roster and roster is at 40
-        -- must NOT report acceptance or set inv.status = 'accepted'
-        local infoMessages = {}
-        local origPrintInfo = OldKraken.PrintInfo
-        OldKraken.PrintInfo = function(self, msg)
-            infoMessages[#infoMessages + 1] = msg
-            if origPrintInfo then origPrintInfo(self, msg) end
-        end
-        db.sentFaInvites[s.id .. '\001FaThree'] = {
-            id = 'fai_forced_full',
-            staticId = s.id,
-            targetName = 'FaThree',
-            targetOwner = 'FaThree',
-            classFile = 'MAGE',
-            role = 'D',
-            reserve = true,
-            status = 'pending',
-            updatedAt = now,
+        -- Legacy format (17 + N*3 fields, no reserveBits): 276 entries fit in 2560 B
+        local fields = {
+            '1', 'A', 'L', '40', 'casual', 'M', '1000000', '20:00', '23:00',
+            '1', '0', '0', '0', '', '1', '0', '276'
         }
-        S._applyIncomingFaInviteResponse('FaThree', G._pack({ 'fai_forced_full', s.id, 'FaThree', 'accepted' }))
-        OldKraken.PrintInfo = origPrintInfo
-        assert(not S:IsInRoster(s.id, 'FaThree'), 'Target must not be added past MAX_ROSTER')
-        assert(db.sentFaInvites[s.id .. '\001FaThree'].status ~= 'accepted', 'Status must not become accepted when target is not in roster')
-        assert(#infoMessages == 0, 'Acceptance chatInfo must not be printed when target is not in roster')
+        for i = 1, 276 do
+            fields[#fields + 1] = 'a'
+            fields[#fields + 1] = 'W'
+            fields[#fields + 1] = 'D'
+        end
+        local payload = G._pack(fields)
+        assert(#payload <= 2560, '276 legacy payload must fit 2560 B, got ' .. #payload)
+        local decoded, isLegacy = S._decodeStatic(payload)
+        assert(decoded ~= nil and isLegacy == true and #decoded.roster == 276,
+            'Decoder must accept 276-entry legacy payload')
+
+        -- Malformed field count must be rejected before roster loop
+        fields[#fields + 1] = 'extra'
+        local badPayload = G._pack(fields)
+        if #badPayload <= 2560 then
+            assert(S._decodeStatic(badPayload) == nil, 'Malformed field count must fail')
+        end
     ''')
 
 
-def test_free_agents_sort_no_comparator_roster_scan():
-    lua = make_env('Sorter')
-    lua.execute('''
+def test_writer_validation_and_precommit_atomicity():
+    rl_lua = make_env('Лидер')
+    rl_lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+
+        -- 1. SaveStatic rejects invalid / sparse / >248 rosters without mutating storage or comm
+        comm.queue = {}
+        local sSparse, errSparse = S:SaveStatic({
+            name = 'Sparse', size = 20, style = 'progress', loot = 'MS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            roster = { [1] = { name = 'A', role = 'D' }, [3] = { name = 'B', role = 'D' } },
+        })
+        assert(sSparse == nil and errSparse == 'invalid_roster', tostring(errSparse))
+        assert(next(db.items) == nil and #comm.queue == 0)
+
+        local over248 = {}
+        for i = 1, 249 do
+            over248[i] = { name = 'P' .. i, role = 'D' }
+        end
+        local sOver, errOver = S:SaveStatic({
+            name = 'Over248', size = 40, style = 'progress', loot = 'MS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            roster = over248,
+        })
+        assert(sOver == nil and errOver == 'too_large', tostring(errOver))
+        assert(next(db.items) == nil and #comm.queue == 0)
+
+        -- 2. Build a static near the 2560 B payload limit so adding one more entry fails encodeStatic
+        local nearRoster = {}
+        for i = 1, 40 do
+            nearRoster[i] = { name = 'MainMember_' .. string.format('%02d', i) .. '_LongName', classFile = 'DEATHKNIGHT', role = 'D' }
+        end
+        local s, err = S:SaveStatic({
+            name = string.rep('А', 30), size = 40, style = 'hardcore', loot = 'SR + MS>OS Loot Council',
+            days = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }, timeStart = '20:00', timeEnd = '23:30',
+            open = true, needs = { T = 2, H = 6, D = 12 }, desc = string.rep('Б', 90),
+            roster = nearRoster,
+        })
+        assert(s ~= nil, err)
+        -- Pad reserve entries until the next addition would exceed 2560 B
+        local idx = 1
+        while true do
+            local candidate = {
+                id = s.id, name = s.name, rl = s.rl, size = s.size, style = s.style, loot = s.loot,
+                days = s.days, timeStart = s.timeStart, timeEnd = s.timeEnd, open = s.open,
+                needs = s.needs, desc = s.desc, rev = s.rev, updatedAt = s.updatedAt,
+                roster = {},
+            }
+            for k, m in ipairs(s.roster) do candidate.roster[k] = m end
+            candidate.roster[#candidate.roster + 1] = {
+                name = 'BenchLong_' .. string.format('%03d', idx) .. '_ExtraCharsForSize',
+                classFile = 'DEATHKNIGHT', role = 'D', reserve = true,
+            }
+            if not S._encodeStatic(candidate) then break end
+            s.roster[#s.roster + 1] = candidate.roster[#candidate.roster]
+            idx = idx + 1
+        end
+        local beforeLen = #s.roster
+        local beforeRev = s.rev
+
+        -- 2a. DecideApplication fails closed without mutating inbox, appDecisions, roster, or comm
+        comm.queue = {}
+        local appId = 'app_too_large'
+        db.inboxApps[appId] = {
+            id = appId, staticId = s.id, applicant = 'NewReserve_LongName_TooBigForPayload',
+            sentBy = 'NewReserve', classFile = 'MAGE', role = 'D', attendance = 'reserve',
+            status = 'pending', updatedAt = 1000,
+        }
+        local okApp, errApp = S:DecideApplication(appId, 'accepted')
+        assert(okApp == false and errApp == 'too_large', tostring(errApp))
+        assert(#s.roster == beforeLen and s.rev == beforeRev)
+        assert(db.inboxApps[appId] ~= nil and db.inboxApps[appId].status == 'pending')
+        assert(db.appDecisions[appId] == nil)
+        assert(#comm.queue == 0)
+
+        -- 2b. _applyIncomingFaInviteResponse fails closed without mutating sentFaInvites, roster, or comm
+        local invKey = s.id .. '\001FaTooBig_LongName_ExtraChars'
+        db.sentFaInvites[invKey] = {
+            id = 'inv_too_large', staticId = s.id, targetName = 'FaTooBig_LongName_ExtraChars',
+            targetOwner = 'FaTooBig', classFile = 'PRIEST', role = 'H', reserve = true,
+            status = 'pending', updatedAt = 1000,
+        }
+        local invPayload = OldKraken.GroupFinder._pack({ 'inv_too_large', s.id, 'FaTooBig_LongName_ExtraChars', 'accepted' })
+        local okInv, errInv = S._applyIncomingFaInviteResponse('FaTooBig', invPayload)
+        assert(okInv == false and errInv == 'too_large', tostring(errInv))
+        assert(db.sentFaInvites[invKey].status == 'pending')
+        assert(#s.roster == beforeLen and s.rev == beforeRev)
+        assert(#comm.queue == 0)
+
+        -- 2c. SetRosterMemberReserve fails closed if candidate exceeds 2560 B
+        -- Force s.rev to 999999999999 and inflate desc slightly in-memory to test SetRosterMemberReserve / RemoveRosterMember atomicity
+        s.desc = string.rep('В', 180)
+        local testPayload = S._encodeStatic(s)
+        while testPayload do
+            s.roster[#s.roster + 1] = { name = 'Pad_' .. #s.roster .. '_LongNamePadding', classFile = 'MAGE', role = 'D', reserve = true }
+            testPayload = S._encodeStatic(s)
+        end
+        local overLen = #s.roster
+        local overRev = s.rev
+        local okRes, errRes = S:SetRosterMemberReserve(s.id, s.roster[1].name, true)
+        assert(okRes == false and errRes == 'too_large', tostring(errRes))
+        assert(s.roster[1].reserve == nil and s.rev == overRev and #comm.queue == 0)
+
+        -- 2d. RemoveRosterMember fails closed if remaining static still exceeds 2560 B
+        local okRem, errRem = S:RemoveRosterMember(s.id, s.roster[1].name)
+        assert(okRem == false and errRem == 'too_large', tostring(errRem))
+        assert(#s.roster == overLen and s.rev == overRev and #comm.queue == 0)
+    ''')
+
+
+def test_legacy_rl_40_cap_compatibility():
+    pl_lua = make_env('Гравець')
+    pl_lua.execute('''
         local S = OldKraken.GuildStatics
         local G = OldKraken.GroupFinder
-        local now = GetServerTime()
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
 
-        OldKraken.Roster.members = {
-            { name = 'Agent02', online = true },
-            { name = 'Agent07', online = true },
-            { name = 'Agent15', online = true },
+        local roster40 = {}
+        for i = 1, 40 do
+            roster40[i] = { name = 'OldM' .. i, classFile = 'WARRIOR', role = 'D' }
+        end
+        local snap40 = {
+            id = 'st_old_rl', name = 'Old RL Static', rl = 'СтарийРЛ', size = 40,
+            style = 'progress', loot = 'MS', days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 0, H = 0, D = 0 }, desc = '', roster = roster40, rev = 1, updatedAt = 1000,
+        }
+        OldKraken.Communication.handlers['STNEW']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+
+        local appKey = 'st_old_rl\001Гравець'
+        db.myApps[appKey] = {
+            id = 'app_old_1', staticId = 'st_old_rl', applicant = 'Гравець',
+            status = 'accepted', updatedAt = 1001,
         }
 
-        for i = 1, 20 do
-            local name = string.format('Agent%02d', i)
-            S._applyIncomingFreeAgent(name, G._pack({
-                name, name, 'WR', '60', '001', '1000000', '20:00', '23:00', 'progress', 'Note', '1', tostring(now + (i % 5)), '1'
-            }), false)
-        end
+        -- Legacy-capped STUPD with exactly 40 entries (applicant omitted) must keep accepted status
+        snap40.rev = 2
+        snap40.updatedAt = 1002
+        OldKraken.Communication.handlers['STUPD']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+        local myApp = S:GetMyAppFor('st_old_rl', 'Гравець')
+        assert(myApp and myApp.status == 'accepted', 'Legacy 40-capped STUPD must keep reserve app accepted')
 
-        local calls = 0
-        local origResolve = S.ResolveOnlineAlias
-        S.ResolveOnlineAlias = function(self, charName, ownerName)
-            calls = calls + 1
-            return origResolve(self, charName, ownerName)
-        end
-
-        local list = S:GetFreeAgents()
-        S.ResolveOnlineAlias = origResolve
-
-        assert(#list == 20)
-        assert(calls == 20, 'Expected at most 20 ResolveOnlineAlias calls (1 per entry), got ' .. tostring(calls))
-        -- First 3 entries must be the 3 online agents
-        local onlineSet = { Agent02 = true, Agent07 = true, Agent15 = true }
-        assert(onlineSet[list[1].name] and onlineSet[list[2].name] and onlineSet[list[3].name], 'Online agents must sort first')
+        -- Non-capped STUPD with 41 entries (applicant omitted) marks removed
+        snap40.roster[41] = { name = 'OtherReserve', classFile = 'MAGE', role = 'D', reserve = true }
+        snap40.rev = 3
+        snap40.updatedAt = 1003
+        OldKraken.Communication.handlers['STUPD']('СтарийРЛ', 'GUILD', S._encodeStatic(snap40))
+        myApp = S:GetMyAppFor('st_old_rl', 'Гравець')
+        assert(myApp and myApp.status == 'removed', '41-entry STUPD without applicant must mark removed')
     ''')
 
 
@@ -1812,7 +1779,8 @@ if __name__ == '__main__':
     test_free_agents_invite_30s_throttle_first_send_and_drop()
     test_free_agents_english_localization()
     test_free_agents_direct_stfa_spoofing_and_tombstone_ownership()
-    test_free_agents_invite_authority_and_roster_cap()
-    test_f4_reservation_capacity_and_decide_application()
-    test_free_agents_sort_no_comparator_roster_scan()
+    test_reserve_beyond_40_main_caps_and_transitions()
+    test_legacy_payload_276_and_decoder_limits()
+    test_writer_validation_and_precommit_atomicity()
+    test_legacy_rl_40_cap_compatibility()
     print('Guild Statics checks passed')

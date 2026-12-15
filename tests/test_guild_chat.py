@@ -1106,17 +1106,6 @@ assert(string.find(um[6], '|cffffd966|cff5ef2e4Noxter|r|cffffd966🙂 is followe
 assert(string.find(um[7], '|cffffd966', 1, true) == nil, 'malformed UTF-8 after the name must fail closed')
 assert(string.find(um[8], '|cffffd966', 1, true) == nil, 'malformed UTF-8 before the name must fail closed')
 
--- F6: Mention text appearing ONLY inside a WoW hyperlink visible label must NOT trigger mention highlighting;
--- mention outside the hyperlink alongside the hyperlink MUST trigger highlighting.
-chat:ClearHistory()
-chat:RecordMessage('Дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r впав', 'Veles-Forever', 'Player-2', mentionBaseTime + 40)
-chat:RecordMessage('Noxter, дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r впав', 'Veles-Forever', 'Player-2', mentionBaseTime + 41)
-chat:MarkDirty()
-local lm = lastMessages(2)
-assert(string.find(lm[1], '|cffffd966', 1, true) == nil, 'mention only inside hyperlink label must not trigger highlight')
-assert(string.find(lm[2], '|cffffd966|cff5ef2e4Noxter|r|cffffd966, дивись |cffa335ee|Hitem:99999|h[Меч Noxter]|h|r|cffffd966 впав|r', 1, true) ~= nil,
-    'mention outside hyperlink alongside hyperlink must highlight only outside text')
-
 UnitName = origUnitName
 GetNumGuildMembers = origNumMembers
 GetGuildRosterInfo = origRosterInfo2

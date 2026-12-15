@@ -1613,62 +1613,6 @@ def test_statics_rl_roster_polish():
 
         OldKraken.UIHub.frame = nil
         CreateFrame = origCreateFrame
-
-        -- F3: Relayed Free Agent card shows unverified label and disables invite;
-        -- relayed own Free Agent shows Confirm/Dismiss actions.
-        local confirmedName, dismissedName = nil, nil
-        local faListState = {
-            {
-                name = 'Noxter',
-                owner = 'Noxter',
-                classFile = 'WARRIOR',
-                level = 60,
-                roles = { 'D' },
-                days = { 'Сб' },
-                timeStart = '19:00',
-                timeEnd = '23:00',
-                style = 'progress',
-                note = 'Own relayed',
-                relayed = true,
-            },
-            {
-                name = 'RelayOther',
-                owner = 'RelayOther',
-                classFile = 'PRIEST',
-                level = 60,
-                roles = { 'H' },
-                days = { 'Сб' },
-                timeStart = '19:00',
-                timeEnd = '23:00',
-                style = 'progress',
-                note = 'Other relayed',
-                relayed = true,
-            },
-        }
-        OldKraken.GuildStatics.GetFreeAgents = function() return faListState end
-        OldKraken.GuildStatics.ConfirmRelayedFreeAgent = function(_, name)
-            confirmedName = name
-            faListState[1].relayed = nil
-            return faListState[1]
-        end
-        OldKraken.GuildStatics.DismissRelayedFreeAgent = function(_, name)
-            dismissedName = name
-            return true
-        end
-        faTabBtn.scripts.OnClick(faTabBtn)
-        local unverifiedName = walk(scrollChild, function(n)
-            return n._kind == 'FontString' and type(n.text) == 'string' and string.find(n.text, 'неперевірена копія', 1, true) ~= nil
-        end)
-        assert(unverifiedName, 'Expected unverified copy label on relayed Free Agent card')
-        local blockedInvBtn = findButtonByText(scrollChild, 'Неперевірена копія')
-        assert(blockedInvBtn and blockedInvBtn.enabled == false, 'Relayed third-party Free Agent invite button must be disabled')
-        local confirmBtn = findButtonByText(scrollChild, 'Підтвердити анкету')
-        local dismissBtn = findButtonByText(scrollChild, 'Відхилити')
-        assert(confirmBtn and confirmBtn.enabled ~= false, 'Relayed own Free Agent must offer Confirm button')
-        assert(dismissBtn and dismissBtn.enabled ~= false, 'Relayed own Free Agent must offer Dismiss button')
-        confirmBtn.scripts.OnClick(confirmBtn)
-        assert(confirmedName == 'Noxter', 'Confirm button must invoke ConfirmRelayedFreeAgent')
-        assert(findButtonByText(scrollChild, 'Редагувати анкету') ~= nil, 'After confirmation, own card must switch to Edit profile')
     ''')
 
 

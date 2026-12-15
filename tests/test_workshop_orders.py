@@ -311,7 +311,7 @@ def test_order_relay_and_owner_authority():
         assert(order and not order.relayed and s.orderRelays[orderKey])
     ''')
     bob.execute('clock=clock+40')
-    tick(carol); flush(carol, bob); tick(bob); flush(bob, carol, True)
+    tick(carol); flush(carol, bob); bob.execute('clock=clock+20'); tick(bob); flush(bob, carol, True)
     carol.execute('''
         local s=OldKraken.DB.workshop.guilds['Realm\\001Guild']
         s.recipes['Carol Mon']={[9004]={recipe=9004,item=0,profession=171,seen=now,name='Relay potion',product='Relay potion'}}

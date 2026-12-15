@@ -54,6 +54,15 @@ local SORT_LABELS = {
     class = "Клас",
     rank = "Ранг",
     zone = "Локація",
+    lastOnline = "Останній вхід",
+}
+
+local INACTIVITY_OPTIONS = {
+    { "all", "Усі" },
+    { "30", "Понад 30 днів" },
+    { "60", "Понад 60 днів" },
+    { "90", "Понад 90 днів" },
+    { "180", "Понад 180 днів" },
 }
 
 local settings
@@ -61,6 +70,40 @@ local addonFilter = 'all'
 local rankFilter = 'all'
 local minLevelFilter = nil
 local maxLevelFilter = nil
+local inactivityFilter = 'all'
+
+local function matchesInactivityFilter(duration, thresholdKey)
+    if not thresholdKey or thresholdKey == 'all' then return true end
+    if type(duration) ~= 'table' then return false end
+    local y = tonumber(duration.years) or 0
+    local m = tonumber(duration.months) or 0
+    local d = tonumber(duration.days) or 0
+    if y > 0 then return true end
+    if thresholdKey == '30' then
+        return m >= 1 or d >= 30
+    elseif thresholdKey == '60' then
+        return m >= 2
+    elseif thresholdKey == '90' then
+        return m >= 3
+    elseif thresholdKey == '180' then
+        return m >= 6
+    end
+    return true
+end
+
+local function InactivityFilterLabel(value)
+    for _, entry in ipairs(INACTIVITY_OPTIONS) do
+        if entry[1] == value then return T(entry[2]) end
+    end
+    return T("Усі")
+end
+
+local function SortModeLabel()
+    if settings and settings.sort == "lastOnline" then
+        return settings.ascending and T("Останній вхід (найновіші)") or T("Останній вхід (найдавніші)")
+    end
+    return T("За колонкою")
+end
 
 local CYR_LOWER = {
     ['А'] = 'а', ['Б'] = 'б', ['В'] = 'в', ['Г'] = 'г', ['Ґ'] = 'ґ', ['Д'] = 'д',
@@ -175,8 +218,19 @@ local function isSelfMember(memberName)
     return memberName == first and not memberName:find('-', 1, true)
 end
 
+local function getMaxRankIndex()
+    if type(GuildControlGetNumRanks) == 'function' then
+        local ok, count = pcall(GuildControlGetNumRanks)
+        count = ok and tonumber(count) or 0
+        if count > 0 then
+            return math.max(7, math.floor(count) - 1)
+        end
+    end
+    return 7
+end
+
 local function isValidRankIndex(rank)
-    return type(rank) == 'number' and rank >= 0 and rank <= 7 and math.floor(rank) == rank
+    return type(rank) == 'number' and rank >= 0 and rank <= getMaxRankIndex() and math.floor(rank) == rank
 end
 
 local function hasNativeGuildRemove()
@@ -683,12 +737,12 @@ local function getGuildRankNames()
     return names
 end
 
-local function CanChangeMemberRank(member, targetRank)
+local function CanChangeMemberRank(member, targetRank, myRankOverride)
     if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
     if isSelfMember(member.name) then return false end
     if not isValidRankIndex(member.rankIndex) or not isValidRankIndex(targetRank) then return false end
     if member.rankIndex == targetRank then return false end
-    local myRank = getMyRankIndex()
+    local myRank = myRankOverride ~= nil and myRankOverride or getMyRankIndex()
     if not isValidRankIndex(myRank) or member.rankIndex <= myRank or targetRank <= myRank then return false end
     local direction = targetRank < member.rankIndex and 'promote' or 'demote'
     return hasNativeGuildRankPermission(direction)
@@ -710,7 +764,7 @@ end
 local function getRankTargets(member)
     local result = {}
     local names = getGuildRankNames()
-    for rankIndex = 0, 7 do
+    for rankIndex = 0, getMaxRankIndex() do
         local name = names[rankIndex]
         if type(name) == 'string' and name ~= '' and CanChangeMemberRank(member, rankIndex)
             and buildRankMacroText(member.name, member.rankIndex, rankIndex) then
@@ -1043,6 +1097,1291 @@ local function OpenRankDialog(member)
     rankDialog:Show()
 end
 
+-- Task #52: wave-based mass rank change panel (officer-only)
+local massRankPanel
+local massRankState = {
+    targetRank = nil,
+    fromRank = 'all',
+    roleFilter = 'all',
+    search = '',
+    waveCap = 99,
+    selected = {},
+    snapshot = nil,
+    wave = nil,
+    waveNumber = 1,
+    completedWaves = 0,
+    confirmedSteps = 0,
+    sentCommands = 0,
+    unknownCount = 0,
+    errorCount = 0,
+    phase = 'idle',
+    stopReason = nil,
+    lastNotice = nil,
+    confirmationRetries = 0,
+    retryScheduled = false,
+    armed = false,
+    operationToken = 0,
+    waveToken = 0,
+}
+
+local function recomputeMassRankCounts()
+    local unknown, errors = 0, 0
+    if massRankState.snapshot and massRankState.snapshot.targets then
+        for _, rec in ipairs(massRankState.snapshot.targets) do
+            if rec.status == 'unknown' then
+                unknown = unknown + 1
+            elseif rec.status == 'error' then
+                errors = errors + 1
+            end
+        end
+    end
+    massRankState.unknownCount = unknown
+    massRankState.errorCount = errors
+end
+
+local function resetMassRankOperation(clearSelection)
+    massRankState.operationToken = massRankState.operationToken + 1
+    massRankState.waveToken = massRankState.waveToken + 1
+    massRankState.phase = 'idle'
+    massRankState.stopReason = nil
+    massRankState.lastNotice = nil
+    massRankState.snapshot = nil
+    massRankState.wave = nil
+    massRankState.waveNumber = 1
+    massRankState.completedWaves = 0
+    massRankState.confirmedSteps = 0
+    massRankState.sentCommands = 0
+    massRankState.unknownCount = 0
+    massRankState.errorCount = 0
+    massRankState.confirmationRetries = 0
+    massRankState.retryScheduled = false
+    massRankState.armed = false
+    if clearSelection then
+        massRankState.selected = {}
+    end
+    if massRankPanel and massRankPanel.executeButton then
+        clearRankConfirmAttributes(massRankPanel.executeButton)
+    end
+end
+
+local function stripRealmName(name)
+    if type(name) ~= 'string' or name == '' then return '' end
+    return string.match(name, '^([^%-]+)') or name
+end
+
+local function buildRosterLookup()
+    local lookup = {}
+    for _, member in ipairs(rosterData) do
+        local short = stripRealmName(member.name)
+        if short ~= '' then lookup[short] = member end
+    end
+    return lookup
+end
+
+local function getMemberAltMeta(member, altLookup)
+    local altsMod = OldKraken.GuildRosterAlts
+    if not altsMod or type(altsMod.GetMemberGroup) ~= 'function' or not altLookup then
+        return nil, nil, nil
+    end
+    local grp = altsMod:GetMemberGroup(member.name, altLookup)
+    if not grp then return nil, nil, nil end
+    local short = stripRealmName(member.name)
+    if grp.main == short then
+        return 'main', grp.main, grp.members
+    end
+    return 'alt', grp.main, grp.members
+end
+
+local function canMassModifyMember(member, targetRank, myRankOverride)
+    if not isValidRankIndex(targetRank) then return false end
+    return CanChangeMemberRank(member, targetRank, myRankOverride)
+end
+
+local function readLiveRosterSnapshot()
+    if type(IsInGuild) == 'function' and not IsInGuild() then
+        return nil, T('Персонаж не перебуває в гільдії.')
+    end
+    if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then
+        return nil, T('API ростера недоступний.')
+    end
+    local okCount, total = pcall(GetNumGuildMembers)
+    total = okCount and tonumber(total) or 0
+    if total <= 0 then
+        return nil, T('Не вдалося отримати актуальний склад гільдії.')
+    end
+    local byName = {}
+    local myRank = nil
+    for index = 1, total do
+        local okInfo, name, rankName, rankIndex = pcall(GetGuildRosterInfo, index)
+        if not okInfo or type(name) ~= 'string' or name == '' then
+            return nil, T('Отримано неповні дані ростера. Операцію зупинено.')
+        end
+        local parsedRank = tonumber(rankIndex)
+        if not isValidRankIndex(parsedRank) then
+            return nil, string.format(T('Некоректний ранг для %s.'), name)
+        end
+        byName[name] = {
+            name = name,
+            rank = rankName,
+            rankIndex = parsedRank,
+        }
+        if isSelfMember(name) then
+            myRank = parsedRank
+        end
+    end
+    if not isValidRankIndex(myRank) then
+        return nil, T('Не вдалося визначити ваш поточний ранг у гільдії.')
+    end
+    return { byName = byName, myRank = myRank, total = total }, nil
+end
+
+local function getMassRankVisibleMembers(altLookup)
+    local result = {}
+    local q = string.lower((massRankState.search or ''):gsub('^%s+', ''):gsub('%s+$', ''))
+    local fromRank = massRankState.fromRank
+    local roleFilter = massRankState.roleFilter
+    local needAltMeta = (q ~= '') or (roleFilter ~= 'all')
+    if needAltMeta and not altLookup then
+        altLookup = buildRosterLookup()
+    end
+    local snapshot = massRankState.snapshot
+    local activeTarget = snapshot and snapshot.targetRank or massRankState.targetRank
+    local myRank = getMyRankIndex()
+    local myRankArg = myRank ~= nil and myRank or false
+    local seenNames = {}
+    local function considerMember(member)
+        seenNames[member.name] = true
+        local snapRec = snapshot and snapshot.byName[member.name] or nil
+        local st = snapRec and snapRec.status or nil
+        local isPinned = (snapRec ~= nil) or (massRankState.selected[member.name] == true)
+        local pass = true
+        if not isPinned and not canMassModifyMember(member, activeTarget, myRankArg) then
+            pass = false
+        end
+        if pass and not isPinned and fromRank ~= 'all' and member.rankIndex ~= tonumber(fromRank) then
+            pass = false
+        end
+        local role, mainName, groupMembers
+        local altResolved = false
+        if pass and needAltMeta then
+            role, mainName, groupMembers = getMemberAltMeta(member, altLookup)
+            altResolved = true
+            if q ~= '' then
+                local nameLow = string.lower(member.name or '')
+                local mainLow = string.lower(mainName or '')
+                if not string.find(nameLow, q, 1, true) and not string.find(mainLow, q, 1, true) then
+                    pass = false
+                end
+            end
+            if pass then
+                if roleFilter == 'alt' and role ~= 'alt' then
+                    pass = false
+                elseif roleFilter == 'main' and role ~= 'main' then
+                    pass = false
+                elseif roleFilter == 'none' and role ~= nil then
+                    pass = false
+                end
+            end
+        end
+        if pass then
+            result[#result + 1] = {
+                member = member,
+                role = role,
+                mainName = mainName,
+                groupMembers = groupMembers,
+                altMetaResolved = altResolved,
+                isPinned = isPinned or st == 'confirmed',
+            }
+        end
+    end
+    for _, member in ipairs(rosterData) do
+        considerMember(member)
+    end
+    if snapshot and snapshot.targets then
+        for _, rec in ipairs(snapshot.targets) do
+            if not seenNames[rec.name] then
+                considerMember({
+                    name = rec.name,
+                    rankIndex = rec.currentExpectedRank,
+                    rank = nil,
+                })
+            end
+        end
+    end
+    table.sort(result, function(a, b)
+        if a.isPinned ~= b.isPinned then return a.isPinned == true end
+        return (a.member.name or '') < (b.member.name or '')
+    end)
+    return result
+end
+
+local function buildNextMassRankWave(liveRoster)
+    local snapshot = massRankState.snapshot
+    local wave = {}
+    local lines = {}
+    local bytes = 0
+    local cap = tonumber(massRankState.waveCap) or 99
+
+    if snapshot then
+        for _, rec in ipairs(snapshot.targets) do
+            if rec.status == 'pending' then
+                local liveMember = liveRoster and liveRoster.byName[rec.name] or nil
+                local curRank = liveMember and liveMember.rankIndex or rec.currentExpectedRank
+                local dir = rec.targetRank < curRank and -1 or 1
+                local nextRank = curRank + dir
+                local line = buildRankMacroText(rec.name, curRank, nextRank)
+                if not line then
+                    return nil, nil, 0, string.format(T('Команда для %s перевищує ліміт 255 байтів.'), rec.name)
+                end
+                local added = (#lines > 0 and 1 or 0) + #line
+                if bytes + added <= MAX_SECURE_MACRO_BYTES and #wave < cap then
+                    bytes = bytes + added
+                    lines[#lines + 1] = line
+                    wave[#wave + 1] = {
+                        name = rec.name,
+                        sentFromRank = curRank,
+                        expectedNextRank = nextRank,
+                        line = line,
+                    }
+                else
+                    break
+                end
+            end
+        end
+        return wave, table.concat(lines, '\n'), bytes, nil
+    end
+
+    local targetRank = massRankState.targetRank
+    if not isValidRankIndex(targetRank) then return {}, '', 0, nil end
+    local myRank = getMyRankIndex()
+    local myRankArg = myRank ~= nil and myRank or false
+    local ordered = {}
+    for _, member in ipairs(rosterData) do
+        if massRankState.selected[member.name] and canMassModifyMember(member, targetRank, myRankArg) then
+            ordered[#ordered + 1] = member
+        end
+    end
+    table.sort(ordered, function(a, b) return (a.name or '') < (b.name or '') end)
+
+    for _, member in ipairs(ordered) do
+        local dir = targetRank < member.rankIndex and -1 or 1
+        local nextRank = member.rankIndex + dir
+        local line = buildRankMacroText(member.name, member.rankIndex, nextRank)
+        if line then
+            local added = (#lines > 0 and 1 or 0) + #line
+            if bytes + added <= MAX_SECURE_MACRO_BYTES and #wave < cap then
+                bytes = bytes + added
+                lines[#lines + 1] = line
+                wave[#wave + 1] = {
+                    name = member.name,
+                    sentFromRank = member.rankIndex,
+                    expectedNextRank = nextRank,
+                    line = line,
+                }
+            else
+                break
+            end
+        end
+    end
+    return wave, table.concat(lines, '\n'), bytes, nil
+end
+
+local function createMassRankSnapshotFromLive(live)
+    local targetRank = massRankState.targetRank
+    if not isValidRankIndex(targetRank) then return nil end
+    local orderedLive = {}
+    for name, isSel in pairs(massRankState.selected) do
+        if isSel == true then
+            local liveMember = live.byName[name]
+            if liveMember and canMassModifyMember(liveMember, targetRank, live.myRank) then
+                orderedLive[#orderedLive + 1] = liveMember
+            elseif not liveMember then
+                orderedLive[#orderedLive + 1] = { name = name, rankIndex = nil, missing = true }
+            else
+                orderedLive[#orderedLive + 1] = { name = name, rankIndex = liveMember.rankIndex, ineligible = true }
+            end
+        end
+    end
+    table.sort(orderedLive, function(a, b) return (a.name or '') < (b.name or '') end)
+    if #orderedLive == 0 then return nil end
+    local targets = {}
+    local byName = {}
+    for _, item in ipairs(orderedLive) do
+        local cur = item.rankIndex
+        local rec = {
+            name = item.name,
+            initialRank = cur,
+            currentExpectedRank = cur,
+            targetRank = targetRank,
+            status = 'pending',
+            stepsDone = 0,
+            stepsTotal = isValidRankIndex(cur) and math.abs(targetRank - cur) or 0,
+        }
+        targets[#targets + 1] = rec
+        byName[rec.name] = rec
+    end
+    return {
+        targetRank = targetRank,
+        targets = targets,
+        byName = byName,
+    }
+end
+
+local function stopMassRankWithReason(reason)
+    massRankState.phase = 'stopped'
+    massRankState.stopReason = reason
+    massRankState.wave = nil
+    massRankState.armed = false
+    massRankState.retryScheduled = false
+    massRankState.waveToken = massRankState.waveToken + 1
+    if massRankPanel and massRankPanel.executeButton then
+        clearRankConfirmAttributes(massRankPanel.executeButton)
+    end
+    recomputeMassRankCounts()
+end
+
+local function validateSnapshotAgainstLiveRoster(live)
+    local snapshot = massRankState.snapshot
+    if not snapshot then return false end
+    for _, rec in ipairs(snapshot.targets) do
+        if rec.status == 'pending' then
+            local liveMember = live.byName[rec.name]
+            if not liveMember then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Персонаж %s зник зі складу гільдії.'), rec.name))
+                return false
+            end
+            if not isValidRankIndex(rec.currentExpectedRank) or liveMember.rankIndex ~= rec.currentExpectedRank then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Неочікуваний ранг для %s.'), rec.name))
+                return false
+            end
+            if not canMassModifyMember(liveMember, rec.targetRank, live.myRank) then
+                rec.status = 'error'
+                stopMassRankWithReason(T('Недостатньо прав для наступного кроку.'))
+                return false
+            end
+            local dir = rec.targetRank < liveMember.rankIndex and -1 or 1
+            local nextRank = liveMember.rankIndex + dir
+            if not buildRankMacroText(liveMember.name, liveMember.rankIndex, nextRank) then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Команда для %s перевищує ліміт 255 байтів.'), rec.name))
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local massRankDrawing = false
+
+local function renderMassRankPanel(scrollOnly)
+    if not massRankPanel or not massRankPanel:IsShown() or massRankDrawing then return end
+    massRankDrawing = true
+    local names = massRankPanel.cachedNames or getGuildRankNames()
+    local myRank = getMyRankIndex()
+    local snapshot = massRankState.snapshot
+    local isLocked = snapshot ~= nil
+
+    if not scrollOnly then
+        names = getGuildRankNames()
+        massRankPanel.cachedNames = names
+        massRankPanel.altLookupCache = buildRosterLookup()
+        if not isLocked then
+            if not isValidRankIndex(massRankState.targetRank) or (isValidRankIndex(myRank) and massRankState.targetRank <= myRank) then
+                massRankState.targetRank = nil
+                for rankIndex = getMaxRankIndex(), 0, -1 do
+                    if type(names[rankIndex]) == 'string' and names[rankIndex] ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
+                        massRankState.targetRank = rankIndex
+                        break
+                    end
+                end
+            end
+        end
+
+        if massRankPanel.targetDropdown then
+            local activeTarget = snapshot and snapshot.targetRank or massRankState.targetRank
+            local tLabel = isValidRankIndex(activeTarget)
+                and formatRankName(names, activeTarget)
+                or T('Оберіть ранг')
+            UIDropDownMenu_SetText(massRankPanel.targetDropdown, T('В: ') .. tLabel)
+        end
+        if massRankPanel.fromDropdown then
+            local fLabel = massRankState.fromRank == 'all' and T('Усі') or formatRankName(names, tonumber(massRankState.fromRank))
+            UIDropDownMenu_SetText(massRankPanel.fromDropdown, T('З: ') .. fLabel)
+        end
+        if massRankPanel.roleDropdown then
+            local roleLabels = { all = T('Усі'), alt = T('Лише Твінки'), main = T('Лише Мейни'), none = T('Без зв\'язку') }
+            UIDropDownMenu_SetText(massRankPanel.roleDropdown, T('Тип: ') .. (roleLabels[massRankState.roleFilter] or T('Усі')))
+        end
+        if massRankPanel.waveDropdown then
+            local wLabels = { [99] = T('Макс.'), [5] = T('5 осіб'), [3] = T('3 особи'), [1] = T('1 особа') }
+            UIDropDownMenu_SetText(massRankPanel.waveDropdown, T('За клік: ') .. (wLabels[massRankState.waveCap] or T('Макс.')))
+        end
+
+        if massRankPanel.selectVisibleButton then
+            if isLocked or massRankState.phase == 'waiting' then
+                massRankPanel.selectVisibleButton:Disable()
+            else
+                massRankPanel.selectVisibleButton:Enable()
+            end
+        end
+        if massRankPanel.clearSelectionButton then
+            if isLocked or massRankState.phase == 'waiting' then
+                massRankPanel.clearSelectionButton:Disable()
+            else
+                massRankPanel.clearSelectionButton:Enable()
+            end
+        end
+
+        massRankPanel.visibleCache = getMassRankVisibleMembers(massRankPanel.altLookupCache)
+        local myRankArg = myRank ~= nil and myRank or false
+        local selectedCount = 0
+        if snapshot then
+            selectedCount = #snapshot.targets
+        else
+            for _, member in ipairs(rosterData) do
+                if massRankState.selected[member.name] and canMassModifyMember(member, massRankState.targetRank, myRankArg) then
+                    selectedCount = selectedCount + 1
+                end
+            end
+        end
+        if massRankPanel.countLabel then
+            massRankPanel.countLabel:SetText(string.format(T('Показано: %d · Обрано: %d'), #massRankPanel.visibleCache, selectedCount))
+        end
+
+        local wave, macroText, bytes = buildNextMassRankWave()
+        local inWave = {}
+        if wave then
+            for _, w in ipairs(wave) do inWave[w.name] = true end
+        end
+        massRankPanel.inWaveCache = inWave
+        massRankPanel.waveCache = wave or {}
+        massRankPanel.macroTextCache = macroText or ''
+        massRankPanel.bytesCache = bytes or 0
+        massRankPanel.lastVisibleFirst = nil
+        massRankPanel.lastVisibleCount = nil
+        massRankPanel.lastVisibleTotal = nil
+    end
+
+    local visible = massRankPanel.visibleCache or {}
+    local ROW_H = 30
+    local scroll = massRankPanel.scroll
+    local content = massRankPanel.content
+    local viewport = tonumber(scroll:GetHeight()) or 330
+    if viewport <= 0 then viewport = 330 end
+    local fullHeight = math.max(1, #visible * ROW_H)
+    if not scrollOnly then content:SetHeight(fullHeight) end
+    local offset = math.max(0, math.min(tonumber(scroll:GetVerticalScroll()) or 0, math.max(0, #visible * ROW_H - viewport)))
+    if offset ~= (tonumber(scroll:GetVerticalScroll()) or 0) then scroll:SetVerticalScroll(offset) end
+    local first = math.floor(offset / ROW_H) + 1
+    local rowPoolSize = #(massRankPanel.rows or {})
+    local visibleCount = math.max(0, math.min(rowPoolSize, #visible - first + 1))
+    if scrollOnly and first == massRankPanel.lastVisibleFirst and visibleCount == massRankPanel.lastVisibleCount and #visible == massRankPanel.lastVisibleTotal then
+        massRankDrawing = false
+        return
+    end
+    massRankPanel.lastVisibleFirst = first
+    massRankPanel.lastVisibleCount = visibleCount
+    massRankPanel.lastVisibleTotal = #visible
+
+    local inWave = massRankPanel.inWaveCache or {}
+    local wave = massRankPanel.waveCache or {}
+    local macroText = massRankPanel.macroTextCache or ''
+    local bytes = massRankPanel.bytesCache or 0
+    local activeWave = nil
+    if massRankState.wave then
+        activeWave = {}
+        for _, w in ipairs(massRankState.wave) do activeWave[w.name] = true end
+    end
+    local altLookup = massRankPanel.altLookupCache
+    if not altLookup and not scrollOnly then
+        altLookup = buildRosterLookup()
+        massRankPanel.altLookupCache = altLookup
+    end
+
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local muted = colors.mutedText or {0.63, 0.67, 0.73}
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    local success = colors.success or {0.41, 0.86, 0.55}
+    local warning = colors.warning or {1, 0.76, 0.42}
+    local danger = colors.danger or {1, 0.48, 0.43}
+    local infoCol = colors.info or {0.40, 0.70, 1}
+    local selEdge = colors.selEdge or {0.478, 0.541, 0.980}
+
+    for i, row in ipairs(massRankPanel.rows or {}) do
+        local idx = first + i - 1
+        local entry = visible[idx]
+        if not entry then
+            row.entry = nil
+            row:Hide()
+        else
+            local m = entry.member
+            if not entry.altMetaResolved then
+                if not altLookup then
+                    altLookup = buildRosterLookup()
+                    massRankPanel.altLookupCache = altLookup
+                end
+                entry.role, entry.mainName, entry.groupMembers = getMemberAltMeta(m, altLookup)
+                entry.altMetaResolved = true
+            end
+            local snapRec = snapshot and snapshot.byName[m.name] or nil
+            local activeTarget = snapRec and snapRec.targetRank or massRankState.targetRank
+            local eligible = canMassModifyMember(m, activeTarget, myRank ~= nil and myRank or false)
+            row.entry = entry
+            row:SetPoint('TOPLEFT', content, 'TOPLEFT', 0, -((idx - 1) * ROW_H))
+            row.stripe:SetShown(idx % 2 == 0)
+
+            local checked = snapRec ~= nil or (massRankState.selected[m.name] == true and eligible)
+            row.checkBtn:SetChecked(checked)
+            if not isLocked and eligible and massRankState.phase ~= 'waiting' then
+                row.checkBtn:Enable()
+                row.checkBtn:SetAlpha(1)
+            else
+                row.checkBtn:Disable()
+                row.checkBtn:SetAlpha(0.35)
+            end
+
+            if entry.role == 'main' then
+                row.roleBadge:Show()
+                row.roleBadge.text:SetText(T('М'))
+                row.roleBadge.text:SetTextColor(gold[1], gold[2], gold[3])
+                row.roleBadge.bg:SetColorTexture(gold[1], gold[2], gold[3], 0.18)
+                row.roleBadge.tooltipTitle = T('Мейн групи')
+                row.roleBadge.tooltipBody = entry.groupMembers and table.concat(entry.groupMembers, ', ') or ''
+            elseif entry.role == 'alt' then
+                row.roleBadge:Show()
+                row.roleBadge.text:SetText(T('Т'))
+                row.roleBadge.text:SetTextColor(selEdge[1], selEdge[2], selEdge[3])
+                row.roleBadge.bg:SetColorTexture(selEdge[1], selEdge[2], selEdge[3], 0.20)
+                row.roleBadge.tooltipTitle = T('Твінк')
+                row.roleBadge.tooltipBody = T('Мейн: ') .. tostring(entry.mainName or '—')
+            else
+                row.roleBadge:Hide()
+            end
+
+            local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.classFile]
+            if cc then
+                row.nameText:SetTextColor(cc.r, cc.g, cc.b)
+            else
+                row.nameText:SetTextColor(0.93, 0.94, 0.96)
+            end
+            row.nameText:SetText(m.name or '—')
+            row.curRankText:SetText(m.rank or (isValidRankIndex(m.rankIndex) and formatRankName(names, m.rankIndex) or '—'))
+
+            if isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
+                row.previewText:SetText(T('— (ранг >= вашого)'))
+                row.previewText:SetTextColor(muted[1], muted[2], muted[3])
+                row.stepsText:SetText('—')
+            elseif isValidRankIndex(m.rankIndex) and m.rankIndex == activeTarget then
+                row.previewText:SetText(T('Вже цільовий ранг'))
+                row.previewText:SetTextColor(muted[1], muted[2], muted[3])
+                row.stepsText:SetText('0')
+            elseif isValidRankIndex(activeTarget) and isValidRankIndex(m.rankIndex) then
+                local arrow = activeTarget < m.rankIndex and '(+) ' or '(-) '
+                row.previewText:SetText(arrow .. formatRankName(names, activeTarget))
+                if activeTarget < m.rankIndex then
+                    row.previewText:SetTextColor(success[1], success[2], success[3])
+                else
+                    row.previewText:SetTextColor(warning[1], warning[2], warning[3])
+                end
+                row.stepsText:SetText(tostring(math.abs(activeTarget - m.rankIndex)))
+            else
+                row.previewText:SetText('—')
+                row.stepsText:SetText('—')
+            end
+
+            local st = snapRec and snapRec.status or nil
+            if not snapRec and isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
+                row.statusText:SetText(T('Недостатньо прав'))
+                row.statusText:SetTextColor(muted[1], muted[2], muted[3])
+            elseif st == 'sending' or (massRankState.phase == 'waiting' and activeWave and activeWave[m.name]) then
+                row.statusText:SetText(T('Команду відправлено…'))
+                row.statusText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
+            elseif st == 'confirmed' then
+                row.statusText:SetText(T('[OK] Підтверджено ростером'))
+                row.statusText:SetTextColor(success[1], success[2], success[3])
+            elseif st == 'unknown' then
+                row.statusText:SetText(T('[?] Результат невідомий'))
+                row.statusText:SetTextColor(warning[1], warning[2], warning[3])
+            elseif st == 'error' then
+                row.statusText:SetText(T('[X] Зупинено'))
+                row.statusText:SetTextColor(danger[1], danger[2], danger[3])
+            elseif massRankState.phase ~= 'stopped' and inWave[m.name] then
+                row.statusText:SetText(string.format(T('У хвилі #%d'), massRankState.waveNumber))
+                row.statusText:SetTextColor(selEdge[1], selEdge[2], selEdge[3])
+            elseif checked then
+                if massRankState.phase == 'stopped' then
+                    row.statusText:SetText(T('Зупинено'))
+                    row.statusText:SetTextColor(muted[1], muted[2], muted[3])
+                else
+                    row.statusText:SetText(T('В черзі'))
+                    row.statusText:SetTextColor(0.93, 0.94, 0.96)
+                end
+            else
+                row.statusText:SetText('')
+            end
+            row:Show()
+        end
+    end
+
+    local countersLine = ''
+    if snapshot or massRankState.sentCommands > 0 or massRankState.confirmedSteps > 0 or massRankState.unknownCount > 0 then
+        countersLine = string.format(
+            T('Підтверджено: %d · Відправлено: %d · Невідомо: %d'),
+            massRankState.confirmedSteps,
+            massRankState.sentCommands,
+            massRankState.unknownCount
+        )
+    end
+    massRankPanel.macroText:SetText(countersLine)
+
+    local function setExecButtonState(isDanger, enabled, alphaVal)
+        local btn = massRankPanel.executeButton
+        if not btn then return end
+        if enabled then btn:Enable() else btn:Disable() end
+        if type(btn.SetAlpha) == 'function' then
+            btn:SetAlpha(alphaVal or (enabled and 1 or 0.45))
+        end
+        local fillCol = isDanger and (colors.dangerButton or {0.38, 0.12, 0.13, 1}) or (colors.primaryButton or {0.20, 0.31, 0.56, 1})
+        local edgeCol = isDanger and (colors.dangerButtonEdge or {0.82, 0.32, 0.30, 1}) or (colors.primaryButtonEdge or {0.33, 0.47, 0.76, 1})
+        for _, t in ipairs(btn.fillParts or {}) do
+            t:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], fillCol[4] or 1)
+            t.color = fillCol
+        end
+        for _, t in ipairs(btn.ringParts or {}) do
+            t:SetVertexColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1)
+            t.color = edgeCol
+        end
+    end
+
+    if massRankState.phase == 'stopped' then
+        massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or ''))
+        massRankPanel.summaryText:SetTextColor(danger[1], danger[2], danger[3])
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
+        setExecButtonState(true, false, 0.75)
+        massRankPanel.executeButton:SetText(T('Зупинено'))
+        massRankPanel.stopButton:Hide()
+    elseif massRankState.phase == 'waiting' then
+        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber))
+        massRankPanel.summaryText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
+        setExecButtonState(false, false, 0.55)
+        massRankPanel.executeButton:SetText(T('Очікування...'))
+        massRankPanel.stopButton:Show()
+    elseif massRankState.phase == 'completed' or (#wave == 0 and massRankState.completedWaves > 0) then
+        massRankPanel.summaryText:SetText(string.format(T('Завершено за %d хвиль(і). Усі кроки підтверджено.'), massRankState.completedWaves))
+        massRankPanel.summaryText:SetTextColor(success[1], success[2], success[3])
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
+        setExecButtonState(false, false, 0.45)
+        massRankPanel.executeButton:SetText(T('Змінити ранги'))
+        massRankPanel.stopButton:Hide()
+    elseif #wave == 0 then
+        massRankPanel.summaryText:SetText(T('Оберіть кандидатів (або відфільтруйте й натисніть «Обрати видимих»).'))
+        massRankPanel.summaryText:SetTextColor(muted[1], muted[2], muted[3])
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
+        setExecButtonState(false, false, 0.45)
+        massRankPanel.executeButton:SetText(T('Змінити ранги'))
+        massRankPanel.stopButton:Hide()
+    else
+        local summaryLine = string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave)
+        if massRankState.lastNotice then
+            summaryLine = massRankState.lastNotice .. ' | ' .. summaryLine
+            massRankPanel.summaryText:SetTextColor(warning[1], warning[2], warning[3])
+        else
+            massRankPanel.summaryText:SetTextColor(0.93, 0.94, 0.96)
+        end
+        massRankPanel.summaryText:SetText(summaryLine)
+        massRankPanel.bytesText:SetText(string.format(T('Макрос: %d / %d B'), bytes, MAX_SECURE_MACRO_BYTES))
+        setExecButtonState(false, true, 1)
+        massRankPanel.executeButton:SetText(string.format(T('Застосувати (%d ос.)'), #wave))
+        massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0 or snapshot ~= nil)
+    end
+    massRankDrawing = false
+end
+
+local function finalizeWaveTimeout()
+    local pendingWave = massRankState.wave or {}
+    local anyChanged = false
+    for _, w in ipairs(pendingWave) do
+        local rec = massRankState.snapshot and massRankState.snapshot.byName[w.name] or nil
+        if rec then
+            if rec.status == 'sending' then
+                rec.status = 'unknown'
+            elseif rec.status ~= 'unknown' and rec.status ~= 'error' then
+                anyChanged = true
+            end
+        end
+    end
+    local reason = anyChanged
+        and T('Частина хвилі не підтвердилася ростером. Натисніть «Скинути» перед продовженням.')
+        or T('Сервер не підтвердив жодної зміни з хвилі.')
+    stopMassRankWithReason(reason)
+    renderMassRankPanel()
+end
+
+local function scheduleMassRankRetry(opToken, wToken)
+    if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+        return
+    end
+    if massRankState.retryScheduled then return end
+    if not C_Timer or type(C_Timer.After) ~= 'function' then
+        if massRankState.confirmationRetries >= MAX_RANK_CONFIRMATION_RETRIES then
+            finalizeWaveTimeout()
+            return
+        end
+        massRankState.confirmationRetries = massRankState.confirmationRetries + 1
+        Roster:RequestUpdate()
+        return
+    end
+    massRankState.retryScheduled = true
+    C_Timer.After(RANK_CONFIRMATION_RETRY_DELAY, function()
+        if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+            return
+        end
+        massRankState.retryScheduled = false
+        if massRankState.confirmationRetries >= MAX_RANK_CONFIRMATION_RETRIES then
+            finalizeWaveTimeout()
+            return
+        end
+        massRankState.confirmationRetries = massRankState.confirmationRetries + 1
+        Roster:RequestUpdate()
+        scheduleMassRankRetry(opToken, wToken)
+    end)
+end
+
+local function handleMassRankRosterUpdate()
+    if massRankState.phase ~= 'waiting' or not massRankState.wave or not massRankState.snapshot then return end
+    local pending = 0
+    local unexpected = false
+    local stopReason = nil
+    for _, w in ipairs(massRankState.wave) do
+        local rec = massRankState.snapshot.byName[w.name]
+        if rec and rec.status == 'sending' then
+            local current = findRosterMemberByName(w.name)
+            if not current then
+                rec.status = 'error'
+                if not stopReason then
+                    stopReason = string.format(T('Персонаж %s зник зі складу гільдії.'), w.name)
+                end
+                unexpected = true
+            elseif current.rankIndex == w.expectedNextRank then
+                rec.currentExpectedRank = current.rankIndex
+                rec.stepsDone = rec.stepsDone + 1
+                massRankState.confirmedSteps = massRankState.confirmedSteps + 1
+                if current.rankIndex == rec.targetRank then
+                    rec.status = 'confirmed'
+                else
+                    rec.status = 'pending'
+                end
+            elseif current.rankIndex == w.sentFromRank then
+                pending = pending + 1
+            else
+                rec.status = 'error'
+                if not stopReason then
+                    stopReason = string.format(T('Неочікуваний ранг для %s.'), w.name)
+                end
+                unexpected = true
+            end
+        end
+    end
+    if unexpected then
+        for _, w in ipairs(massRankState.wave) do
+            local rec = massRankState.snapshot.byName[w.name]
+            if rec and rec.status == 'sending' then
+                rec.status = 'unknown'
+            end
+        end
+        stopMassRankWithReason(stopReason)
+        renderMassRankPanel()
+        return
+    end
+    if pending == 0 then
+        massRankState.wave = nil
+        massRankState.waveToken = massRankState.waveToken + 1
+        massRankState.retryScheduled = false
+        massRankState.confirmationRetries = 0
+        massRankState.completedWaves = massRankState.completedWaves + 1
+        massRankState.waveNumber = massRankState.waveNumber + 1
+        local hasMorePending = false
+        for _, rec in ipairs(massRankState.snapshot.targets) do
+            if rec.status == 'pending' then
+                hasMorePending = true
+                break
+            end
+        end
+        massRankState.phase = hasMorePending and 'idle' or 'completed'
+    end
+    renderMassRankPanel()
+end
+
+local function createMassRankPanel(hostFrame)
+    if massRankPanel then return massRankPanel end
+    local p = CreateFrame('Frame', 'OldKrakenRosterMassRankEmbedded', hostFrame)
+    p:SetPoint('TOPLEFT', hostFrame, 'TOPLEFT', 0, -46)
+    p:SetSize(900, 561)
+    if p.SetFrameLevel and hostFrame.GetFrameLevel then
+        p:SetFrameLevel((hostFrame:GetFrameLevel() or 1) + 10)
+    end
+    p:EnableMouse(true)
+    if p.CreateTexture then
+        local bg = p:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(p)
+        local c = OldKraken.UIStyle and OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.window
+        if bg.SetColorTexture then
+            bg:SetColorTexture(c and c[1] or 0.025, c and c[2] or 0.035, c and c[3] or 0.055, 1)
+        end
+    end
+
+    OldKraken.UIStyle.Panel(p, 0, 0, 900, 82)
+    OldKraken.UIStyle.Panel(p, 0, -90, 900, 396)
+    OldKraken.UIStyle.Panel(p, 0, -494, 900, 67)
+
+    local fromDD = CreateFrame('Frame', 'OldKrakenMassRankFromDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(fromDD, {rounded = true})
+    fromDD:SetPoint('TOPLEFT', p, 'TOPLEFT', -4, -6)
+    UIDropDownMenu_SetWidth(fromDD, 144)
+    UIDropDownMenu_JustifyText(fromDD, 'LEFT')
+    UIDropDownMenu_Initialize(fromDD, function(_, level)
+        if level ~= 1 then return end
+        local allInfo = UIDropDownMenu_CreateInfo()
+        allInfo.text = T('Усі ранги')
+        allInfo.value = 'all'
+        allInfo.checked = massRankState.fromRank == 'all'
+        allInfo.func = function() massRankState.fromRank = 'all'; renderMassRankPanel() end
+        UIDropDownMenu_AddButton(allInfo, level)
+        local names = getGuildRankNames()
+        for rankIndex = 0, getMaxRankIndex() do
+            local rName = names[rankIndex]
+            if type(rName) == 'string' and rName ~= '' then
+                local idxStr = tostring(rankIndex)
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = rName
+                info.value = idxStr
+                info.checked = massRankState.fromRank == idxStr
+                info.func = function() massRankState.fromRank = idxStr; renderMassRankPanel() end
+                UIDropDownMenu_AddButton(info, level)
+            end
+        end
+    end)
+    p.fromDropdown = fromDD
+
+    local rankArrow = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    rankArrow:SetPoint('TOPLEFT', p, 'TOPLEFT', 177, -15)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rankArrow, 12, true) end
+    local arrowCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    rankArrow:SetTextColor(arrowCol[1], arrowCol[2], arrowCol[3])
+    rankArrow:SetText('->')
+
+    local targetDD = CreateFrame('Frame', 'OldKrakenMassRankTargetDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(targetDD, {rounded = true})
+    targetDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 180, -6)
+    UIDropDownMenu_SetWidth(targetDD, 144)
+    UIDropDownMenu_JustifyText(targetDD, 'LEFT')
+    UIDropDownMenu_Initialize(targetDD, function(_, level)
+        if level ~= 1 or massRankState.snapshot ~= nil then return end
+        local names = getGuildRankNames()
+        local myRank = getMyRankIndex()
+        for rankIndex = 0, getMaxRankIndex() do
+            local rName = names[rankIndex]
+            if type(rName) == 'string' and rName ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
+                local idx = rankIndex
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = rName
+                info.value = idx
+                info.checked = massRankState.targetRank == idx
+                info.func = function()
+                    if massRankState.snapshot ~= nil then return end
+                    massRankState.targetRank = idx
+                    resetMassRankOperation(false)
+                    renderMassRankPanel()
+                end
+                UIDropDownMenu_AddButton(info, level)
+            end
+        end
+    end)
+    p.targetDropdown = targetDD
+
+    local selectVisBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(selectVisBtn, nil, {rounded = true})
+    selectVisBtn:SetSize(134, 28)
+    selectVisBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -226, -9)
+    selectVisBtn:SetText(T('Обрати видимих'))
+    selectVisBtn:SetScript('OnClick', function()
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
+        local myRank = getMyRankIndex()
+        local myRankArg = myRank ~= nil and myRank or false
+        for _, entry in ipairs(p.visibleCache or {}) do
+            if canMassModifyMember(entry.member, massRankState.targetRank, myRankArg) then
+                massRankState.selected[entry.member.name] = true
+            end
+        end
+        renderMassRankPanel()
+    end)
+    p.selectVisibleButton = selectVisBtn
+
+    local clearBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(clearBtn, nil, {rounded = true})
+    clearBtn:SetSize(118, 28)
+    clearBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -100, -9)
+    clearBtn:SetText(T('Зняти вибір'))
+    clearBtn:SetScript('OnClick', function()
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
+        massRankState.selected = {}
+        renderMassRankPanel()
+    end)
+    p.clearSelectionButton = clearBtn
+
+    local resetBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(resetBtn, nil, {rounded = true})
+    resetBtn:SetSize(82, 28)
+    resetBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -12, -9)
+    resetBtn:SetText(T('Скинути'))
+    resetBtn:SetScript('OnClick', function()
+        massRankState.fromRank = 'all'
+        massRankState.roleFilter = 'all'
+        massRankState.search = ''
+        if p.searchBox and type(p.searchBox.SetText) == 'function' then
+            p.searchBox:SetText('')
+        end
+        if p.searchHint then
+            local focused = p.searchBox and type(p.searchBox.HasFocus) == 'function' and p.searchBox:HasFocus()
+            p.searchHint:SetShown(not focused)
+        end
+        resetMassRankOperation(true)
+        renderMassRankPanel()
+    end)
+    p.resetButton = resetBtn
+
+    local searchBox = CreateFrame('EditBox', 'OldKrakenMassRankSearchBox', p, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(searchBox, {rounded = true})
+    searchBox:SetSize(204, 34)
+    searchBox:SetPoint('TOPLEFT', p, 'TOPLEFT', 12, -43)
+    searchBox:SetAutoFocus(false)
+    searchBox:SetTextInsets(8, 8, 0, 0)
+    local searchHint = searchBox:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    searchHint:SetPoint('LEFT', searchBox, 'LEFT', 10, 0)
+    searchHint:SetText(T("Ім'я або мейн..."))
+    local hintMuted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
+    searchHint:SetTextColor(hintMuted[1], hintMuted[2], hintMuted[3])
+    searchHint:SetShown((massRankState.search or '') == '')
+    searchBox:SetScript('OnEditFocusGained', function() searchHint:Hide() end)
+    searchBox:SetScript('OnEditFocusLost', function(self) searchHint:SetShown((self:GetText() or '') == '') end)
+    searchBox:SetScript('OnTextChanged', function(self)
+        massRankState.search = self:GetText() or ''
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        searchHint:SetShown(not focused and massRankState.search == '')
+        renderMassRankPanel()
+    end)
+    searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    p.searchBox = searchBox
+    p.searchHint = searchHint
+
+    local roleDD = CreateFrame('Frame', 'OldKrakenMassRankRoleDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(roleDD, {rounded = true})
+    roleDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 213, -42)
+    UIDropDownMenu_SetWidth(roleDD, 135)
+    UIDropDownMenu_JustifyText(roleDD, 'LEFT')
+    UIDropDownMenu_Initialize(roleDD, function(_, level)
+        if level ~= 1 then return end
+        for _, opt in ipairs({{'all', T('Усі')}, {'alt', T('Лише Твінки')}, {'main', T('Лише Мейни')}, {'none', T('Без зв\'язку')}}) do
+            local val, lbl = opt[1], opt[2]
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = lbl
+            info.value = val
+            info.checked = massRankState.roleFilter == val
+            info.func = function() massRankState.roleFilter = val; renderMassRankPanel() end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    p.roleDropdown = roleDD
+
+    local waveDD = CreateFrame('Frame', 'OldKrakenMassRankWaveDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(waveDD, {rounded = true})
+    waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 373, -42)
+    UIDropDownMenu_SetWidth(waveDD, 115)
+    UIDropDownMenu_JustifyText(waveDD, 'LEFT')
+    UIDropDownMenu_Initialize(waveDD, function(_, level)
+        if level ~= 1 then return end
+        for _, opt in ipairs({{99, T('Макс.')}, {5, T('5 осіб')}, {3, T('3 особи')}, {1, T('1 особа')}}) do
+            local val, lbl = opt[1], opt[2]
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = lbl
+            info.value = val
+            info.checked = massRankState.waveCap == val
+            info.func = function()
+                massRankState.waveCap = val
+                renderMassRankPanel()
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    p.waveDropdown = waveDD
+
+    local countLabel = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    countLabel:SetPoint('RIGHT', p, 'TOPRIGHT', -14, -59)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(countLabel, 12) end
+    local mutedCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
+    countLabel:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+    p.countLabel = countLabel
+
+    local function hdr(txt, x, w)
+        local fs = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        fs:SetPoint('TOPLEFT', p, 'TOPLEFT', x, -99)
+        fs:SetWidth(w)
+        fs:SetJustifyH('LEFT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(fs, 11, true) end
+        fs:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+        fs:SetText(txt)
+    end
+    hdr(T("ІМ'Я · М/Т"), 42, 200)
+    hdr(T('ПОТОЧНИЙ'), 250, 110)
+    hdr(T("ПРЕВ'Ю"), 370, 170)
+    hdr(T('КРОКИ'), 550, 50)
+    hdr(T('СТАТУС'), 615, 260)
+
+    local div = p:CreateTexture(nil, 'ARTWORK')
+    div:SetPoint('TOPLEFT', p, 'TOPLEFT', 1, -118)
+    div:SetSize(898, 1)
+    div:SetColorTexture(unpack(OldKraken.UIStyle.Colors.divider))
+
+    local scroll = CreateFrame('ScrollFrame', 'OldKrakenMassRankScrollFrame', p, 'UIPanelScrollFrameTemplate')
+    scroll:SetPoint('TOPLEFT', p, 'TOPLEFT', 1, -120)
+    scroll:SetPoint('BOTTOMRIGHT', p, 'BOTTOMRIGHT', -6, 74)
+    scroll:EnableMouseWheel(true)
+    if scroll.SetClipsChildren then pcall(scroll.SetClipsChildren, scroll, true) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(scroll, {inside = true, autoHide = false}) end
+    local content = CreateFrame('Frame', nil, scroll)
+    content:SetSize(876, 1)
+    scroll:SetScrollChild(content)
+    p.scroll = scroll
+    p.content = content
+
+    scroll:SetScript('OnMouseWheel', function(self, delta)
+        local cur = self:GetVerticalScroll()
+        local maxV = math.max(0, content:GetHeight() - self:GetHeight())
+        self:SetVerticalScroll(math.max(0, math.min(maxV, cur - delta * 90)))
+    end)
+    scroll:SetScript('OnVerticalScroll', function() renderMassRankPanel(true) end)
+
+    p.rows = {}
+    local zebra = OldKraken.UIStyle.Colors.zebra or {1, 1, 1, 0.035}
+    for i = 1, 12 do
+        local row = CreateFrame('Frame', nil, content)
+        row:SetSize(876, 30)
+        local stripe = row:CreateTexture(nil, 'BACKGROUND')
+        stripe:SetAllPoints(row)
+        stripe:SetColorTexture(unpack(zebra))
+        row.stripe = stripe
+
+        local cb = CreateFrame('CheckButton', nil, row, 'UICheckButtonTemplate')
+        cb:SetSize(22, 22)
+        cb:SetPoint('LEFT', row, 'LEFT', 10, 0)
+        cb:SetScript('OnClick', function(self)
+            if not row.entry or massRankState.snapshot ~= nil or massRankState.phase == 'waiting' then return end
+            local name = row.entry.member.name
+            massRankState.selected[name] = self:GetChecked() == true
+            renderMassRankPanel()
+        end)
+        row.checkBtn = cb
+
+        local badge = CreateFrame('Frame', nil, row)
+        badge:SetSize(16, 16)
+        badge:SetPoint('LEFT', row, 'LEFT', 40, 0)
+        badge:EnableMouse(true)
+        local bBg = badge:CreateTexture(nil, 'BACKGROUND')
+        bBg:SetAllPoints(badge)
+        badge.bg = bBg
+        local bTxt = badge:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        bTxt:SetPoint('CENTER', badge, 'CENTER', 0, 0)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(bTxt, 10, true) end
+        badge.text = bTxt
+        badge:SetScript('OnEnter', function(self)
+            if not self.tooltipTitle or not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(self.tooltipTitle)
+            if self.tooltipBody and self.tooltipBody ~= '' then
+                GameTooltip:AddLine(self.tooltipBody, 0.9, 0.9, 0.9, true)
+            end
+            GameTooltip:Show()
+        end)
+        badge:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        row.roleBadge = badge
+
+        local function colFS(x, w, just)
+            local fs = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+            fs:SetPoint('LEFT', row, 'LEFT', x, 0)
+            fs:SetWidth(w)
+            fs:SetJustifyH(just or 'LEFT')
+            if fs.SetWordWrap then fs:SetWordWrap(false) end
+            if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(fs, 12) end
+            return fs
+        end
+        row.nameText = colFS(60, 182)
+        row.curRankText = colFS(249, 110)
+        row.previewText = colFS(369, 170)
+        row.stepsText = colFS(549, 50, 'CENTER')
+        row.statusText = colFS(614, 255)
+        row:Hide()
+        p.rows[i] = row
+    end
+
+    local summaryText = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    summaryText:SetPoint('TOPLEFT', p, 'TOPLEFT', 14, -504)
+    summaryText:SetWidth(710)
+    summaryText:SetJustifyH('LEFT')
+    if summaryText.SetWordWrap then summaryText:SetWordWrap(false) end
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(summaryText, 12, true) end
+    p.summaryText = summaryText
+
+    local bytesText = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    bytesText:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -14, -504)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(bytesText, 11) end
+    bytesText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+    p.bytesText = bytesText
+
+    local macroText = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    macroText:SetPoint('TOPLEFT', p, 'TOPLEFT', 14, -528)
+    macroText:SetWidth(580)
+    macroText:SetJustifyH('LEFT')
+    if macroText.SetWordWrap then macroText:SetWordWrap(false) end
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(macroText, 11) end
+    macroText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+    p.macroText = macroText
+
+    local stopBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(stopBtn, 'danger', {rounded = true})
+    stopBtn:SetSize(96, 28)
+    stopBtn:SetPoint('BOTTOMRIGHT', p, 'BOTTOMRIGHT', -176, 10)
+    stopBtn:SetText(T('Зупинити'))
+    stopBtn:SetScript('OnClick', function()
+        if massRankState.snapshot and massRankState.wave then
+            for _, w in ipairs(massRankState.wave) do
+                local rec = massRankState.snapshot.byName[w.name]
+                if rec and rec.status == 'sending' then
+                    rec.status = 'unknown'
+                end
+            end
+        end
+        stopMassRankWithReason(T('користувачем. Натисніть «Скинути».'))
+        renderMassRankPanel()
+    end)
+    stopBtn:Hide()
+    p.stopButton = stopBtn
+
+    local execBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate, SecureActionButtonTemplate')
+    OldKraken.UIStyle.Button(execBtn, 'primary', {rounded = true})
+    execBtn:SetSize(156, 28)
+    execBtn:SetPoint('BOTTOMRIGHT', p, 'BOTTOMRIGHT', -12, 10)
+    execBtn:SetText(T('Змінити ранги'))
+    if type(execBtn.RegisterForClicks) == 'function' then execBtn:RegisterForClicks('LeftButtonUp') end
+    execBtn:SetAttribute('useOnKeyDown', false)
+    clearRankConfirmAttributes(execBtn)
+    execBtn:Disable()
+    p.executeButton = execBtn
+
+    execBtn:SetScript('PreClick', function(self)
+        massRankState.armed = false
+        if isInCombatLockdown() then
+            massRankState.lastNotice = T('Неможливо змінювати ранги під час бою.')
+            chatError(massRankState.lastNotice)
+            renderMassRankPanel()
+            return
+        end
+        if massRankState.phase ~= 'idle' then
+            clearRankConfirmAttributes(self)
+            return
+        end
+        local live, liveErr = readLiveRosterSnapshot()
+        if not live then
+            stopMassRankWithReason(liveErr)
+            renderMassRankPanel()
+            return
+        end
+        if not massRankState.snapshot then
+            massRankState.snapshot = createMassRankSnapshotFromLive(live)
+        end
+        if not massRankState.snapshot then
+            clearRankConfirmAttributes(self)
+            return
+        end
+        if not validateSnapshotAgainstLiveRoster(live) then
+            renderMassRankPanel()
+            return
+        end
+        local wave, macro, _, waveErr = buildNextMassRankWave(live)
+        if waveErr then
+            stopMassRankWithReason(waveErr)
+            renderMassRankPanel()
+            return
+        end
+        if not wave or #wave == 0 or not macro or macro == '' then
+            clearRankConfirmAttributes(self)
+            return
+        end
+        self:SetAttribute('type', 'macro')
+        self:SetAttribute('macrotext', macro)
+        massRankState.wave = wave
+        massRankState.armed = true
+        massRankState.lastNotice = nil
+        massRankState.confirmationRetries = 0
+        massRankState.retryScheduled = false
+    end)
+
+    execBtn:SetScript('PostClick', function(self)
+        clearRankConfirmAttributes(self)
+        if not massRankState.armed or not massRankState.wave or not massRankState.snapshot then return end
+        massRankState.armed = false
+        massRankState.phase = 'waiting'
+        massRankState.waveToken = massRankState.waveToken + 1
+        massRankState.sentCommands = massRankState.sentCommands + #massRankState.wave
+        for _, w in ipairs(massRankState.wave) do
+            local rec = massRankState.snapshot.byName[w.name]
+            if rec then
+                rec.status = 'sending'
+            end
+        end
+        renderMassRankPanel()
+        local opToken = massRankState.operationToken
+        local wToken = massRankState.waveToken
+        if C_Timer and type(C_Timer.After) == 'function' then
+            C_Timer.After(0.5, function()
+                if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+                    return
+                end
+                Roster:RequestUpdate()
+                scheduleMassRankRetry(opToken, wToken)
+            end)
+        else
+            Roster:RequestUpdate()
+            scheduleMassRankRetry(opToken, wToken)
+        end
+    end)
+
+    p:SetScript('OnHide', function()
+        if massRankPanel and massRankPanel.executeButton then
+            clearRankConfirmAttributes(massRankPanel.executeButton)
+        end
+        massRankState.armed = false
+        massRankState.retryScheduled = false
+        massRankState.waveToken = massRankState.waveToken + 1
+        if massRankState.phase == 'waiting' then
+            if massRankState.snapshot and massRankState.wave then
+                for _, w in ipairs(massRankState.wave) do
+                    local rec = massRankState.snapshot.byName[w.name]
+                    if rec and rec.status == 'sending' then
+                        rec.status = 'unknown'
+                    end
+                end
+            end
+            stopMassRankWithReason(T('операцію зупинено через закриття вкладки.'))
+        end
+    end)
+
+    p:Hide()
+    massRankPanel = p
+    return p
+end
+
 local function ensureMemberMenu()
     if memberMenu then return memberMenu end
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
@@ -1367,12 +2706,31 @@ local function UpdateFilterButtonLabels()
     if rosterFrame.rankDropdown then
         UIDropDownMenu_SetText(rosterFrame.rankDropdown, RankFilterLabel(rankFilter))
     end
+    if rosterFrame.inactivityDropdown then
+        UIDropDownMenu_SetText(rosterFrame.inactivityDropdown, InactivityFilterLabel(inactivityFilter))
+    end
+    if rosterFrame.sortDropdown then
+        UIDropDownMenu_SetText(rosterFrame.sortDropdown, SortModeLabel())
+    end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    local normalText = colors.text or {0.93, 0.94, 0.96}
+    local mutedText = colors.mutedText or {0.63, 0.67, 0.73}
+    local extActive = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
     if rosterFrame.filtersButton then
-        local active = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil)
         local lbl = type(rosterFrame.filtersButton.GetFontString) == 'function' and rosterFrame.filtersButton:GetFontString()
-        local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
         if lbl and type(lbl.SetTextColor) == 'function' then
-            local c = active and (colors.brandGold or {0.88, 0.69, 0.32}) or (colors.text or {0.93, 0.94, 0.96})
+            local c = extActive and gold or normalText
+            lbl:SetTextColor(c[1], c[2], c[3])
+        end
+    end
+    if rosterFrame.resetButton then
+        local anyFilter = extActive
+            or (settings and ((settings.search or '') ~= '' or settings.status ~= 'all' or settings.class ~= 'ALL'))
+            or addonFilter ~= 'all'
+        local lbl = type(rosterFrame.resetButton.GetFontString) == 'function' and rosterFrame.resetButton:GetFontString()
+        if lbl and type(lbl.SetTextColor) == 'function' then
+            local c = anyFilter and gold or mutedText
             lbl:SetTextColor(c[1], c[2], c[3])
         end
     end
@@ -1380,20 +2738,6 @@ local function UpdateFilterButtonLabels()
         local focused = rosterFrame.searchBox and type(rosterFrame.searchBox.HasFocus) == "function" and rosterFrame.searchBox:HasFocus()
         rosterFrame.searchHint:SetShown(not focused and (settings.search or "") == "")
     end
-end
-
-local function stripRealmName(name)
-    if type(name) ~= 'string' or name == '' then return '' end
-    return string.match(name, '^([^%-]+)') or name
-end
-
-local function buildRosterLookup()
-    local lookup = {}
-    for _, member in ipairs(rosterData) do
-        local short = stripRealmName(member.name)
-        if short ~= '' then lookup[short] = member end
-    end
-    return lookup
 end
 
 local function MatchesFilters(member)
@@ -1432,6 +2776,12 @@ local function MatchesFilters(member)
         return false
     end
 
+    if inactivityFilter ~= 'all' then
+        if member.isOnline or not matchesInactivityFilter(member.lastOnline, inactivityFilter) then
+            return false
+        end
+    end
+
     if addonFilter ~= 'all' then
         if addonFilter:sub(1, 4) == 'ver:' then
             if IsAlphaVersionFilterEnabled() and GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
@@ -1461,6 +2811,20 @@ local function SortMembers(a, b)
     elseif key == "rank" then
         left = a.rankIndex or 0
         right = b.rankIndex or 0
+    elseif key == "lastOnline" then
+        local aa, bb = a.lastOnline, b.lastOnline
+        if (aa ~= nil) ~= (bb ~= nil) then return aa ~= nil end
+        if aa and bb then
+            local av, bv = aa.years, bb.years
+            if av == bv then av, bv = aa.months, bb.months end
+            if av == bv then av, bv = aa.days, bb.days end
+            if av == bv then av, bv = aa.hours, bb.hours end
+            if av ~= bv then
+                if asc then return av < bv end
+                return av > bv
+            end
+        end
+        return (a.nameLower or string.lower(a.name or "")) < (b.nameLower or string.lower(b.name or ""))
     elseif key == "zone" then
         if not a.isOnline then
             local aa, bb = a.lastOnline, b.lastOnline
@@ -1626,22 +2990,26 @@ local function CreateRosterWindow(parent)
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
     if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
-        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26})
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26, center = true})
         rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, 0)
         rosterSubTab:SetActive(true)
 
-        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26})
+        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26, center = true})
         historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
         historySubTab:SetActive(false)
 
         local function showRosterTab()
             if CloseMemberProfile then CloseMemberProfile() end
             if frame.historyPanel then frame.historyPanel:Hide() end
+            if frame.massRankPanel then frame.massRankPanel:Hide() end
             rosterSubTab:SetActive(true)
             historySubTab:SetActive(false)
+            if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
         local function showHistoryTab()
             if CloseMemberProfile then CloseMemberProfile() end
+            if frame.filtersPopover then frame.filtersPopover:Hide() end
+            if frame.massRankPanel then frame.massRankPanel:Hide() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
                 OldKraken.GuildRosterHistory:RequestLog()
@@ -1649,12 +3017,38 @@ local function CreateRosterWindow(parent)
             end
             rosterSubTab:SetActive(false)
             historySubTab:SetActive(true)
+            if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
         frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
         rosterSubTab:SetScript("OnClick", showRosterTab)
         historySubTab:SetScript("OnClick", showHistoryTab)
         frame.rosterSubTab = rosterSubTab
         frame.historySubTab = historySubTab
+
+        local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 116, height = 26, center = true})
+        if type(massRankSubTab) == 'table' then
+            massRankSubTab:SetPoint("TOPLEFT", historySubTab, "TOPRIGHT", 8, 0)
+            if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(false) end
+            local function showMassRankTab()
+                if CloseMemberProfile then CloseMemberProfile() end
+                if frame.filtersPopover then frame.filtersPopover:Hide() end
+                if frame.historyPanel then frame.historyPanel:Hide() end
+                if not frame.massRankPanel then
+                    frame.massRankPanel = createMassRankPanel(frame)
+                end
+                frame.massRankPanel:Show()
+                renderMassRankPanel()
+                rosterSubTab:SetActive(false)
+                historySubTab:SetActive(false)
+                if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(true) end
+            end
+            massRankSubTab:SetScript("OnClick", showMassRankTab)
+            if type(massRankSubTab.SetShown) == 'function' then
+                massRankSubTab:SetShown(hasNativeGuildRankPermission('promote') or hasNativeGuildRankPermission('demote'))
+            end
+            frame.massRankSubTab = massRankSubTab
+        end
+        frame.showRosterTab = showRosterTab
     end
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
@@ -1804,11 +3198,11 @@ local function CreateRosterWindow(parent)
     local catcherParent = UIParent or frame
     local filtersCatcher = CreateFrame("Button", nil, catcherParent)
     filtersCatcher:SetAllPoints(catcherParent)
-    if type(filtersCatcher.SetFrameStrata) == "function" and type(frame.GetFrameStrata) == "function" then
-        filtersCatcher:SetFrameStrata(frame:GetFrameStrata())
+    if type(filtersCatcher.SetFrameStrata) == "function" then
+        filtersCatcher:SetFrameStrata("DIALOG")
     end
-    if type(filtersCatcher.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
-        filtersCatcher:SetFrameLevel((frame:GetFrameLevel() or 1) + 18)
+    if type(filtersCatcher.SetFrameLevel) == "function" then
+        filtersCatcher:SetFrameLevel(1)
     end
     if type(filtersCatcher.EnableMouse) == "function" then filtersCatcher:EnableMouse(true) end
     if type(filtersCatcher.RegisterForClicks) == "function" then
@@ -1817,11 +3211,14 @@ local function CreateRosterWindow(parent)
     filtersCatcher:Hide()
     frame.filtersCatcher = filtersCatcher
 
-    local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", frame)
-    filtersPopover:SetSize(288, 102)
+    local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", UIParent or frame)
+    filtersPopover:SetSize(316, 190)
     filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
-    if type(filtersPopover.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
-        filtersPopover:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    if type(filtersPopover.SetFrameStrata) == "function" then
+        filtersPopover:SetFrameStrata("FULLSCREEN")
+    end
+    if type(filtersPopover.SetFrameLevel) == "function" then
+        filtersPopover:SetFrameLevel(10)
     end
     if type(filtersPopover.EnableMouse) == "function" then filtersPopover:EnableMouse(true) end
     local popColors = OldKraken.UIStyle.Colors or {}
@@ -1875,12 +3272,26 @@ local function CreateRosterWindow(parent)
     end
 
     filtersPopover:SetScript("OnShow", function()
+        if type(frame.GetEffectiveScale) == "function" and type(UIParent) == "table" and type(UIParent.GetEffectiveScale) == "function" and type(filtersPopover.SetScale) == "function" then
+            local uiScale = UIParent:GetEffectiveScale()
+            local frameScale = frame:GetEffectiveScale()
+            if type(uiScale) == "number" and uiScale > 0 and type(frameScale) == "number" and frameScale > 0 then
+                filtersPopover:SetScale(frameScale / uiScale)
+            end
+        end
+        filtersPopover:ClearAllPoints()
+        filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
+        if type(filtersCatcher.SetFrameStrata) == "function" then filtersCatcher:SetFrameStrata("DIALOG") end
+        if type(filtersCatcher.SetFrameLevel) == "function" then filtersCatcher:SetFrameLevel(1) end
+        if type(filtersPopover.SetFrameStrata) == "function" then filtersPopover:SetFrameStrata("FULLSCREEN") end
+        if type(filtersPopover.SetFrameLevel) == "function" then filtersPopover:SetFrameLevel(10) end
         filtersCatcher:Show()
         setPopoverSpecial(true)
     end)
     filtersPopover:SetScript("OnHide", function()
         filtersCatcher:Hide()
         setPopoverSpecial(false)
+        if type(CloseDropDownMenus) == "function" then CloseDropDownMenus() end
     end)
     filtersCatcher:SetScript("OnClick", function()
         filtersPopover:Hide()
@@ -1906,7 +3317,7 @@ local function CreateRosterWindow(parent)
 
     local rankDropdown = CreateFrame("Frame", "OldKrakenRosterRankDropdown", filtersPopover, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(rankDropdown, {rounded = true})
-    rankDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68 - 16, -10)
+    rankDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -10)
     UIDropDownMenu_SetWidth(rankDropdown, 174)
     UIDropDownMenu_JustifyText(rankDropdown, "LEFT")
     UIDropDownMenu_Initialize(rankDropdown, function(_, level)
@@ -1953,7 +3364,7 @@ local function CreateRosterWindow(parent)
     local minLevelBox = CreateFrame("EditBox", "OldKrakenRosterMinLevel", filtersPopover, "InputBoxTemplate")
     OldKraken.UIStyle.Input(minLevelBox, {rounded = true})
     minLevelBox:SetSize(46, 28)
-    minLevelBox:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68, -56)
+    minLevelBox:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108, -56)
     minLevelBox:SetAutoFocus(false)
     if minLevelBox.SetNumeric then minLevelBox:SetNumeric(true) end
     if minLevelBox.SetMaxLetters then minLevelBox:SetMaxLetters(2) end
@@ -2025,6 +3436,77 @@ local function CreateRosterWindow(parent)
         filtersPopover:Hide()
     end)
     frame.maxLevelBox = maxLevelBox
+
+    local inactivityLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    inactivityLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -108)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(inactivityLabel, 12, false) end
+    inactivityLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    inactivityLabel:SetText(T("Останній вхід:"))
+
+    local inactivityDropdown = CreateFrame("Frame", "OldKrakenRosterInactivityDropdown", filtersPopover, "UIDropDownMenuTemplate")
+    OldKraken.UIStyle.Dropdown(inactivityDropdown, {rounded = true})
+    inactivityDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -98)
+    UIDropDownMenu_SetWidth(inactivityDropdown, 174)
+    UIDropDownMenu_JustifyText(inactivityDropdown, "LEFT")
+    UIDropDownMenu_Initialize(inactivityDropdown, function(_, level)
+        for _, entry in ipairs(INACTIVITY_OPTIONS) do
+            local value, label = entry[1], T(entry[2])
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = label
+            info.value = value
+            info.checked = inactivityFilter == value
+            info.func = function()
+                inactivityFilter = value
+                Roster:Render()
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(inactivityDropdown, InactivityFilterLabel(inactivityFilter))
+    frame.inactivityDropdown = inactivityDropdown
+
+    local sortLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sortLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -152)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(sortLabel, 12, false) end
+    sortLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    sortLabel:SetText(T("Сортування:"))
+
+    local sortDropdown = CreateFrame("Frame", "OldKrakenRosterSortDropdown", filtersPopover, "UIDropDownMenuTemplate")
+    OldKraken.UIStyle.Dropdown(sortDropdown, {rounded = true})
+    sortDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -142)
+    UIDropDownMenu_SetWidth(sortDropdown, 174)
+    UIDropDownMenu_JustifyText(sortDropdown, "LEFT")
+    UIDropDownMenu_Initialize(sortDropdown, function(_, level)
+        local sortModes = {
+            { "column", T("За колонкою"), function()
+                if settings.sort == "lastOnline" then
+                    settings.sort = "level"
+                    settings.ascending = true
+                end
+                Roster:Render()
+            end, settings.sort ~= "lastOnline" },
+            { "lastOnlineDesc", T("Останній вхід (найдавніші)"), function()
+                settings.sort = "lastOnline"
+                settings.ascending = false
+                Roster:Render()
+            end, settings.sort == "lastOnline" and not settings.ascending },
+            { "lastOnlineAsc", T("Останній вхід (найновіші)"), function()
+                settings.sort = "lastOnline"
+                settings.ascending = true
+                Roster:Render()
+            end, settings.sort == "lastOnline" and settings.ascending },
+        }
+        for _, mode in ipairs(sortModes) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = mode[2]
+            info.value = mode[1]
+            info.checked = mode[4]
+            info.func = mode[3]
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(sortDropdown, SortModeLabel())
+    frame.sortDropdown = sortDropdown
 
     local exportDialog
     local function ShowExportDialog(tsvText)
@@ -2110,15 +3592,20 @@ local function CreateRosterWindow(parent)
     resetButton:SetSize(74, 34)
     resetButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 813, -59)
     resetButton:SetText(T("Скинути"))
-    local gold = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
+    local muted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
     local resetLabel = resetButton:GetFontString()
-    if resetLabel and gold then resetLabel:SetTextColor(gold[1], gold[2], gold[3]) end
+    if resetLabel and muted then resetLabel:SetTextColor(muted[1], muted[2], muted[3]) end
     resetButton:SetScript("OnClick", function()
         settings.search = ""
         settings.status = "all"
         settings.class = "ALL"
+        if settings.sort == "lastOnline" then
+            settings.sort = "level"
+            settings.ascending = true
+        end
         addonFilter = "all"
         rankFilter = "all"
+        inactivityFilter = "all"
         minLevelFilter = nil
         maxLevelFilter = nil
         searchBox:SetText("")
@@ -3074,6 +4561,7 @@ local function runRender(self)
     local activeRank = rankFilter ~= 'all' and rankFilter or nil
     local minLvl = minLevelFilter
     local maxLvl = maxLevelFilter
+    local activeInactivity = inactivityFilter ~= 'all' and inactivityFilter or nil
     local activeAddon = addonFilter ~= 'all' and addonFilter or nil
     local addonVer = activeAddon and activeAddon:sub(1, 4) == 'ver:' and activeAddon:sub(5) or nil
     local alphaVerEnabled = addonVer and IsAlphaVersionFilterEnabled() or false
@@ -3105,6 +4593,11 @@ local function runRender(self)
         end
         if ok and maxLvl and (tonumber(member.level) or 0) > maxLvl then
             ok = false
+        end
+        if ok and activeInactivity then
+            if member.isOnline or not matchesInactivityFilter(member.lastOnline, activeInactivity) then
+                ok = false
+            end
         end
         if ok and activeAddon then
             if addonVer then
@@ -3157,19 +4650,11 @@ local function sanitizeTsvCell(value)
     return s
 end
 
-local function canViewOfficerNote()
-    if type(C_GuildInfo) == 'table' and type(C_GuildInfo.CanViewOfficerNote) == 'function' then
-        local ok, allowed = pcall(C_GuildInfo.CanViewOfficerNote)
-        if ok then return allowed == true end
-    end
-    return false
-end
-
 function Roster:BuildExportTSV(list)
     local rows = list or filteredData
     local altsMod = OldKraken.GuildRosterAlts
     local altLookup = (altsMod and type(altsMod.GetMemberGroup) == 'function') and buildRosterLookup() or nil
-    local includeOfficer = canViewOfficerNote()
+    local includeOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
     local headers = {
         T("Ім'я"),
         T("Тип"),
@@ -3221,6 +4706,13 @@ end
 function Roster:Render()
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     runRender(self)
+    if rosterFrame and type(rosterFrame.massRankSubTab) == 'table' and type(rosterFrame.massRankSubTab.SetShown) == 'function' then
+        local canMass = hasNativeGuildRankPermission('promote') or hasNativeGuildRankPermission('demote')
+        rosterFrame.massRankSubTab:SetShown(canMass)
+        if not canMass and massRankPanel and massRankPanel:IsShown() and rosterFrame.showRosterTab then
+            rosterFrame.showRosterTab()
+        end
+    end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('roster.render', debugprofilestop() - t0) end
 end
 
@@ -3429,7 +4921,7 @@ function Roster:Load()
                 parsedRank = nil
             end
             local safePublicNote = isAccessibleString(publicNote) and publicNote or ""
-            local canOfficer = canViewOfficerNote()
+            local canOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
             local safeOfficerNote = (canOfficer and isAccessibleString(officerNote)) and officerNote or nil
             rosterData[#rosterData + 1] = {
                 name = name,
@@ -3460,6 +4952,14 @@ function Roster:Load()
 
     self:Render()
     handleRankRosterUpdate()
+    handleMassRankRosterUpdate()
+    if massRankPanel then
+        massRankPanel.altLookupCache = nil
+        massRankPanel.lastVisibleFirst = nil
+        if massRankPanel:IsShown() and massRankState.phase ~= 'waiting' then
+            renderMassRankPanel()
+        end
+    end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('roster.load', debugprofilestop() - t0) end
     return #rosterData
 end
@@ -3520,13 +5020,23 @@ if OldKraken.UIHub then
     end)
 end
 
+local function isFrameVisible(f)
+    if type(f) ~= 'table' then return false end
+    local shown = type(f.IsShown) == 'function' and f:IsShown()
+    if not shown then return false end
+    if type(f.IsVisible) == 'function' then
+        local vis = f:IsVisible()
+        if type(vis) == 'boolean' then return vis end
+    end
+    return true
+end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("GUILD_ROSTER_UPDATE")
 if type(eventFrame.Hide) == 'function' then eventFrame:Hide() end
 function Roster:ScheduleRefresh(reload)
     pendingLoad = pendingLoad or reload == true
     pendingRender = true
-    if ((rosterFrame and rosterFrame:IsShown()) or (rankDialog and rankDialog:IsShown())) and type(eventFrame.Show) == 'function' then eventFrame:Show() end
+    if (isFrameVisible(rosterFrame) or isFrameVisible(rankDialog) or isFrameVisible(massRankPanel)) and type(eventFrame.Show) == 'function' then eventFrame:Show() end
 end
 eventFrame:SetScript('OnUpdate', function(_, elapsed)
     if not pendingRender then
@@ -3537,7 +5047,7 @@ eventFrame:SetScript('OnUpdate', function(_, elapsed)
     refreshElapsed = refreshElapsed + elapsed
     if refreshElapsed < 0.15 then return end
     refreshElapsed = 0
-    if (not rosterFrame or not rosterFrame:IsShown()) and (not rankDialog or not rankDialog:IsShown()) then
+    if not isFrameVisible(rosterFrame) and not isFrameVisible(rankDialog) and not isFrameVisible(massRankPanel) then
         if type(eventFrame.Hide) == 'function' then eventFrame:Hide() end
         return
     end
@@ -3551,6 +5061,18 @@ if type(OldKraken.On)=='function' then
     OldKraken:On('ROSTER_ADDON_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('GUILD_ROSTER_ALTS_UPDATED',function()
+        if massRankPanel then
+            massRankPanel.altLookupCache = nil
+            massRankPanel.lastVisibleFirst = nil
+            if massRankPanel.visibleCache then
+                for _, entry in ipairs(massRankPanel.visibleCache) do
+                    entry.altMetaResolved = false
+                end
+            end
+            if massRankPanel:IsShown() and massRankState.phase ~= 'waiting' then
+                renderMassRankPanel()
+            end
+        end
         if rosterFrame and rosterFrame.profilePanel and rosterFrame.profilePanel.IsVisible and rosterFrame.profilePanel:IsVisible() and rosterFrame.profilePanel.member then
             RenderMemberProfile(rosterFrame.profilePanel.member)
         end

@@ -8,21 +8,21 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Вільні агенти у статиках',
-        desc = 'Публікуйте анкету пошуку статика, переглядайте вільних агентів, надсилайте та приймайте приватні запрошення.',
-        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        title = 'Резервісти понад 40 учасників',
+        desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
         tab = 'statics',
     },
     {
-        title = 'Згадки в гільдійському чаті',
-        desc = 'Повідомлення зі згадкою вашого персонажа підсвічуються у вкладці чату, із підтримкою посилань та копіювання.',
-        icon = 'Interface\\Icons\\UI_Chat',
-        tab = 'chat',
+        title = 'Масова зміна рангів',
+        desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_MobileBanking',
+        tab = 'roster',
     },
     {
-        title = 'Фільтри ростера й експорт TSV',
-        desc = 'Розширений пошук за зоною, рангом і нотаткою, фільтри за рангом і рівнем та експорт у TSV.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
+        title = 'Фільтр неактивності в ростері',
+        desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
+        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
         tab = 'roster',
     },
 }

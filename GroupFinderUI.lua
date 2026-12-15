@@ -243,24 +243,32 @@ local function pruneOfflineApplications()
     if changed then Finder:Changed() end
 end
 local function runRefreshPeople(partyOnly)
-    local hasSecret = type(issecretvalue) == 'function'
+    local isSecret = type(issecretvalue) == 'function' and issecretvalue or nil
     if not (partyOnly and guildRosterLoaded) then
+        local prevPeople = people
         local nextPeople, nextPeopleIndex = {}, {}
         local rosterCount = 0
         if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
             local ok, count = pcall(GetNumGuildMembers)
             if ok and type(count) == 'number' then
                 rosterCount = count
+                local getRosterInfo = GetGuildRosterInfo
                 for i = 1, count do
-                    local got, name, _, _, level, _, zone, _, _, isOnline, _, class = pcall(GetGuildRosterInfo, i)
-                    if got and (not hasSecret or (not issecretvalue(name) and not issecretvalue(level) and not issecretvalue(class))) then
+                    local name, _, _, level, _, zone, _, _, isOnline, _, class = getRosterInfo(i)
+                    if (not isSecret or (not isSecret(name) and not isSecret(level) and not isSecret(class))) then
                         if type(name) == 'string' and name ~= '' then
-                            local rec = {level=tonumber(level), class=class}
-                            if type(zone) == 'string' and zone ~= '' and (not hasSecret or not issecretvalue(zone)) then
+                            local rec = prevPeople[name] or {}
+                            rec.level = tonumber(level)
+                            rec.class = class
+                            if type(zone) == 'string' and zone ~= '' and (not isSecret or not isSecret(zone)) then
                                 rec.zone = zone
+                            else
+                                rec.zone = nil
                             end
-                            if (not hasSecret or not issecretvalue(isOnline)) and type(isOnline) == 'boolean' then
+                            if (not isSecret or not isSecret(isOnline)) and type(isOnline) == 'boolean' then
                                 rec.online = isOnline
+                            else
+                                rec.online = nil
                             end
                             nextPeople[name] = rec
                             local key = ownerKey(name)
@@ -283,12 +291,12 @@ local function runRefreshPeople(partyOnly)
         local raid = false
         if type(IsInRaid) == 'function' then
             local ok, value = pcall(IsInRaid)
-            if ok and (not hasSecret or not issecretvalue(value)) then raid = value and true or false end
+            if ok and (not isSecret or not isSecret(value)) then raid = value and true or false end
         end
         local inParty = true
         if not raid and type(IsInGroup) == 'function' then
             local ok, value = pcall(IsInGroup)
-            if ok and (not hasSecret or not issecretvalue(value)) then inParty = value and true or false end
+            if ok and (not isSecret or not isSecret(value)) then inParty = value and true or false end
         end
         if raid then
             for i = 1, 40 do units[#units + 1] = 'raid' .. i end
@@ -300,7 +308,7 @@ local function runRefreshPeople(partyOnly)
             local okC, _, class = pcall(UnitClass, unit)
             local okL, level = pcall(UnitLevel, unit)
             if okN and okC and okL
-                and (not hasSecret or (not issecretvalue(name) and not issecretvalue(surname) and not issecretvalue(class) and not issecretvalue(level)))
+                and (not isSecret or (not isSecret(name) and not isSecret(surname) and not isSecret(class) and not isSecret(level)))
                 and type(name) == 'string' and name ~= '' then
                 if type(surname) == 'string' and surname ~= '' then name = name .. ' ' .. surname end
                 local key = ownerKey(name)
@@ -308,7 +316,7 @@ local function runRefreshPeople(partyOnly)
                 local isConnected
                 if type(UnitIsConnected) == 'function' then
                     local ok, connected = pcall(UnitIsConnected, unit)
-                    if ok and (not hasSecret or not issecretvalue(connected)) and type(connected) == 'boolean' then
+                    if ok and (not isSecret or not isSecret(connected)) and type(connected) == 'boolean' then
                         isConnected = connected
                     end
                 end
@@ -994,7 +1002,15 @@ refresh=function()
     local clampedListScroll = math.max(0, math.min(rawListScroll, math.max(0, fullListHeight - listViewport)))
     if clampedListScroll ~= rawListScroll then window.listScroll:SetVerticalScroll(clampedListScroll) end
     local firstCardIndex = math.floor(clampedListScroll / CARD_STEP) + 1
-    local cardWidth = #lines > 4 and 530 or 554
+    local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
+    local g
+    if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
+        g = Finder.groups[selected]
+        if type(g) ~= 'table' then g = nil end
+    end
+    local detailShown = tab ~= 'create' and (g ~= nil or showingRequests)
+    local fullWidth = detailShown and 554 or 900
+    local cardWidth = #lines > 4 and (fullWidth - 24) or fullWidth
     window.listScroll:SetWidth(cardWidth)
     window.listContent:SetWidth(cardWidth)
     for i = 1, #window.rows do
@@ -1109,13 +1125,7 @@ refresh=function()
         end
     end
     if tab == 'create' and requestsWindow then requestsWindow:Hide() end
-    local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
-    local g
-    if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
-        g = Finder.groups[selected]
-        if type(g) ~= 'table' then g = nil end
-    end
-    window.detailPanel:SetShown(tab ~= 'create' and (g ~= nil or showingRequests))
+    window.detailPanel:SetShown(detailShown)
     window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests and g ~= nil)
     local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     if type(detailsScrollBar) == 'table' and detailsScrollBar.SetShown then
@@ -2477,6 +2487,7 @@ peopleEvents:RegisterEvent('GUILD_ROSTER_UPDATE')
 peopleEvents:RegisterEvent('GROUP_ROSTER_UPDATE')
 local pendingFullPeopleTimer, pendingPartyPeopleTimer = false, false
 local PEOPLE_THROTTLE_SECONDS = 2.0
+local BG_PEOPLE_THROTTLE_SECONDS = 5.0
 local PARTY_THROTTLE_SECONDS = 0.5
 peopleEvents:SetScript('OnEvent', function(_, event)
     local hasTimer = C_Timer and type(C_Timer.After) == 'function'
@@ -2508,10 +2519,12 @@ peopleEvents:SetScript('OnEvent', function(_, event)
         peopleDirty = true
         -- Keep the offline window continuous even while the group page is hidden.
         if next(Finder.groups or {}) or next(Finder.pending or {}) then
-            if guildRosterLoaded and hasTimer and (now - lastFullPeopleAt) < PEOPLE_THROTTLE_SECONDS then
+            local uiVisible = (window and window:IsShown()) or (requestsWindow and requestsWindow:IsShown())
+            local throttle = uiVisible and PEOPLE_THROTTLE_SECONDS or BG_PEOPLE_THROTTLE_SECONDS
+            if guildRosterLoaded and hasTimer and (now - lastFullPeopleAt) < throttle then
                 if not pendingFullPeopleTimer then
                     pendingFullPeopleTimer = true
-                    local delay = math.max(0.1, PEOPLE_THROTTLE_SECONDS - (now - lastFullPeopleAt))
+                    local delay = math.max(0.1, throttle - (now - lastFullPeopleAt))
                     C_Timer.After(delay, function()
                         pendingFullPeopleTimer = false
                         if peopleDirty then
@@ -3059,17 +3072,6 @@ local function stripRealmSuffix(name)
     return name ~= '' and name or nil
 end
 
-local function currentFullPlayerName()
-    if type(UnitName) ~= 'function' then return nil end
-    local first, second = UnitName('player')
-    if type(first) ~= 'string' or first == '' then return nil end
-    local realm = type(GetRealmName) == 'function' and GetRealmName() or nil
-    if type(second) == 'string' and second ~= '' and second ~= realm then
-        return stripRealmSuffix(first .. ' ' .. second)
-    end
-    return stripRealmSuffix(first)
-end
-
 local function groupMatchesOwnLevel(effectiveMin, effectiveMax)
     if not effectiveMin or not effectiveMax then return true end
     if effectiveMin > effectiveMax then return false end
@@ -3078,11 +3080,10 @@ local function groupMatchesOwnLevel(effectiveMin, effectiveMax)
     if level >= effectiveMin and level <= effectiveMax then return true end
     local alts = OldKraken.GuildRosterAlts
     if alts and type(alts.GetOwnCharacters) == 'function' then
-        local playerName = currentFullPlayerName()
+        local playerName = type(UnitName) == 'function' and stripRealmSuffix(UnitName('player')) or nil
         for _, char in ipairs(alts:GetOwnCharacters()) do
-            local charName = type(char) == 'table' and stripRealmSuffix(char.name) or nil
             local charLevel = type(char) == 'table' and tonumber(char.level)
-            if charName ~= playerName and charLevel and charLevel >= 1 and charLevel >= effectiveMin and charLevel <= effectiveMax then
+            if char.name ~= playerName and charLevel and charLevel >= 1 and charLevel >= effectiveMin and charLevel <= effectiveMax then
                 return true
             end
         end

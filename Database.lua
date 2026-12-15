@@ -68,7 +68,8 @@ local function NormalizeRosterSettings(settings)
         and settings.sort ~= "level"
         and settings.sort ~= "class"
         and settings.sort ~= "rank"
-        and settings.sort ~= "zone" then
+        and settings.sort ~= "zone"
+        and settings.sort ~= "lastOnline" then
         settings.sort = "level"
     end
 

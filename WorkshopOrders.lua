@@ -673,7 +673,7 @@ comm:RegisterHandler('WOQUERY',function(sender,_,payload)
         lastSnapshotQuery=now
         for k in pairs(own) do dirty[k]=true end
         for k,mark in pairs(scope.orderDeletes) do if mark.owner==identity then deletionDirty[k]=true end end
-        for k in pairs(scope.orderRelays) do relayDirty[k]=true; relaySeen[k]=nil end
+        for k in pairs(scope.orderRelays) do relayDirty[k]=now+2+math.random()*16; relaySeen[k]=nil end
     end
     for k,entry in pairs(scope.orderResults) do if entry.owner==identity and entry.actor==sender then resultDirty[k]=true end end
     for k,entry in pairs(scope.orderResultRelays) do if entry.actor==sender then scheduleRelay(resultRelayDirty,k) end end
@@ -683,9 +683,13 @@ local listener=CreateFrame('Frame')
 for _,event in ipairs({'PLAYER_LOGIN','PLAYER_GUILD_UPDATE','GUILD_ROSTER_UPDATE'}) do pcall(listener.RegisterEvent,listener,event) end
 local function isFrameVisible(f)
     if type(f) ~= 'table' then return false end
-    if type(f.IsVisible) == 'function' then return f:IsVisible() end
-    if type(f.IsShown) == 'function' then return f:IsShown() end
-    return false
+    local shown = type(f.IsShown) == 'function' and f:IsShown()
+    if not shown then return false end
+    if type(f.IsVisible) == 'function' then
+        local vis = f:IsVisible()
+        if type(vis) == 'boolean' then return vis end
+    end
+    return true
 end
 local function refreshCraftersPreview()
     if window and window.orderForm and type(window.orderForm.UpdateOrderCraftersPreview) == 'function'
@@ -693,12 +697,26 @@ local function refreshCraftersPreview()
         window.orderForm.UpdateOrderCraftersPreview()
     end
 end
+local rosterRefreshPending = false
 listener:SetScript('OnEvent',function(_,event)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     connect()
-    if event=='GUILD_ROSTER_UPDATE' then
-        if refresh and window and window:IsShown() then refresh() end
-        refreshCraftersPreview()
+    if event=='GUILD_ROSTER_UPDATE' and not rosterRefreshPending then
+        local showList = refresh and isFrameVisible(window)
+        local showCreate = isFrameVisible(window and window.createForm)
+        if showList or showCreate then
+            if C_Timer and type(C_Timer.After) == 'function' then
+                rosterRefreshPending = true
+                C_Timer.After(0.25, function()
+                    rosterRefreshPending = false
+                    if refresh and isFrameVisible(window) then refresh() end
+                    refreshCraftersPreview()
+                end)
+            else
+                if showList then refresh() end
+                refreshCraftersPreview()
+            end
+        end
     end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.orders.event', debugprofilestop() - t0) end
 end)
@@ -772,7 +790,10 @@ local function runOrdersTick()
         local mark=scope.orderDeletes[deletedKey]
         if not mark or comm:SendProtocol('WODEL',codec._pack({mark.owner,mark.id,mark.created})) then deletionDirty[deletedKey]=nil end
     end
-    local relayKey=next(relayDirty)
+    local relayKey
+    for k,due in pairs(relayDirty) do
+        if due==true or (type(due)=='number' and now>=due) then relayKey=k; break end
+    end
     if relayKey and #comm.queue<=8 then
         local payload=scope.orderRelays[relayKey]
         if not payload or comm:SendProtocol('WORELAY',payload) then relayDirty[relayKey]=nil; relaySeen[relayKey]=nil end
