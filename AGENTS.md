@@ -158,7 +158,8 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 - **§9 Майстерня** — спільний скоуп `workshop.guilds[realm\001guild]`,
   `WOACT`/`WOPAYR` — свідомі no-op,
   `WorkshopDeliveries` — пасивний хук.
-- **§10 Ростер / Minimap / UIHub / ActivityCatalog** — сортування за локацією
+- **§10 Ростер / Minimap / UIHub / ActivityCatalog** — фільтр останнього входу
+  (понад 30/60/90/180 днів) і сортування lastOnline; сортування за локацією
   регістронезалежне, кнопки «Оновити» немає (`/okr refresh`), сторінки
   UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `statics`, `settings`, `help`)
   створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв
