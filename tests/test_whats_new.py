@@ -205,23 +205,23 @@ lua.execute('''
     local expected = {
         {
             title = 'Резервісти понад 40 учасників',
-            desc = 'Розширено ростер статика для резервістів. Ліміт основного складу залишається 10, 20 або 40 учасників.',
+            desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
             enTitle = 'Reserves beyond 40 members',
-            enDesc = 'The static roster now supports more reserve members. Main roster limits remain 10, 20, or 40 members.',
+            enDesc = 'Statics can now hold reserve members beyond the old 40-entry cap, including for 40-player raids.',
             tab = 'statics',
         },
         {
             title = 'Масова зміна рангів',
-            desc = 'Змінюйте ранги одразу для групи персонажів, відбираючи мейнів і твінків та потрібний діапазон поточних рангів.',
+            desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
             enTitle = 'Bulk Rank Changes',
-            enDesc = 'Change ranks for a group of characters at once, filtering by mains or alts and the current rank range.',
+            enDesc = 'GM and officer tool: change ranks for a group of characters at once, filtering by mains, alts, and current rank.',
             tab = 'roster',
         },
         {
             title = 'Фільтр неактивності в ростері',
-            desc = 'Знаходьте давно неактивних учасників за часом останнього входу та сортуйте ростер за цією ознакою.',
+            desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
             enTitle = 'Roster Inactivity Filter',
-            enDesc = 'Find long-inactive members by their last login and sort the roster by that information.',
+            enDesc = 'Filter and sort the roster by last login time to quickly find inactive members.',
             tab = 'roster',
         },
     }
