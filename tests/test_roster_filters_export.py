@@ -241,6 +241,16 @@ def test_inactivity_filter_and_last_online_sort():
             picked.func()
         end
 
+        pickInactivity('30')
+        local over30 = visibleNames()
+        assert(#over30 == 3 and over30[1] == 'Old1Year' and over30[2] == 'Old95Days' and over30[3] == 'Old35Days',
+            'over 30 days filter must match >= 1 month or >= 30 days offline')
+
+        pickInactivity('60')
+        local over60 = visibleNames()
+        assert(#over60 == 2 and over60[1] == 'Old1Year' and over60[2] == 'Old95Days',
+            'over 60 days filter must match >= 2 months offline')
+
         pickInactivity('90')
         local over90 = visibleNames()
         assert(#over90 == 2 and over90[1] == 'Old1Year' and over90[2] == 'Old95Days',
@@ -251,9 +261,24 @@ def test_inactivity_filter_and_last_online_sort():
         assert(#over180 == 1 and over180[1] == 'Old1Year',
             'over 180 days filter must match only >= 6 months offline')
 
-        -- 3) Reset restores all members
+        -- 3) Reset restores all members, then check newest-first lastOnline sort
         frame.resetButton.scripts.OnClick(frame.resetButton)
         assert(#visibleNames() == 6, 'reset must clear inactivity filter')
+
+        local pickedAsc
+        local origAsc = UIDropDownMenu_AddButton
+        UIDropDownMenu_AddButton = function(info)
+            if info.value == 'lastOnlineAsc' then pickedAsc = info end
+        end
+        frame.sortDropdown._init(frame.sortDropdown, 1)
+        UIDropDownMenu_AddButton = origAsc
+        assert(pickedAsc ~= nil, 'sort dropdown must expose lastOnlineAsc')
+        pickedAsc.func()
+        local ascSorted = visibleNames()
+        assert(ascSorted[1] == 'OnlineGuy', 'online member must stay first in newest-first sort')
+        assert(ascSorted[2] == 'RecentOff' and ascSorted[3] == 'Old35Days' and ascSorted[4] == 'Old95Days' and ascSorted[5] == 'Old1Year',
+            'offline members with data must sort newest first')
+        assert(ascSorted[6] == 'UnknownOff', 'offline members without lastOnline must stay at the bottom')
     """)
 
 
