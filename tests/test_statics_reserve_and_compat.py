@@ -206,8 +206,13 @@ def test_release_policy_configuration_and_effective_floor():
                 if item.message == 'OKP^HERE^0.5.15' then hereIndex = i end
                 if item.message == 'OKP^GATE^0.5.15^0.5.15' then gateIndex = i end
             end
+            local queuedMessages = {}
+            for i, item in ipairs(comm.queue) do queuedMessages[#queuedMessages + 1] = tostring(i) .. ':' .. tostring(item.message) end
             assert(hereIndex and gateIndex and hereIndex < gateIndex,
-                'Stable publisher must queue presence before policy')
+                'Stable publisher must queue presence before policy; here=' .. tostring(hereIndex) ..
+                ', gate=' .. tostring(gateIndex) .. ', local=' .. tostring(comm:GetLocalVersion()) ..
+                ', lastPresenceReply=' .. tostring(comm.lastPresenceReply) ..
+                ', queue=[' .. table.concat(queuedMessages, ' | ') .. ']')
 
             comm:RecordRosterPresence('Офіцер-Forever', '0.5.16')
             assert(comm:RecordCompatibilityGate('Офіцер', '0.5.16', '0.5.16') == true)
