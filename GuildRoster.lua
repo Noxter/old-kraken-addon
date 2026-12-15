@@ -1730,18 +1730,37 @@ local function renderMassRankPanel(scrollOnly)
         )
     end
 
+    local function setExecButtonState(isDanger, enabled, alphaVal)
+        local btn = massRankPanel.executeButton
+        if not btn then return end
+        if enabled then btn:Enable() else btn:Disable() end
+        if type(btn.SetAlpha) == 'function' then
+            btn:SetAlpha(alphaVal or (enabled and 1 or 0.45))
+        end
+        local fillCol = isDanger and (colors.dangerButton or {0.38, 0.12, 0.13, 1}) or (colors.primaryButton or {0.20, 0.31, 0.56, 1})
+        local edgeCol = isDanger and (colors.dangerButtonEdge or {0.82, 0.32, 0.30, 1}) or (colors.primaryButtonEdge or {0.33, 0.47, 0.76, 1})
+        for _, t in ipairs(btn.fillParts or {}) do
+            t:SetVertexColor(fillCol[1], fillCol[2], fillCol[3], fillCol[4] or 1)
+            t.color = fillCol
+        end
+        for _, t in ipairs(btn.ringParts or {}) do
+            t:SetVertexColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1)
+            t.color = edgeCol
+        end
+    end
+
     if massRankState.phase == 'stopped' then
         massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or '') .. countersSuffix)
         massRankPanel.summaryText:SetTextColor(danger[1], danger[2], danger[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
-        massRankPanel.executeButton:Disable()
+        setExecButtonState(true, false, 0.75)
         massRankPanel.executeButton:SetText(T('Зупинено'))
         massRankPanel.stopButton:Hide()
     elseif massRankState.phase == 'waiting' then
         massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber) .. countersSuffix)
         massRankPanel.summaryText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
-        massRankPanel.executeButton:Disable()
+        setExecButtonState(false, false, 0.55)
         massRankPanel.executeButton:SetText(T('Очікування...'))
         massRankPanel.stopButton:Show()
     elseif massRankState.phase == 'completed' or (#wave == 0 and massRankState.completedWaves > 0) then
@@ -1749,7 +1768,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.summaryText:SetTextColor(success[1], success[2], success[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
-        massRankPanel.executeButton:Disable()
+        setExecButtonState(false, false, 0.45)
         massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
     elseif #wave == 0 then
@@ -1757,7 +1776,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.summaryText:SetTextColor(muted[1], muted[2], muted[3])
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
-        massRankPanel.executeButton:Disable()
+        setExecButtonState(false, false, 0.45)
         massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
     else
@@ -1771,7 +1790,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.summaryText:SetText(summaryLine)
         massRankPanel.bytesText:SetText(string.format(T('Макрос: %d / %d B'), bytes, MAX_SECURE_MACRO_BYTES))
         massRankPanel.macroText:SetText(string.gsub(macroText, '\n', ' | '))
-        massRankPanel.executeButton:Enable()
+        setExecButtonState(false, true, 1)
         massRankPanel.executeButton:SetText(string.format(T('Застосувати (%d ос.)'), #wave))
         massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0 or snapshot ~= nil)
     end
