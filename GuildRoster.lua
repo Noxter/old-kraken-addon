@@ -2239,7 +2239,7 @@ local function createMassRankPanel(hostFrame)
                 end
             end
         end
-        stopMassRankWithReason(T('операцію зупинено. Натисніть «Скинути».'))
+        stopMassRankWithReason(T('користувачем. Натисніть «Скинути».'))
         renderMassRankPanel()
     end)
     stopBtn:Hide()
