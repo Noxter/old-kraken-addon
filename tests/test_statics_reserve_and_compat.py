@@ -208,6 +208,9 @@ def test_release_policy_configuration_and_effective_floor():
             end
             local queuedMessages = {}
             for i, item in ipairs(comm.queue) do queuedMessages[#queuedMessages + 1] = tostring(i) .. ':' .. tostring(item.message) end
+            print('GATE DEBUG: here=' .. tostring(hereIndex) .. ', gate=' .. tostring(gateIndex) ..
+                ', local=' .. tostring(comm:GetLocalVersion()) .. ', last=' .. tostring(comm.lastPresenceReply) ..
+                ', queue=[' .. table.concat(queuedMessages, ' | ') .. ']')
             assert(hereIndex and gateIndex and hereIndex < gateIndex,
                 'Stable publisher must queue presence before policy; here=' .. tostring(hereIndex) ..
                 ', gate=' .. tostring(gateIndex) .. ', local=' .. tostring(comm:GetLocalVersion()) ..
