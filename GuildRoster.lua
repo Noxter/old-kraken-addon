@@ -1511,8 +1511,8 @@ local function renderMassRankPanel(scrollOnly)
             UIDropDownMenu_SetText(massRankPanel.roleDropdown, T('Тип: ') .. (roleLabels[massRankState.roleFilter] or T('Усі')))
         end
         if massRankPanel.waveDropdown then
-            local wLabels = { [99] = T('Авто (255 B)'), [5] = T('5 / клік'), [3] = T('3 / клік'), [1] = T('1 / клік') }
-            UIDropDownMenu_SetText(massRankPanel.waveDropdown, T('Хвиля: ') .. (wLabels[massRankState.waveCap] or T('Авто')))
+            local wLabels = { [99] = T('Макс.'), [5] = T('5 осіб'), [3] = T('3 особи'), [1] = T('1 особа') }
+            UIDropDownMenu_SetText(massRankPanel.waveDropdown, T('За клік: ') .. (wLabels[massRankState.waveCap] or T('Макс.')))
         end
 
         if massRankPanel.selectVisibleButton then
@@ -2079,7 +2079,7 @@ local function createMassRankPanel(hostFrame)
     UIDropDownMenu_JustifyText(waveDD, 'LEFT')
     UIDropDownMenu_Initialize(waveDD, function(_, level)
         if level ~= 1 then return end
-        for _, opt in ipairs({{99, T('Авто (255 B)')}, {5, T('5 / клік')}, {3, T('3 / клік')}, {1, T('1 / клік')}}) do
+        for _, opt in ipairs({{99, T('Макс.')}, {5, T('5 осіб')}, {3, T('3 особи')}, {1, T('1 особа')}}) do
             local val, lbl = opt[1], opt[2]
             local info = UIDropDownMenu_CreateInfo()
             info.text = lbl
