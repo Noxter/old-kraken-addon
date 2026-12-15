@@ -230,7 +230,7 @@ def test_release_policy_configuration_and_effective_floor():
             local hereIndex, gateIndex
             for i, item in ipairs(comm.queue) do
                 if item.message == 'OKP^HERE^0.5.17' then hereIndex = i end
-                if item.message == 'OKP^GATE^0.5.16^0.5.16' then gateIndex = i end
+                if item.message == 'OKP^GATE^0.5.17^0.5.16' then gateIndex = i end
             end
             assert(hereIndex and gateIndex and hereIndex < gateIndex,
                 'Stable publisher must queue presence before policy')
