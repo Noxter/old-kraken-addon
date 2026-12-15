@@ -1246,6 +1246,8 @@ local function getMassRankVisibleMembers(altLookup)
     end
     local snapshot = massRankState.snapshot
     local activeTarget = snapshot and snapshot.targetRank or massRankState.targetRank
+    local myRank = getMyRankIndex()
+    local myRankArg = myRank ~= nil and myRank or false
     local seenNames = {}
     local function considerMember(member)
         seenNames[member.name] = true
@@ -1253,7 +1255,7 @@ local function getMassRankVisibleMembers(altLookup)
         local st = snapRec and snapRec.status or nil
         local isPinned = (snapRec ~= nil) or (massRankState.selected[member.name] == true)
         local pass = true
-        if not isPinned and not canMassModifyMember(member, activeTarget) then
+        if not isPinned and not canMassModifyMember(member, activeTarget, myRankArg) then
             pass = false
         end
         if pass and not isPinned and fromRank ~= 'all' and member.rankIndex ~= tonumber(fromRank) then
@@ -1351,9 +1353,11 @@ local function buildNextMassRankWave(liveRoster)
 
     local targetRank = massRankState.targetRank
     if not isValidRankIndex(targetRank) then return {}, '', 0, nil end
+    local myRank = getMyRankIndex()
+    local myRankArg = myRank ~= nil and myRank or false
     local ordered = {}
     for _, member in ipairs(rosterData) do
-        if massRankState.selected[member.name] and canMassModifyMember(member, targetRank) then
+        if massRankState.selected[member.name] and canMassModifyMember(member, targetRank, myRankArg) then
             ordered[#ordered + 1] = member
         end
     end
@@ -1531,12 +1535,13 @@ local function renderMassRankPanel(scrollOnly)
         end
 
         massRankPanel.visibleCache = getMassRankVisibleMembers(massRankPanel.altLookupCache)
+        local myRankArg = myRank ~= nil and myRank or false
         local selectedCount = 0
         if snapshot then
             selectedCount = #snapshot.targets
         else
             for _, member in ipairs(rosterData) do
-                if massRankState.selected[member.name] and canMassModifyMember(member, massRankState.targetRank) then
+                if massRankState.selected[member.name] and canMassModifyMember(member, massRankState.targetRank, myRankArg) then
                     selectedCount = selectedCount + 1
                 end
             end
@@ -1622,7 +1627,7 @@ local function renderMassRankPanel(scrollOnly)
             end
             local snapRec = snapshot and snapshot.byName[m.name] or nil
             local activeTarget = snapRec and snapRec.targetRank or massRankState.targetRank
-            local eligible = canMassModifyMember(m, activeTarget)
+            local eligible = canMassModifyMember(m, activeTarget, myRank ~= nil and myRank or false)
             row.entry = entry
             row:SetPoint('TOPLEFT', content, 'TOPLEFT', 0, -((idx - 1) * ROW_H))
             row.stripe:SetShown(idx % 2 == 0)
@@ -2003,8 +2008,10 @@ local function createMassRankPanel(hostFrame)
     selectVisBtn:SetText(T('Обрати видимих'))
     selectVisBtn:SetScript('OnClick', function()
         if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
+        local myRank = getMyRankIndex()
+        local myRankArg = myRank ~= nil and myRank or false
         for _, entry in ipairs(p.visibleCache or {}) do
-            if canMassModifyMember(entry.member, massRankState.targetRank) then
+            if canMassModifyMember(entry.member, massRankState.targetRank, myRankArg) then
                 massRankState.selected[entry.member.name] = true
             end
         end
@@ -3592,6 +3599,10 @@ local function CreateRosterWindow(parent)
         settings.search = ""
         settings.status = "all"
         settings.class = "ALL"
+        if settings.sort == "lastOnline" then
+            settings.sort = "level"
+            settings.ascending = true
+        end
         addonFilter = "all"
         rankFilter = "all"
         inactivityFilter = "all"
