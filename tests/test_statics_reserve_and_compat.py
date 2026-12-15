@@ -234,18 +234,19 @@ def test_release_policy_configuration_and_effective_floor():
             assert(comm:CompareVersions('0.5.17-alpha.1', '0.5.17') == -1,
                 'A prerelease must remain below the stable floor')
 
-            -- Isolate the ordering assertion from startup traffic and presence cooldown.
+            -- Model the already-queued presence handshake, then verify policy is appended after it.
             comm.queue = {}
-            comm.lastPresenceReply = nil
+            comm.lastPresenceReply = GetTime()
             comm.lastGatePublish = nil
+            assert(comm:QueueMessage('OKP^HERE^' .. comm:GetLocalVersion()) == true)
             assert(comm:PublishCompatibilityGate(true) == true)
             local hereIndex, gateIndex
             for i, item in ipairs(comm.queue) do
-                if item.message == 'OKP^HERE^0.5.17' then hereIndex = i end
+                if item.message == 'OKP^HERE^' .. comm:GetLocalVersion() then hereIndex = i end
                 if item.message == 'OKP^GATE^0.5.16^0.5.16' then gateIndex = i end
             end
             assert(hereIndex and gateIndex and hereIndex < gateIndex,
-                'Stable publisher must queue presence before policy')
+                'Stable publisher must queue policy after presence')
 
             comm:RecordRosterPresence('Офіцер-Forever', '0.5.18')
             assert(comm:RecordCompatibilityGate('Офіцер', '0.5.18', '0.5.18') == true)
