@@ -218,8 +218,19 @@ local function isSelfMember(memberName)
     return memberName == first and not memberName:find('-', 1, true)
 end
 
+local function getMaxRankIndex()
+    if type(GuildControlGetNumRanks) == 'function' then
+        local ok, count = pcall(GuildControlGetNumRanks)
+        count = ok and tonumber(count) or 0
+        if count > 0 then
+            return math.max(7, math.floor(count) - 1)
+        end
+    end
+    return 7
+end
+
 local function isValidRankIndex(rank)
-    return type(rank) == 'number' and rank >= 0 and rank <= 7 and math.floor(rank) == rank
+    return type(rank) == 'number' and rank >= 0 and rank <= getMaxRankIndex() and math.floor(rank) == rank
 end
 
 local function hasNativeGuildRemove()
@@ -753,7 +764,7 @@ end
 local function getRankTargets(member)
     local result = {}
     local names = getGuildRankNames()
-    for rankIndex = 0, 7 do
+    for rankIndex = 0, getMaxRankIndex() do
         local name = names[rankIndex]
         if type(name) == 'string' and name ~= '' and CanChangeMemberRank(member, rankIndex)
             and buildRankMacroText(member.name, member.rankIndex, rankIndex) then
@@ -1234,6 +1245,7 @@ local function getMassRankVisibleMembers(altLookup)
         altLookup = buildRosterLookup()
     end
     local snapshot = massRankState.snapshot
+    local activeTarget = snapshot and snapshot.targetRank or massRankState.targetRank
     local seenNames = {}
     local function considerMember(member)
         seenNames[member.name] = true
@@ -1241,7 +1253,10 @@ local function getMassRankVisibleMembers(altLookup)
         local st = snapRec and snapRec.status or nil
         local isPinned = (snapRec ~= nil) or (massRankState.selected[member.name] == true)
         local pass = true
-        if not isPinned and fromRank ~= 'all' and member.rankIndex ~= tonumber(fromRank) then
+        if not isPinned and not canMassModifyMember(member, activeTarget) then
+            pass = false
+        end
+        if pass and not isPinned and fromRank ~= 'all' and member.rankIndex ~= tonumber(fromRank) then
             pass = false
         end
         local role, mainName, groupMembers
@@ -1471,7 +1486,7 @@ local function renderMassRankPanel(scrollOnly)
         if not isLocked then
             if not isValidRankIndex(massRankState.targetRank) or (isValidRankIndex(myRank) and massRankState.targetRank <= myRank) then
                 massRankState.targetRank = nil
-                for rankIndex = 7, 0, -1 do
+                for rankIndex = getMaxRankIndex(), 0, -1 do
                     if type(names[rankIndex]) == 'string' and names[rankIndex] ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
                         massRankState.targetRank = rankIndex
                         break
@@ -1640,7 +1655,7 @@ local function renderMassRankPanel(scrollOnly)
                 row.roleBadge:Hide()
             end
 
-            local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.classFileName]
+            local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.classFile]
             if cc then
                 row.nameText:SetTextColor(cc.r, cc.g, cc.b)
             else
@@ -1730,7 +1745,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
         massRankPanel.executeButton:Disable()
-        massRankPanel.executeButton:SetText(T('Виконати хвилю'))
+        massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
     elseif #wave == 0 then
         massRankPanel.summaryText:SetText(T('Оберіть кандидатів (або відфільтруйте й натисніть «Обрати видимих»).'))
@@ -1738,7 +1753,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
         massRankPanel.executeButton:Disable()
-        massRankPanel.executeButton:SetText(T('Виконати хвилю'))
+        massRankPanel.executeButton:SetText(T('Змінити ранги'))
         massRankPanel.stopButton:Hide()
     else
         local summaryLine = string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave) .. countersSuffix
@@ -1752,7 +1767,7 @@ local function renderMassRankPanel(scrollOnly)
         massRankPanel.bytesText:SetText(string.format(T('Макрос: %d / %d B'), bytes, MAX_SECURE_MACRO_BYTES))
         massRankPanel.macroText:SetText(string.gsub(macroText, '\n', ' | '))
         massRankPanel.executeButton:Enable()
-        massRankPanel.executeButton:SetText(string.format(T('Хвиля #%d (%d ос.)'), massRankState.waveNumber, #wave))
+        massRankPanel.executeButton:SetText(string.format(T('Застосувати (%d ос.)'), #wave))
         massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0 or snapshot ~= nil)
     end
     massRankDrawing = false
@@ -1895,16 +1910,52 @@ local function createMassRankPanel(hostFrame)
     OldKraken.UIStyle.Panel(p, 0, -90, 900, 396)
     OldKraken.UIStyle.Panel(p, 0, -494, 900, 67)
 
+    local fromDD = CreateFrame('Frame', 'OldKrakenMassRankFromDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(fromDD, {rounded = true})
+    fromDD:SetPoint('TOPLEFT', p, 'TOPLEFT', -4, -6)
+    UIDropDownMenu_SetWidth(fromDD, 150)
+    UIDropDownMenu_JustifyText(fromDD, 'LEFT')
+    UIDropDownMenu_Initialize(fromDD, function(_, level)
+        if level ~= 1 then return end
+        local allInfo = UIDropDownMenu_CreateInfo()
+        allInfo.text = T('Усі ранги')
+        allInfo.value = 'all'
+        allInfo.checked = massRankState.fromRank == 'all'
+        allInfo.func = function() massRankState.fromRank = 'all'; renderMassRankPanel() end
+        UIDropDownMenu_AddButton(allInfo, level)
+        local names = getGuildRankNames()
+        for rankIndex = 0, getMaxRankIndex() do
+            local rName = names[rankIndex]
+            if type(rName) == 'string' and rName ~= '' then
+                local idxStr = tostring(rankIndex)
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = rName
+                info.value = idxStr
+                info.checked = massRankState.fromRank == idxStr
+                info.func = function() massRankState.fromRank = idxStr; renderMassRankPanel() end
+                UIDropDownMenu_AddButton(info, level)
+            end
+        end
+    end)
+    p.fromDropdown = fromDD
+
+    local rankArrow = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    rankArrow:SetPoint('TOPLEFT', p, 'TOPLEFT', 169, -15)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rankArrow, 12, true) end
+    local arrowCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    rankArrow:SetTextColor(arrowCol[1], arrowCol[2], arrowCol[3])
+    rankArrow:SetText('->')
+
     local targetDD = CreateFrame('Frame', 'OldKrakenMassRankTargetDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(targetDD, {rounded = true})
-    targetDD:SetPoint('TOPLEFT', p, 'TOPLEFT', -4, -6)
+    targetDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 184, -6)
     UIDropDownMenu_SetWidth(targetDD, 150)
     UIDropDownMenu_JustifyText(targetDD, 'LEFT')
     UIDropDownMenu_Initialize(targetDD, function(_, level)
         if level ~= 1 or massRankState.snapshot ~= nil then return end
         local names = getGuildRankNames()
         local myRank = getMyRankIndex()
-        for rankIndex = 0, 7 do
+        for rankIndex = 0, getMaxRankIndex() do
             local rName = names[rankIndex]
             if type(rName) == 'string' and rName ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
                 local idx = rankIndex
@@ -1924,10 +1975,98 @@ local function createMassRankPanel(hostFrame)
     end)
     p.targetDropdown = targetDD
 
+    local selectVisBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(selectVisBtn, nil, {rounded = true})
+    selectVisBtn:SetSize(134, 28)
+    selectVisBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -226, -9)
+    selectVisBtn:SetText(T('Обрати видимих'))
+    selectVisBtn:SetScript('OnClick', function()
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
+        for _, entry in ipairs(p.visibleCache or {}) do
+            if canMassModifyMember(entry.member, massRankState.targetRank) then
+                massRankState.selected[entry.member.name] = true
+            end
+        end
+        renderMassRankPanel()
+    end)
+    p.selectVisibleButton = selectVisBtn
+
+    local clearBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(clearBtn, nil, {rounded = true})
+    clearBtn:SetSize(118, 28)
+    clearBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -100, -9)
+    clearBtn:SetText(T('Зняти вибір'))
+    clearBtn:SetScript('OnClick', function()
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
+        massRankState.selected = {}
+        renderMassRankPanel()
+    end)
+    p.clearSelectionButton = clearBtn
+
+    local resetBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(resetBtn, nil, {rounded = true})
+    resetBtn:SetSize(82, 28)
+    resetBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -12, -9)
+    resetBtn:SetText(T('Скинути'))
+    resetBtn:SetScript('OnClick', function()
+        massRankState.fromRank = 'all'
+        massRankState.roleFilter = 'all'
+        massRankState.search = ''
+        if p.searchBox and type(p.searchBox.SetText) == 'function' then
+            p.searchBox:SetText('')
+        end
+        if p.searchHint then p.searchHint:Show() end
+        resetMassRankOperation(true)
+        renderMassRankPanel()
+    end)
+
+    local searchBox = CreateFrame('EditBox', 'OldKrakenMassRankSearchBox', p, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(searchBox, {rounded = true})
+    searchBox:SetSize(204, 34)
+    searchBox:SetPoint('TOPLEFT', p, 'TOPLEFT', 12, -43)
+    searchBox:SetAutoFocus(false)
+    searchBox:SetTextInsets(8, 8, 0, 0)
+    local searchHint = searchBox:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    searchHint:SetPoint('LEFT', searchBox, 'LEFT', 10, 0)
+    searchHint:SetText(T("Ім'я або мейн..."))
+    local hintMuted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
+    searchHint:SetTextColor(hintMuted[1], hintMuted[2], hintMuted[3])
+    searchHint:SetShown((massRankState.search or '') == '')
+    searchBox:SetScript('OnEditFocusGained', function() searchHint:Hide() end)
+    searchBox:SetScript('OnEditFocusLost', function(self) searchHint:SetShown((self:GetText() or '') == '') end)
+    searchBox:SetScript('OnTextChanged', function(self)
+        massRankState.search = self:GetText() or ''
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        searchHint:SetShown(not focused and massRankState.search == '')
+        renderMassRankPanel()
+    end)
+    searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    p.searchBox = searchBox
+    p.searchHint = searchHint
+
+    local roleDD = CreateFrame('Frame', 'OldKrakenMassRankRoleDropdown', p, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(roleDD, {rounded = true})
+    roleDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 213, -42)
+    UIDropDownMenu_SetWidth(roleDD, 135)
+    UIDropDownMenu_JustifyText(roleDD, 'LEFT')
+    UIDropDownMenu_Initialize(roleDD, function(_, level)
+        if level ~= 1 then return end
+        for _, opt in ipairs({{'all', T('Усі')}, {'alt', T('Лише Твінки')}, {'main', T('Лише Мейни')}, {'none', T('Без зв\'язку')}}) do
+            local val, lbl = opt[1], opt[2]
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = lbl
+            info.value = val
+            info.checked = massRankState.roleFilter == val
+            info.func = function() massRankState.roleFilter = val; renderMassRankPanel() end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    p.roleDropdown = roleDD
+
     local waveDD = CreateFrame('Frame', 'OldKrakenMassRankWaveDropdown', p, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(waveDD, {rounded = true})
-    waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 176, -6)
-    UIDropDownMenu_SetWidth(waveDD, 130)
+    waveDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 378, -42)
+    UIDropDownMenu_SetWidth(waveDD, 135)
     UIDropDownMenu_JustifyText(waveDD, 'LEFT')
     UIDropDownMenu_Initialize(waveDD, function(_, level)
         if level ~= 1 then return end
@@ -1945,104 +2084,6 @@ local function createMassRankPanel(hostFrame)
         end
     end)
     p.waveDropdown = waveDD
-
-    local selectVisBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
-    OldKraken.UIStyle.Button(selectVisBtn, nil, {rounded = true})
-    selectVisBtn:SetSize(134, 28)
-    selectVisBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -210, -9)
-    selectVisBtn:SetText(T('Обрати видимих'))
-    selectVisBtn:SetScript('OnClick', function()
-        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
-        for _, entry in ipairs(p.visibleCache or {}) do
-            if canMassModifyMember(entry.member, massRankState.targetRank) then
-                massRankState.selected[entry.member.name] = true
-            end
-        end
-        renderMassRankPanel()
-    end)
-    p.selectVisibleButton = selectVisBtn
-
-    local clearBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
-    OldKraken.UIStyle.Button(clearBtn, nil, {rounded = true})
-    clearBtn:SetSize(102, 28)
-    clearBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -100, -9)
-    clearBtn:SetText(T('Зняти вибір'))
-    clearBtn:SetScript('OnClick', function()
-        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
-        massRankState.selected = {}
-        renderMassRankPanel()
-    end)
-    p.clearSelectionButton = clearBtn
-
-    local resetBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
-    OldKraken.UIStyle.Button(resetBtn, nil, {rounded = true})
-    resetBtn:SetSize(82, 28)
-    resetBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -12, -9)
-    resetBtn:SetText(T('Скинути'))
-    resetBtn:SetScript('OnClick', function()
-        resetMassRankOperation(true)
-        renderMassRankPanel()
-    end)
-
-    local searchBox = CreateFrame('EditBox', 'OldKrakenMassRankSearchBox', p, 'InputBoxTemplate')
-    OldKraken.UIStyle.Input(searchBox, {rounded = true})
-    searchBox:SetSize(175, 28)
-    searchBox:SetPoint('TOPLEFT', p, 'TOPLEFT', 12, -45)
-    searchBox:SetAutoFocus(false)
-    searchBox:SetTextInsets(8, 8, 0, 0)
-    searchBox:SetScript('OnTextChanged', function(self)
-        massRankState.search = self:GetText() or ''
-        renderMassRankPanel()
-    end)
-    searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
-
-    local fromDD = CreateFrame('Frame', 'OldKrakenMassRankFromDropdown', p, 'UIDropDownMenuTemplate')
-    OldKraken.UIStyle.Dropdown(fromDD, {rounded = true})
-    fromDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 184, -42)
-    UIDropDownMenu_SetWidth(fromDD, 140)
-    UIDropDownMenu_JustifyText(fromDD, 'LEFT')
-    UIDropDownMenu_Initialize(fromDD, function(_, level)
-        if level ~= 1 then return end
-        local allInfo = UIDropDownMenu_CreateInfo()
-        allInfo.text = T('Усі ранги')
-        allInfo.value = 'all'
-        allInfo.checked = massRankState.fromRank == 'all'
-        allInfo.func = function() massRankState.fromRank = 'all'; renderMassRankPanel() end
-        UIDropDownMenu_AddButton(allInfo, level)
-        local names = getGuildRankNames()
-        for rankIndex = 0, 7 do
-            local rName = names[rankIndex]
-            if type(rName) == 'string' and rName ~= '' then
-                local idxStr = tostring(rankIndex)
-                local info = UIDropDownMenu_CreateInfo()
-                info.text = rName
-                info.value = idxStr
-                info.checked = massRankState.fromRank == idxStr
-                info.func = function() massRankState.fromRank = idxStr; renderMassRankPanel() end
-                UIDropDownMenu_AddButton(info, level)
-            end
-        end
-    end)
-    p.fromDropdown = fromDD
-
-    local roleDD = CreateFrame('Frame', 'OldKrakenMassRankRoleDropdown', p, 'UIDropDownMenuTemplate')
-    OldKraken.UIStyle.Dropdown(roleDD, {rounded = true})
-    roleDD:SetPoint('TOPLEFT', p, 'TOPLEFT', 354, -42)
-    UIDropDownMenu_SetWidth(roleDD, 130)
-    UIDropDownMenu_JustifyText(roleDD, 'LEFT')
-    UIDropDownMenu_Initialize(roleDD, function(_, level)
-        if level ~= 1 then return end
-        for _, opt in ipairs({{'all', T('Усі')}, {'alt', T('Лише Твінки')}, {'main', T('Лише Мейни')}, {'none', T('Без зв\'язку')}}) do
-            local val, lbl = opt[1], opt[2]
-            local info = UIDropDownMenu_CreateInfo()
-            info.text = lbl
-            info.value = val
-            info.checked = massRankState.roleFilter == val
-            info.func = function() massRankState.roleFilter = val; renderMassRankPanel() end
-            UIDropDownMenu_AddButton(info, level)
-        end
-    end)
-    p.roleDropdown = roleDD
 
     local countLabel = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
     countLabel:SetPoint('RIGHT', p, 'TOPRIGHT', -14, -59)
@@ -2198,7 +2239,7 @@ local function createMassRankPanel(hostFrame)
     OldKraken.UIStyle.Button(execBtn, 'primary', {rounded = true})
     execBtn:SetSize(156, 28)
     execBtn:SetPoint('BOTTOMRIGHT', p, 'BOTTOMRIGHT', -12, 10)
-    execBtn:SetText(T('Виконати хвилю'))
+    execBtn:SetText(T('Змінити ранги'))
     if type(execBtn.RegisterForClicks) == 'function' then execBtn:RegisterForClicks('LeftButtonUp') end
     execBtn:SetAttribute('useOnKeyDown', false)
     clearRankConfirmAttributes(execBtn)
@@ -2903,11 +2944,11 @@ local function CreateRosterWindow(parent)
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
     if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
-        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26})
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26, center = true})
         rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, 0)
         rosterSubTab:SetActive(true)
 
-        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26})
+        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26, center = true})
         historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
         historySubTab:SetActive(false)
 
@@ -2937,7 +2978,7 @@ local function CreateRosterWindow(parent)
         frame.rosterSubTab = rosterSubTab
         frame.historySubTab = historySubTab
 
-        local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 116, height = 26})
+        local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 116, height = 26, center = true})
         if type(massRankSubTab) == 'table' then
             massRankSubTab:SetPoint("TOPLEFT", historySubTab, "TOPRIGHT", 8, 0)
             if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(false) end

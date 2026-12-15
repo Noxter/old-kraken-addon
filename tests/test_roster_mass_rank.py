@@ -449,7 +449,7 @@ def test_10_lookup_caching_and_scroll_hot_path_and_enus_localization():
 
         local p = openMassRankPanel()
         -- Verify enUS localization (no Ukrainian text on visible labels)
-        assert(p.executeButton.text == 'Execute wave', 'expected enUS Execute wave, got: ' .. tostring(p.executeButton.text))
+        assert(p.executeButton.text == 'Change ranks', 'expected enUS Change ranks, got: ' .. tostring(p.executeButton.text))
         assert(p.selectVisibleButton.text == 'Select visible', 'expected enUS Select visible, got: ' .. tostring(p.selectVisibleButton.text))
         assert(p.clearSelectionButton.text == 'Clear selection', 'expected enUS Clear selection, got: ' .. tostring(p.clearSelectionButton.text))
         assert(p.bytesText.text == 'Macro: 0 / 255 B', 'expected enUS Macro bytes, got: ' .. tostring(p.bytesText.text))

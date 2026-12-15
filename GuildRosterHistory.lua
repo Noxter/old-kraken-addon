@@ -5,7 +5,7 @@ local History = {}
 OldKraken.GuildRosterHistory = History
 
 local function T(text)
-    if OldKraken and OldKraken.L then return OldKraken.L(text) end
+    if OldKraken and OldKraken.Translate then return OldKraken.Translate(text) end
     return text
 end
 
