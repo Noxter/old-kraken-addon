@@ -2015,10 +2015,14 @@ local function createMassRankPanel(hostFrame)
         if p.searchBox and type(p.searchBox.SetText) == 'function' then
             p.searchBox:SetText('')
         end
-        if p.searchHint then p.searchHint:Show() end
+        if p.searchHint then
+            local focused = p.searchBox and type(p.searchBox.HasFocus) == 'function' and p.searchBox:HasFocus()
+            p.searchHint:SetShown(not focused)
+        end
         resetMassRankOperation(true)
         renderMassRankPanel()
     end)
+    p.resetButton = resetBtn
 
     local searchBox = CreateFrame('EditBox', 'OldKrakenMassRankSearchBox', p, 'InputBoxTemplate')
     OldKraken.UIStyle.Input(searchBox, {rounded = true})

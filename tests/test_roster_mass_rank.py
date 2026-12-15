@@ -537,6 +537,53 @@ def test_11_fail_closed_when_self_missing_from_live_snapshot():
     ''')
 
 
+def test_12_dynamic_nine_ranks_and_reset_focus_guard():
+    lua = setup_mass_rank_env()
+    lua.execute('''
+        GuildControlGetNumRanks = function() return 9 end
+        local nineRanks = {
+            'Гільдмайстер', 'Заступник', 'Офіцер', 'Розробник',
+            'Ветеран', 'Рейдер', 'Твінк', 'Режим тиші', 'Новачок',
+        }
+        GuildControlGetRankName = function(i) return nineRanks[i] end
+
+        rosterMembers = {
+            { 'Self Player', 'Розробник', 3, 60, 'Hunter', 'Tanaris', '', '', true, false, 'HUNTER' },
+            { 'Ninth Ranker', 'Новачок', 8, 25, 'Mage', 'Stormwind', '', '', false, false, 'MAGE' },
+        }
+        OldKraken.GuildRoster:Load()
+        local p = openMassRankPanel()
+        selectTargetRank(p, 6) -- Твінк
+        assert(#(p.visibleCache or {}) == 1 and p.visibleCache[1].member.name == 'Ninth Ranker',
+            'rankIndex 8 must be visible when guild has 9 ranks')
+        p.selectVisibleButton.scripts.OnClick(p.selectVisibleButton)
+        clickSecureButton(p.executeButton)
+        assert(#macroExecutions == 1 and macroExecutions[1] == '/gpromote Ninth Ranker',
+            'expected /gpromote for rankIndex 8, got: ' .. tostring(macroExecutions[1]))
+
+        -- Confirm step 8 -> 7 -> 6
+        rosterMembers[2][3] = 7
+        rosterMembers[2][2] = 'Режим тиші'
+        OldKraken.GuildRoster:Load()
+        clickSecureButton(p.executeButton)
+        rosterMembers[2][3] = 6
+        rosterMembers[2][2] = 'Твінк'
+        OldKraken.GuildRoster:Load()
+        assert(p.rows[1].statusText.text:find('Підтверджено ростером', 1, true),
+            'expected confirmed status for rankIndex 8 -> 6')
+
+        -- Reset must not show searchHint while searchBox has focus
+        p.searchBox.HasFocus = function() return true end
+        p.searchHint:Hide()
+        p.resetButton.scripts.OnClick(p.resetButton)
+        assert(not p.searchHint:IsShown(), 'searchHint must stay hidden when searchBox has focus on Reset')
+
+        p.searchBox.HasFocus = function() return false end
+        p.resetButton.scripts.OnClick(p.resetButton)
+        assert(p.searchHint:IsShown(), 'searchHint must show when searchBox is unfocused on Reset')
+    ''')
+
+
 if __name__ == '__main__':
     test_1_wave_byte_packing_and_multibyte_names()
     test_2_immutable_snapshot_and_deterministic_order()
@@ -548,4 +595,5 @@ if __name__ == '__main__':
     test_9_hide_panel_and_tab_switch_neutralize_stale_callbacks_and_preserve_history()
     test_10_lookup_caching_and_scroll_hot_path_and_enus_localization()
     test_11_fail_closed_when_self_missing_from_live_snapshot()
+    test_12_dynamic_nine_ranks_and_reset_focus_guard()
     print('Roster mass rank checks passed')
