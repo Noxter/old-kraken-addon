@@ -477,6 +477,66 @@ def test_10_lookup_caching_and_scroll_hot_path_and_enus_localization():
     ''')
 
 
+def test_11_fail_closed_when_self_missing_from_live_snapshot():
+    lua = setup_mass_rank_env()
+    lua.execute('''
+        local p = openMassRankPanel()
+        selectTargetRank(p, 5)
+        ToggleDropDownMenu(1, nil, p.fromDropdown)
+        for _, item in ipairs(dropdownItems) do
+            if item.value == '7' then item.func(); break end
+        end
+        p.selectVisibleButton.scripts.OnClick(p.selectVisibleButton)
+
+        -- Remove Self Player from live API snapshot while cached rosterData still has Self Player (rank 0).
+        local savedSelf = table.remove(rosterMembers, 1)
+        assert(savedSelf[1] == 'Self Player')
+
+        -- PreClick must fail closed: no snapshot accepted, no macro prepared/sent, operation stopped.
+        local preClick = p.executeButton.scripts.PreClick
+        preClick(p.executeButton)
+        assert(p.executeButton:GetAttribute('type') == nil, 'type attribute must not be armed when self is missing from live snapshot')
+        assert(p.executeButton:GetAttribute('macrotext') == nil, 'macrotext must not be prepared when self is missing from live snapshot')
+        clickSecureButton(p.executeButton)
+        assert(#macroExecutions == 0, 'macro must not be sent when self is missing from live snapshot')
+        assert(not p.executeButton.enabled, 'operation must stop when self is missing from live snapshot')
+        assert(p.summaryText.text:find('Не вдалося визначити ваш поточний ранг у гільдії.', 1, true),
+            'expected missing self rank error, got: ' .. tostring(p.summaryText.text))
+        assert(p.selectVisibleButton.enabled, 'snapshot must not be locked/accepted when initial live snapshot fails')
+
+        -- Restore Self Player into live API snapshot, reset, and verify normal multi-wave flow works,
+        -- then verify fail-closed if Self Player disappears from live snapshot before Wave 2.
+        table.insert(rosterMembers, 1, savedSelf)
+        for _, child in ipairs(frames) do
+            if child.parent == p and child.text == 'Скинути' then child.scripts.OnClick(child) end
+        end
+        OldKraken.GuildRoster:Load()
+        selectTargetRank(p, 5)
+        ToggleDropDownMenu(1, nil, p.fromDropdown)
+        for _, item in ipairs(dropdownItems) do
+            if item.value == '7' then item.func(); break end
+        end
+        p.selectVisibleButton.scripts.OnClick(p.selectVisibleButton)
+
+        -- Wave 1 succeeds with Self Player present in fresh snapshot.
+        clickSecureButton(p.executeButton)
+        assert(#macroExecutions == 1, 'wave 1 must execute when self is present in live snapshot')
+        applyLastRankMacro()
+        OldKraken.GuildRoster:Load()
+
+        -- Now remove Self Player from live API only (cached rosterData still has Self Player).
+        table.remove(rosterMembers, 1)
+        p.executeButton.scripts.PreClick(p.executeButton)
+        assert(p.executeButton:GetAttribute('type') == nil, 'wave 2 must not arm type when self is missing from live snapshot')
+        assert(p.executeButton:GetAttribute('macrotext') == nil, 'wave 2 must not prepare macrotext when self is missing from live snapshot')
+        clickSecureButton(p.executeButton)
+        assert(#macroExecutions == 1, 'wave 2 must not send macro when self is missing from live snapshot')
+        assert(not p.executeButton.enabled, 'operation must stop on wave 2 when self is missing from live snapshot')
+        assert(p.summaryText.text:find('Не вдалося визначити ваш поточний ранг у гільдії.', 1, true),
+            'expected missing self rank error on wave 2, got: ' .. tostring(p.summaryText.text))
+    ''')
+
+
 if __name__ == '__main__':
     test_1_wave_byte_packing_and_multibyte_names()
     test_2_immutable_snapshot_and_deterministic_order()
@@ -487,4 +547,5 @@ if __name__ == '__main__':
     test_8_combat_lockdown_refusal_preserves_confirmed_state()
     test_9_hide_panel_and_tab_switch_neutralize_stale_callbacks_and_preserve_history()
     test_10_lookup_caching_and_scroll_hot_path_and_enus_localization()
+    test_11_fail_closed_when_self_missing_from_live_snapshot()
     print('Roster mass rank checks passed')

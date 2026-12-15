@@ -1219,9 +1219,6 @@ local function readLiveRosterSnapshot()
         end
     end
     if not isValidRankIndex(myRank) then
-        myRank = getMyRankIndex()
-    end
-    if not isValidRankIndex(myRank) then
         return nil, T('Не вдалося визначити ваш поточний ранг у гільдії.')
     end
     return { byName = byName, myRank = myRank, total = total }, nil
