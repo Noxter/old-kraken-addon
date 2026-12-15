@@ -726,12 +726,12 @@ local function getGuildRankNames()
     return names
 end
 
-local function CanChangeMemberRank(member, targetRank)
+local function CanChangeMemberRank(member, targetRank, myRankOverride)
     if type(member) ~= 'table' or type(member.name) ~= 'string' or member.name == '' then return false end
     if isSelfMember(member.name) then return false end
     if not isValidRankIndex(member.rankIndex) or not isValidRankIndex(targetRank) then return false end
     if member.rankIndex == targetRank then return false end
-    local myRank = getMyRankIndex()
+    local myRank = myRankOverride ~= nil and myRankOverride or getMyRankIndex()
     if not isValidRankIndex(myRank) or member.rankIndex <= myRank or targetRank <= myRank then return false end
     local direction = targetRank < member.rankIndex and 'promote' or 'demote'
     return hasNativeGuildRankPermission(direction)
@@ -1086,7 +1086,7 @@ local function OpenRankDialog(member)
     rankDialog:Show()
 end
 
--- Task #52 MVP: wave-based mass rank change panel (officer-only)
+-- Task #52: wave-based mass rank change panel (officer-only)
 local massRankPanel
 local massRankState = {
     targetRank = nil,
@@ -1095,25 +1095,56 @@ local massRankState = {
     search = '',
     waveCap = 99,
     selected = {},
-    statuses = {},
+    snapshot = nil,
     wave = nil,
     waveNumber = 1,
     completedWaves = 0,
+    confirmedSteps = 0,
+    sentCommands = 0,
+    unknownCount = 0,
+    errorCount = 0,
     phase = 'idle',
     stopReason = nil,
+    lastNotice = nil,
     confirmationRetries = 0,
     retryScheduled = false,
+    armed = false,
+    operationToken = 0,
+    waveToken = 0,
 }
 
+local function recomputeMassRankCounts()
+    local unknown, errors = 0, 0
+    if massRankState.snapshot and massRankState.snapshot.targets then
+        for _, rec in ipairs(massRankState.snapshot.targets) do
+            if rec.status == 'unknown' then
+                unknown = unknown + 1
+            elseif rec.status == 'error' then
+                errors = errors + 1
+            end
+        end
+    end
+    massRankState.unknownCount = unknown
+    massRankState.errorCount = errors
+end
+
 local function resetMassRankOperation(clearSelection)
+    massRankState.operationToken = massRankState.operationToken + 1
+    massRankState.waveToken = massRankState.waveToken + 1
     massRankState.phase = 'idle'
     massRankState.stopReason = nil
+    massRankState.lastNotice = nil
+    massRankState.snapshot = nil
     massRankState.wave = nil
     massRankState.waveNumber = 1
     massRankState.completedWaves = 0
+    massRankState.confirmedSteps = 0
+    massRankState.sentCommands = 0
+    massRankState.unknownCount = 0
+    massRankState.errorCount = 0
     massRankState.confirmationRetries = 0
     massRankState.retryScheduled = false
-    massRankState.statuses = {}
+    massRankState.armed = false
     if clearSelection then
         massRankState.selected = {}
     end
@@ -1150,29 +1181,77 @@ local function getMemberAltMeta(member, altLookup)
     return 'alt', grp.main, grp.members
 end
 
-local function canMassModifyMember(member, targetRank)
+local function canMassModifyMember(member, targetRank, myRankOverride)
     if not isValidRankIndex(targetRank) then return false end
-    return CanChangeMemberRank(member, targetRank)
+    return CanChangeMemberRank(member, targetRank, myRankOverride)
 end
 
-local function getMassRankVisibleMembers()
+local function readLiveRosterSnapshot()
+    if type(IsInGuild) == 'function' and not IsInGuild() then
+        return nil, T('Персонаж не перебуває в гільдії.')
+    end
+    if type(GetNumGuildMembers) ~= 'function' or type(GetGuildRosterInfo) ~= 'function' then
+        return nil, T('API ростера недоступний.')
+    end
+    local okCount, total = pcall(GetNumGuildMembers)
+    total = okCount and tonumber(total) or 0
+    if total <= 0 then
+        return nil, T('Не вдалося отримати актуальний склад гільдії.')
+    end
+    local byName = {}
+    local myRank = nil
+    for index = 1, total do
+        local okInfo, name, rankName, rankIndex = pcall(GetGuildRosterInfo, index)
+        if not okInfo or type(name) ~= 'string' or name == '' then
+            return nil, T('Отримано неповні дані ростера. Операцію зупинено.')
+        end
+        local parsedRank = tonumber(rankIndex)
+        if not isValidRankIndex(parsedRank) then
+            return nil, string.format(T('Некоректний ранг для %s.'), name)
+        end
+        byName[name] = {
+            name = name,
+            rank = rankName,
+            rankIndex = parsedRank,
+        }
+        if isSelfMember(name) then
+            myRank = parsedRank
+        end
+    end
+    if not isValidRankIndex(myRank) then
+        myRank = getMyRankIndex()
+    end
+    if not isValidRankIndex(myRank) then
+        return nil, T('Не вдалося визначити ваш поточний ранг у гільдії.')
+    end
+    return { byName = byName, myRank = myRank, total = total }, nil
+end
+
+local function getMassRankVisibleMembers(altLookup)
     local result = {}
     local q = string.lower((massRankState.search or ''):gsub('^%s+', ''):gsub('%s+$', ''))
     local fromRank = massRankState.fromRank
     local roleFilter = massRankState.roleFilter
     local needAltMeta = (q ~= '') or (roleFilter ~= 'all')
-    local altLookup = needAltMeta and buildRosterLookup() or nil
-    for _, member in ipairs(rosterData) do
-        local st = massRankState.statuses[member.name]
-        local isPinned = massRankState.selected[member.name] == true
-            or st == 'sending' or st == 'unconfirmed' or st == 'error'
+    if needAltMeta and not altLookup then
+        altLookup = buildRosterLookup()
+    end
+    local snapshot = massRankState.snapshot
+    local seenNames = {}
+    local function considerMember(member)
+        seenNames[member.name] = true
+        local snapRec = snapshot and snapshot.byName[member.name] or nil
+        local st = snapRec and snapRec.status or nil
+        local isPinned = (snapRec ~= nil) or (massRankState.selected[member.name] == true)
         local pass = true
         if not isPinned and fromRank ~= 'all' and member.rankIndex ~= tonumber(fromRank) then
             pass = false
         end
         local role, mainName, groupMembers
+        local altResolved = false
         if pass and needAltMeta then
             role, mainName, groupMembers = getMemberAltMeta(member, altLookup)
+            altResolved = true
             if q ~= '' then
                 local nameLow = string.lower(member.name or '')
                 local mainLow = string.lower(mainName or '')
@@ -1196,8 +1275,23 @@ local function getMassRankVisibleMembers()
                 role = role,
                 mainName = mainName,
                 groupMembers = groupMembers,
-                isPinned = isPinned or st == 'done',
+                altMetaResolved = altResolved,
+                isPinned = isPinned or st == 'confirmed',
             }
+        end
+    end
+    for _, member in ipairs(rosterData) do
+        considerMember(member)
+    end
+    if snapshot and snapshot.targets then
+        for _, rec in ipairs(snapshot.targets) do
+            if not seenNames[rec.name] then
+                considerMember({
+                    name = rec.name,
+                    rankIndex = rec.currentExpectedRank,
+                    rank = nil,
+                })
+            end
         end
     end
     table.sort(result, function(a, b)
@@ -1207,23 +1301,52 @@ local function getMassRankVisibleMembers()
     return result
 end
 
-local function buildNextMassRankWave()
+local function buildNextMassRankWave(liveRoster)
+    local snapshot = massRankState.snapshot
+    local wave = {}
+    local lines = {}
+    local bytes = 0
+    local cap = tonumber(massRankState.waveCap) or 99
+
+    if snapshot then
+        for _, rec in ipairs(snapshot.targets) do
+            if rec.status == 'pending' then
+                local liveMember = liveRoster and liveRoster.byName[rec.name] or nil
+                local curRank = liveMember and liveMember.rankIndex or rec.currentExpectedRank
+                local dir = rec.targetRank < curRank and -1 or 1
+                local nextRank = curRank + dir
+                local line = buildRankMacroText(rec.name, curRank, nextRank)
+                if not line then
+                    return nil, nil, 0, string.format(T('Команда для %s перевищує ліміт 255 байтів.'), rec.name)
+                end
+                local added = (#lines > 0 and 1 or 0) + #line
+                if bytes + added <= MAX_SECURE_MACRO_BYTES and #wave < cap then
+                    bytes = bytes + added
+                    lines[#lines + 1] = line
+                    wave[#wave + 1] = {
+                        name = rec.name,
+                        sentFromRank = curRank,
+                        expectedNextRank = nextRank,
+                        line = line,
+                    }
+                else
+                    break
+                end
+            end
+        end
+        return wave, table.concat(lines, '\n'), bytes, nil
+    end
+
     local targetRank = massRankState.targetRank
-    if not isValidRankIndex(targetRank) then return {}, '', 0 end
+    if not isValidRankIndex(targetRank) then return {}, '', 0, nil end
     local ordered = {}
     for _, member in ipairs(rosterData) do
-        local st = massRankState.statuses[member.name]
-        if massRankState.selected[member.name] and st ~= 'done' and st ~= 'error'
-            and canMassModifyMember(member, targetRank) then
+        if massRankState.selected[member.name] and canMassModifyMember(member, targetRank) then
             ordered[#ordered + 1] = member
         end
     end
     table.sort(ordered, function(a, b) return (a.name or '') < (b.name or '') end)
 
-    local wave = {}
-    local lines = {}
-    local bytes = 0
-    local cap = tonumber(massRankState.waveCap) or 99
     for _, member in ipairs(ordered) do
         local dir = targetRank < member.rankIndex and -1 or 1
         local nextRank = member.rankIndex + dir
@@ -1239,10 +1362,99 @@ local function buildNextMassRankWave()
                     expectedNextRank = nextRank,
                     line = line,
                 }
+            else
+                break
             end
         end
     end
-    return wave, table.concat(lines, '\n'), bytes
+    return wave, table.concat(lines, '\n'), bytes, nil
+end
+
+local function createMassRankSnapshotFromLive(live)
+    local targetRank = massRankState.targetRank
+    if not isValidRankIndex(targetRank) then return nil end
+    local orderedLive = {}
+    for name, isSel in pairs(massRankState.selected) do
+        if isSel == true then
+            local liveMember = live.byName[name]
+            if liveMember and canMassModifyMember(liveMember, targetRank, live.myRank) then
+                orderedLive[#orderedLive + 1] = liveMember
+            elseif not liveMember then
+                orderedLive[#orderedLive + 1] = { name = name, rankIndex = nil, missing = true }
+            else
+                orderedLive[#orderedLive + 1] = { name = name, rankIndex = liveMember.rankIndex, ineligible = true }
+            end
+        end
+    end
+    table.sort(orderedLive, function(a, b) return (a.name or '') < (b.name or '') end)
+    if #orderedLive == 0 then return nil end
+    local targets = {}
+    local byName = {}
+    for _, item in ipairs(orderedLive) do
+        local cur = item.rankIndex
+        local rec = {
+            name = item.name,
+            initialRank = cur,
+            currentExpectedRank = cur,
+            targetRank = targetRank,
+            status = 'pending',
+            stepsDone = 0,
+            stepsTotal = isValidRankIndex(cur) and math.abs(targetRank - cur) or 0,
+        }
+        targets[#targets + 1] = rec
+        byName[rec.name] = rec
+    end
+    return {
+        targetRank = targetRank,
+        targets = targets,
+        byName = byName,
+    }
+end
+
+local function stopMassRankWithReason(reason)
+    massRankState.phase = 'stopped'
+    massRankState.stopReason = reason
+    massRankState.wave = nil
+    massRankState.armed = false
+    massRankState.retryScheduled = false
+    massRankState.waveToken = massRankState.waveToken + 1
+    if massRankPanel and massRankPanel.executeButton then
+        clearRankConfirmAttributes(massRankPanel.executeButton)
+    end
+    recomputeMassRankCounts()
+end
+
+local function validateSnapshotAgainstLiveRoster(live)
+    local snapshot = massRankState.snapshot
+    if not snapshot then return false end
+    for _, rec in ipairs(snapshot.targets) do
+        if rec.status == 'pending' then
+            local liveMember = live.byName[rec.name]
+            if not liveMember then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Персонаж %s зник зі складу гільдії.'), rec.name))
+                return false
+            end
+            if not isValidRankIndex(rec.currentExpectedRank) or liveMember.rankIndex ~= rec.currentExpectedRank then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Неочікуваний ранг для %s.'), rec.name))
+                return false
+            end
+            if not canMassModifyMember(liveMember, rec.targetRank, live.myRank) then
+                rec.status = 'error'
+                stopMassRankWithReason(T('Недостатньо прав для наступного кроку.'))
+                return false
+            end
+            local dir = rec.targetRank < liveMember.rankIndex and -1 or 1
+            local nextRank = liveMember.rankIndex + dir
+            if not buildRankMacroText(liveMember.name, liveMember.rankIndex, nextRank) then
+                rec.status = 'error'
+                stopMassRankWithReason(string.format(T('Команда для %s перевищує ліміт 255 байтів.'), rec.name))
+                return false
+            end
+        end
+    end
+    return true
 end
 
 local massRankDrawing = false
@@ -1252,23 +1464,29 @@ local function renderMassRankPanel(scrollOnly)
     massRankDrawing = true
     local names = massRankPanel.cachedNames or getGuildRankNames()
     local myRank = getMyRankIndex()
+    local snapshot = massRankState.snapshot
+    local isLocked = snapshot ~= nil
 
     if not scrollOnly then
         names = getGuildRankNames()
         massRankPanel.cachedNames = names
-        if not isValidRankIndex(massRankState.targetRank) or (isValidRankIndex(myRank) and massRankState.targetRank <= myRank) then
-            massRankState.targetRank = nil
-            for rankIndex = 7, 0, -1 do
-                if type(names[rankIndex]) == 'string' and names[rankIndex] ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
-                    massRankState.targetRank = rankIndex
-                    break
+        massRankPanel.altLookupCache = buildRosterLookup()
+        if not isLocked then
+            if not isValidRankIndex(massRankState.targetRank) or (isValidRankIndex(myRank) and massRankState.targetRank <= myRank) then
+                massRankState.targetRank = nil
+                for rankIndex = 7, 0, -1 do
+                    if type(names[rankIndex]) == 'string' and names[rankIndex] ~= '' and (not isValidRankIndex(myRank) or rankIndex > myRank) then
+                        massRankState.targetRank = rankIndex
+                        break
+                    end
                 end
             end
         end
 
         if massRankPanel.targetDropdown then
-            local tLabel = isValidRankIndex(massRankState.targetRank)
-                and formatRankName(names, massRankState.targetRank)
+            local activeTarget = snapshot and snapshot.targetRank or massRankState.targetRank
+            local tLabel = isValidRankIndex(activeTarget)
+                and formatRankName(names, activeTarget)
                 or T('Оберіть ранг')
             UIDropDownMenu_SetText(massRankPanel.targetDropdown, T('В: ') .. tLabel)
         end
@@ -1281,15 +1499,34 @@ local function renderMassRankPanel(scrollOnly)
             UIDropDownMenu_SetText(massRankPanel.roleDropdown, T('Тип: ') .. (roleLabels[massRankState.roleFilter] or T('Усі')))
         end
         if massRankPanel.waveDropdown then
-            local wLabels = { [99] = T('Авто (255 B)'), [5] = '5 / клік', [3] = '3 / клік', [1] = '1 / клік' }
-            UIDropDownMenu_SetText(massRankPanel.waveDropdown, T('Хвиля: ') .. (wLabels[massRankState.waveCap] or 'Авто'))
+            local wLabels = { [99] = T('Авто (255 B)'), [5] = T('5 / клік'), [3] = T('3 / клік'), [1] = T('1 / клік') }
+            UIDropDownMenu_SetText(massRankPanel.waveDropdown, T('Хвиля: ') .. (wLabels[massRankState.waveCap] or T('Авто')))
         end
 
-        massRankPanel.visibleCache = getMassRankVisibleMembers()
+        if massRankPanel.selectVisibleButton then
+            if isLocked or massRankState.phase == 'waiting' then
+                massRankPanel.selectVisibleButton:Disable()
+            else
+                massRankPanel.selectVisibleButton:Enable()
+            end
+        end
+        if massRankPanel.clearSelectionButton then
+            if isLocked or massRankState.phase == 'waiting' then
+                massRankPanel.clearSelectionButton:Disable()
+            else
+                massRankPanel.clearSelectionButton:Enable()
+            end
+        end
+
+        massRankPanel.visibleCache = getMassRankVisibleMembers(massRankPanel.altLookupCache)
         local selectedCount = 0
-        for _, member in ipairs(rosterData) do
-            if massRankState.selected[member.name] and canMassModifyMember(member, massRankState.targetRank) then
-                selectedCount = selectedCount + 1
+        if snapshot then
+            selectedCount = #snapshot.targets
+        else
+            for _, member in ipairs(rosterData) do
+                if massRankState.selected[member.name] and canMassModifyMember(member, massRankState.targetRank) then
+                    selectedCount = selectedCount + 1
+                end
             end
         end
         if massRankPanel.countLabel then
@@ -1298,11 +1535,16 @@ local function renderMassRankPanel(scrollOnly)
 
         local wave, macroText, bytes = buildNextMassRankWave()
         local inWave = {}
-        for _, w in ipairs(wave) do inWave[w.name] = true end
+        if wave then
+            for _, w in ipairs(wave) do inWave[w.name] = true end
+        end
         massRankPanel.inWaveCache = inWave
-        massRankPanel.waveCache = wave
-        massRankPanel.macroTextCache = macroText
-        massRankPanel.bytesCache = bytes
+        massRankPanel.waveCache = wave or {}
+        massRankPanel.macroTextCache = macroText or ''
+        massRankPanel.bytesCache = bytes or 0
+        massRankPanel.lastVisibleFirst = nil
+        massRankPanel.lastVisibleCount = nil
+        massRankPanel.lastVisibleTotal = nil
     end
 
     local visible = massRankPanel.visibleCache or {}
@@ -1316,16 +1558,30 @@ local function renderMassRankPanel(scrollOnly)
     local offset = math.max(0, math.min(tonumber(scroll:GetVerticalScroll()) or 0, math.max(0, #visible * ROW_H - viewport)))
     if offset ~= (tonumber(scroll:GetVerticalScroll()) or 0) then scroll:SetVerticalScroll(offset) end
     local first = math.floor(offset / ROW_H) + 1
+    local rowPoolSize = #(massRankPanel.rows or {})
+    local visibleCount = math.max(0, math.min(rowPoolSize, #visible - first + 1))
+    if scrollOnly and first == massRankPanel.lastVisibleFirst and visibleCount == massRankPanel.lastVisibleCount and #visible == massRankPanel.lastVisibleTotal then
+        massRankDrawing = false
+        return
+    end
+    massRankPanel.lastVisibleFirst = first
+    massRankPanel.lastVisibleCount = visibleCount
+    massRankPanel.lastVisibleTotal = #visible
 
     local inWave = massRankPanel.inWaveCache or {}
     local wave = massRankPanel.waveCache or {}
     local macroText = massRankPanel.macroTextCache or ''
     local bytes = massRankPanel.bytesCache or 0
-    local activeWave = {}
+    local activeWave = nil
     if massRankState.wave then
+        activeWave = {}
         for _, w in ipairs(massRankState.wave) do activeWave[w.name] = true end
     end
-    local altLookup = buildRosterLookup()
+    local altLookup = massRankPanel.altLookupCache
+    if not altLookup and not scrollOnly then
+        altLookup = buildRosterLookup()
+        massRankPanel.altLookupCache = altLookup
+    end
 
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
     local muted = colors.mutedText or {0.63, 0.67, 0.73}
@@ -1344,17 +1600,24 @@ local function renderMassRankPanel(scrollOnly)
             row:Hide()
         else
             local m = entry.member
-            if entry.role == nil and entry.mainName == nil then
+            if not entry.altMetaResolved then
+                if not altLookup then
+                    altLookup = buildRosterLookup()
+                    massRankPanel.altLookupCache = altLookup
+                end
                 entry.role, entry.mainName, entry.groupMembers = getMemberAltMeta(m, altLookup)
+                entry.altMetaResolved = true
             end
-            local eligible = canMassModifyMember(m, massRankState.targetRank)
+            local snapRec = snapshot and snapshot.byName[m.name] or nil
+            local activeTarget = snapRec and snapRec.targetRank or massRankState.targetRank
+            local eligible = canMassModifyMember(m, activeTarget)
             row.entry = entry
             row:SetPoint('TOPLEFT', content, 'TOPLEFT', 0, -((idx - 1) * ROW_H))
             row.stripe:SetShown(idx % 2 == 0)
 
-            local checked = massRankState.selected[m.name] == true and eligible
+            local checked = snapRec ~= nil or (massRankState.selected[m.name] == true and eligible)
             row.checkBtn:SetChecked(checked)
-            if eligible and massRankState.phase ~= 'waiting' then
+            if not isLocked and eligible and massRankState.phase ~= 'waiting' then
                 row.checkBtn:Enable()
                 row.checkBtn:SetAlpha(1)
             else
@@ -1364,14 +1627,14 @@ local function renderMassRankPanel(scrollOnly)
 
             if entry.role == 'main' then
                 row.roleBadge:Show()
-                row.roleBadge.text:SetText('М')
+                row.roleBadge.text:SetText(T('М'))
                 row.roleBadge.text:SetTextColor(gold[1], gold[2], gold[3])
                 row.roleBadge.bg:SetColorTexture(gold[1], gold[2], gold[3], 0.18)
                 row.roleBadge.tooltipTitle = T('Мейн групи')
                 row.roleBadge.tooltipBody = entry.groupMembers and table.concat(entry.groupMembers, ', ') or ''
             elseif entry.role == 'alt' then
                 row.roleBadge:Show()
-                row.roleBadge.text:SetText('Т')
+                row.roleBadge.text:SetText(T('Т'))
                 row.roleBadge.text:SetTextColor(selEdge[1], selEdge[2], selEdge[3])
                 row.roleBadge.bg:SetColorTexture(selEdge[1], selEdge[2], selEdge[3], 0.20)
                 row.roleBadge.tooltipTitle = T('Твінк')
@@ -1387,42 +1650,42 @@ local function renderMassRankPanel(scrollOnly)
                 row.nameText:SetTextColor(0.93, 0.94, 0.96)
             end
             row.nameText:SetText(m.name or '—')
-            row.curRankText:SetText(m.rank or formatRankName(names, m.rankIndex))
+            row.curRankText:SetText(m.rank or (isValidRankIndex(m.rankIndex) and formatRankName(names, m.rankIndex) or '—'))
 
-            if isValidRankIndex(myRank) and m.rankIndex <= myRank then
+            if isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
                 row.previewText:SetText(T('— (ранг >= вашого)'))
                 row.previewText:SetTextColor(muted[1], muted[2], muted[3])
                 row.stepsText:SetText('—')
-            elseif m.rankIndex == massRankState.targetRank then
+            elseif isValidRankIndex(m.rankIndex) and m.rankIndex == activeTarget then
                 row.previewText:SetText(T('Вже цільовий ранг'))
                 row.previewText:SetTextColor(muted[1], muted[2], muted[3])
                 row.stepsText:SetText('0')
-            elseif isValidRankIndex(massRankState.targetRank) then
-                local arrow = massRankState.targetRank < m.rankIndex and '(+) ' or '(-) '
-                row.previewText:SetText(arrow .. formatRankName(names, massRankState.targetRank))
-                if massRankState.targetRank < m.rankIndex then
+            elseif isValidRankIndex(activeTarget) and isValidRankIndex(m.rankIndex) then
+                local arrow = activeTarget < m.rankIndex and '(+) ' or '(-) '
+                row.previewText:SetText(arrow .. formatRankName(names, activeTarget))
+                if activeTarget < m.rankIndex then
                     row.previewText:SetTextColor(success[1], success[2], success[3])
                 else
                     row.previewText:SetTextColor(warning[1], warning[2], warning[3])
                 end
-                row.stepsText:SetText(tostring(math.abs(massRankState.targetRank - m.rankIndex)))
+                row.stepsText:SetText(tostring(math.abs(activeTarget - m.rankIndex)))
             else
                 row.previewText:SetText('—')
                 row.stepsText:SetText('—')
             end
 
-            local st = massRankState.statuses[m.name]
-            if isValidRankIndex(myRank) and m.rankIndex <= myRank then
+            local st = snapRec and snapRec.status or nil
+            if not snapRec and isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
                 row.statusText:SetText(T('Недостатньо прав'))
                 row.statusText:SetTextColor(muted[1], muted[2], muted[3])
-            elseif st == 'sending' or (massRankState.phase == 'waiting' and activeWave[m.name]) then
+            elseif st == 'sending' or (massRankState.phase == 'waiting' and activeWave and activeWave[m.name]) then
                 row.statusText:SetText(T('Команду відправлено…'))
                 row.statusText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
-            elseif st == 'done' then
+            elseif st == 'confirmed' then
                 row.statusText:SetText(T('[OK] Підтверджено ростером'))
                 row.statusText:SetTextColor(success[1], success[2], success[3])
-            elseif st == 'unconfirmed' then
-                row.statusText:SetText(T('[!] Не змінився (тротлінг)'))
+            elseif st == 'unknown' then
+                row.statusText:SetText(T('[?] Результат невідомий'))
                 row.statusText:SetTextColor(warning[1], warning[2], warning[3])
             elseif st == 'error' then
                 row.statusText:SetText(T('[X] Зупинено'))
@@ -1440,52 +1703,92 @@ local function renderMassRankPanel(scrollOnly)
         end
     end
 
+    local countersSuffix = ''
+    if snapshot or massRankState.sentCommands > 0 or massRankState.confirmedSteps > 0 or massRankState.unknownCount > 0 then
+        countersSuffix = ' · ' .. string.format(
+            T('Підтверджено: %d · Відправлено: %d · Невідомо: %d'),
+            massRankState.confirmedSteps,
+            massRankState.sentCommands,
+            massRankState.unknownCount
+        )
+    end
+
     if massRankState.phase == 'stopped' then
-        massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or ''))
+        massRankPanel.summaryText:SetText(T('Зупинено: ') .. tostring(massRankState.stopReason or '') .. countersSuffix)
         massRankPanel.summaryText:SetTextColor(danger[1], danger[2], danger[3])
-        massRankPanel.bytesText:SetText('Макрос: 0 / 255 B')
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
         massRankPanel.executeButton:Disable()
         massRankPanel.executeButton:SetText(T('Зупинено'))
         massRankPanel.stopButton:Hide()
     elseif massRankState.phase == 'waiting' then
-        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber))
+        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: очікування GUILD_ROSTER_UPDATE...'), massRankState.waveNumber) .. countersSuffix)
         massRankPanel.summaryText:SetTextColor(infoCol[1], infoCol[2], infoCol[3])
         massRankPanel.executeButton:Disable()
         massRankPanel.executeButton:SetText(T('Очікування...'))
         massRankPanel.stopButton:Show()
+    elseif massRankState.phase == 'completed' or (#wave == 0 and massRankState.completedWaves > 0) then
+        massRankPanel.summaryText:SetText(string.format(T('Завершено за %d хвиль(і). Усі кроки підтверджено.'), massRankState.completedWaves) .. countersSuffix)
+        massRankPanel.summaryText:SetTextColor(success[1], success[2], success[3])
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
+        massRankPanel.macroText:SetText('—')
+        massRankPanel.executeButton:Disable()
+        massRankPanel.executeButton:SetText(T('Виконати хвилю'))
+        massRankPanel.stopButton:Hide()
     elseif #wave == 0 then
-        if massRankState.completedWaves > 0 then
-            massRankPanel.summaryText:SetText(string.format(T('Завершено за %d хвиль(і). Усі кроки підтверджено.'), massRankState.completedWaves))
-            massRankPanel.summaryText:SetTextColor(success[1], success[2], success[3])
-        else
-            massRankPanel.summaryText:SetText(T('Оберіть кандидатів (або відфільтруйте й натисніть «Обрати видимих»).'))
-            massRankPanel.summaryText:SetTextColor(muted[1], muted[2], muted[3])
-        end
-        massRankPanel.bytesText:SetText('Макрос: 0 / 255 B')
+        massRankPanel.summaryText:SetText(T('Оберіть кандидатів (або відфільтруйте й натисніть «Обрати видимих»).'))
+        massRankPanel.summaryText:SetTextColor(muted[1], muted[2], muted[3])
+        massRankPanel.bytesText:SetText(T('Макрос: 0 / 255 B'))
         massRankPanel.macroText:SetText('—')
         massRankPanel.executeButton:Disable()
         massRankPanel.executeButton:SetText(T('Виконати хвилю'))
         massRankPanel.stopButton:Hide()
     else
-        massRankPanel.summaryText:SetText(string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave))
-        massRankPanel.summaryText:SetTextColor(0.93, 0.94, 0.96)
-        massRankPanel.bytesText:SetText(string.format('Макрос: %d / %d B', bytes, MAX_SECURE_MACRO_BYTES))
+        local summaryLine = string.format(T('Хвиля #%d: %d ос. за 1 клік'), massRankState.waveNumber, #wave) .. countersSuffix
+        if massRankState.lastNotice then
+            summaryLine = massRankState.lastNotice .. ' | ' .. summaryLine
+            massRankPanel.summaryText:SetTextColor(warning[1], warning[2], warning[3])
+        else
+            massRankPanel.summaryText:SetTextColor(0.93, 0.94, 0.96)
+        end
+        massRankPanel.summaryText:SetText(summaryLine)
+        massRankPanel.bytesText:SetText(string.format(T('Макрос: %d / %d B'), bytes, MAX_SECURE_MACRO_BYTES))
         massRankPanel.macroText:SetText(string.gsub(macroText, '\n', ' | '))
         massRankPanel.executeButton:Enable()
         massRankPanel.executeButton:SetText(string.format(T('Хвиля #%d (%d ос.)'), massRankState.waveNumber, #wave))
-        massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0)
+        massRankPanel.stopButton:SetShown(massRankState.completedWaves > 0 or snapshot ~= nil)
     end
     massRankDrawing = false
 end
 
-local function scheduleMassRankRetry()
+local function finalizeWaveTimeout()
+    local pendingWave = massRankState.wave or {}
+    local anyChanged = false
+    for _, w in ipairs(pendingWave) do
+        local rec = massRankState.snapshot and massRankState.snapshot.byName[w.name] or nil
+        if rec then
+            if rec.status == 'sending' then
+                rec.status = 'unknown'
+            elseif rec.status ~= 'unknown' and rec.status ~= 'error' then
+                anyChanged = true
+            end
+        end
+    end
+    local reason = anyChanged
+        and T('Частина хвилі не підтвердилася ростером. Натисніть «Скинути» перед продовженням.')
+        or T('Сервер не підтвердив жодної зміни з хвилі.')
+    stopMassRankWithReason(reason)
+    renderMassRankPanel()
+end
+
+local function scheduleMassRankRetry(opToken, wToken)
+    if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+        return
+    end
     if massRankState.retryScheduled then return end
     if not C_Timer or type(C_Timer.After) ~= 'function' then
         if massRankState.confirmationRetries >= MAX_RANK_CONFIRMATION_RETRIES then
-            massRankState.phase = 'stopped'
-            massRankState.stopReason = T('Не вдалося підтвердити зміни після кількох оновлень ростера.')
-            renderMassRankPanel()
+            finalizeWaveTimeout()
             return
         end
         massRankState.confirmationRetries = massRankState.confirmationRetries + 1
@@ -1494,78 +1797,81 @@ local function scheduleMassRankRetry()
     end
     massRankState.retryScheduled = true
     C_Timer.After(RANK_CONFIRMATION_RETRY_DELAY, function()
-        if massRankState.phase ~= 'waiting' then return end
+        if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+            return
+        end
         massRankState.retryScheduled = false
         if massRankState.confirmationRetries >= MAX_RANK_CONFIRMATION_RETRIES then
-            local pendingWave = massRankState.wave or {}
-            local anyChanged = false
-            for _, w in ipairs(pendingWave) do
-                if massRankState.statuses[w.name] == 'sending' then
-                    massRankState.statuses[w.name] = 'unconfirmed'
-                else
-                    anyChanged = true
-                end
-            end
-            massRankState.wave = nil
-            massRankState.phase = 'stopped'
-            if not anyChanged then
-                massRankState.stopReason = T('Сервер не підтвердив жодної зміни з хвилі.')
-            else
-                massRankState.completedWaves = massRankState.completedWaves + 1
-                massRankState.waveNumber = massRankState.waveNumber + 1
-                massRankState.stopReason = T('Частина хвилі не підтвердилася ростером. Натисніть «Скинути» перед продовженням.')
-            end
-            renderMassRankPanel()
+            finalizeWaveTimeout()
             return
         end
         massRankState.confirmationRetries = massRankState.confirmationRetries + 1
         Roster:RequestUpdate()
-        scheduleMassRankRetry()
+        scheduleMassRankRetry(opToken, wToken)
     end)
 end
 
 local function handleMassRankRosterUpdate()
-    if massRankState.phase ~= 'waiting' or not massRankState.wave then return end
+    if massRankState.phase ~= 'waiting' or not massRankState.wave or not massRankState.snapshot then return end
     local pending = 0
     local unexpected = false
+    local stopReason = nil
     for _, w in ipairs(massRankState.wave) do
-        if massRankState.statuses[w.name] == 'sending' then
+        local rec = massRankState.snapshot.byName[w.name]
+        if rec and rec.status == 'sending' then
             local current = findRosterMemberByName(w.name)
             if not current then
-                massRankState.statuses[w.name] = 'error'
-                massRankState.phase = 'stopped'
-                massRankState.stopReason = string.format(T('Персонаж %s зник зі складу гільдії.'), w.name)
+                rec.status = 'error'
+                if not stopReason then
+                    stopReason = string.format(T('Персонаж %s зник зі складу гільдії.'), w.name)
+                end
                 unexpected = true
-                break
             elseif current.rankIndex == w.expectedNextRank then
-                if current.rankIndex == massRankState.targetRank then
-                    massRankState.statuses[w.name] = 'done'
+                rec.currentExpectedRank = current.rankIndex
+                rec.stepsDone = rec.stepsDone + 1
+                massRankState.confirmedSteps = massRankState.confirmedSteps + 1
+                if current.rankIndex == rec.targetRank then
+                    rec.status = 'confirmed'
                 else
-                    massRankState.statuses[w.name] = 'idle'
+                    rec.status = 'pending'
                 end
             elseif current.rankIndex == w.sentFromRank then
                 pending = pending + 1
             else
-                massRankState.statuses[w.name] = 'error'
-                massRankState.phase = 'stopped'
-                massRankState.stopReason = string.format(T('Неочікуваний ранг для %s.'), w.name)
+                rec.status = 'error'
+                if not stopReason then
+                    stopReason = string.format(T('Неочікуваний ранг для %s.'), w.name)
+                end
                 unexpected = true
-                break
             end
         end
     end
     if unexpected then
-        massRankState.wave = nil
+        for _, w in ipairs(massRankState.wave) do
+            local rec = massRankState.snapshot.byName[w.name]
+            if rec and rec.status == 'sending' then
+                rec.status = 'unknown'
+            end
+        end
+        stopMassRankWithReason(stopReason)
         renderMassRankPanel()
         return
     end
     if pending == 0 then
         massRankState.wave = nil
-        massRankState.phase = 'idle'
+        massRankState.waveToken = massRankState.waveToken + 1
         massRankState.retryScheduled = false
         massRankState.confirmationRetries = 0
         massRankState.completedWaves = massRankState.completedWaves + 1
         massRankState.waveNumber = massRankState.waveNumber + 1
+        local hasMorePending = false
+        for _, rec in ipairs(massRankState.snapshot.targets) do
+            if rec.status == 'pending' then
+                hasMorePending = true
+                break
+            end
+        end
+        massRankState.phase = hasMorePending and 'idle' or 'completed'
     end
     renderMassRankPanel()
 end
@@ -1598,7 +1904,7 @@ local function createMassRankPanel(hostFrame)
     UIDropDownMenu_SetWidth(targetDD, 150)
     UIDropDownMenu_JustifyText(targetDD, 'LEFT')
     UIDropDownMenu_Initialize(targetDD, function(_, level)
-        if level ~= 1 then return end
+        if level ~= 1 or massRankState.snapshot ~= nil then return end
         local names = getGuildRankNames()
         local myRank = getMyRankIndex()
         for rankIndex = 0, 7 do
@@ -1610,6 +1916,7 @@ local function createMassRankPanel(hostFrame)
                 info.value = idx
                 info.checked = massRankState.targetRank == idx
                 info.func = function()
+                    if massRankState.snapshot ~= nil then return end
                     massRankState.targetRank = idx
                     resetMassRankOperation(false)
                     renderMassRankPanel()
@@ -1627,7 +1934,7 @@ local function createMassRankPanel(hostFrame)
     UIDropDownMenu_JustifyText(waveDD, 'LEFT')
     UIDropDownMenu_Initialize(waveDD, function(_, level)
         if level ~= 1 then return end
-        for _, opt in ipairs({{99, T('Авто (255 B)')}, {5, '5 / клік'}, {3, '3 / клік'}, {1, '1 / клік'}}) do
+        for _, opt in ipairs({{99, T('Авто (255 B)')}, {5, T('5 / клік')}, {3, T('3 / клік')}, {1, T('1 / клік')}}) do
             local val, lbl = opt[1], opt[2]
             local info = UIDropDownMenu_CreateInfo()
             info.text = lbl
@@ -1648,7 +1955,7 @@ local function createMassRankPanel(hostFrame)
     selectVisBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -210, -9)
     selectVisBtn:SetText(T('Обрати видимих'))
     selectVisBtn:SetScript('OnClick', function()
-        if massRankState.phase == 'waiting' then return end
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
         for _, entry in ipairs(p.visibleCache or {}) do
             if canMassModifyMember(entry.member, massRankState.targetRank) then
                 massRankState.selected[entry.member.name] = true
@@ -1656,6 +1963,7 @@ local function createMassRankPanel(hostFrame)
         end
         renderMassRankPanel()
     end)
+    p.selectVisibleButton = selectVisBtn
 
     local clearBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
     OldKraken.UIStyle.Button(clearBtn, nil, {rounded = true})
@@ -1663,10 +1971,11 @@ local function createMassRankPanel(hostFrame)
     clearBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -100, -9)
     clearBtn:SetText(T('Зняти вибір'))
     clearBtn:SetScript('OnClick', function()
-        if massRankState.phase == 'waiting' then return end
+        if massRankState.phase == 'waiting' or massRankState.snapshot ~= nil then return end
         massRankState.selected = {}
         renderMassRankPanel()
     end)
+    p.clearSelectionButton = clearBtn
 
     local resetBtn = CreateFrame('Button', nil, p, 'UIPanelButtonTemplate')
     OldKraken.UIStyle.Button(resetBtn, nil, {rounded = true})
@@ -1798,7 +2107,7 @@ local function createMassRankPanel(hostFrame)
         cb:SetSize(22, 22)
         cb:SetPoint('LEFT', row, 'LEFT', 10, 0)
         cb:SetScript('OnClick', function(self)
-            if not row.entry then return end
+            if not row.entry or massRankState.snapshot ~= nil or massRankState.phase == 'waiting' then return end
             local name = row.entry.member.name
             massRankState.selected[name] = self:GetChecked() == true
             renderMassRankPanel()
@@ -1874,9 +2183,15 @@ local function createMassRankPanel(hostFrame)
     stopBtn:SetPoint('BOTTOMRIGHT', p, 'BOTTOMRIGHT', -176, 10)
     stopBtn:SetText(T('Зупинити'))
     stopBtn:SetScript('OnClick', function()
-        massRankState.phase = 'stopped'
-        massRankState.stopReason = T('зупинено користувачем.')
-        massRankState.wave = nil
+        if massRankState.snapshot and massRankState.wave then
+            for _, w in ipairs(massRankState.wave) do
+                local rec = massRankState.snapshot.byName[w.name]
+                if rec and rec.status == 'sending' then
+                    rec.status = 'unknown'
+                end
+            end
+        end
+        stopMassRankWithReason(T('зупинено користувачем.'))
         renderMassRankPanel()
     end)
     stopBtn:Hide()
@@ -1894,13 +2209,41 @@ local function createMassRankPanel(hostFrame)
     p.executeButton = execBtn
 
     execBtn:SetScript('PreClick', function(self)
-        if isInCombatLockdown() then return end
+        massRankState.armed = false
+        if isInCombatLockdown() then
+            massRankState.lastNotice = T('Неможливо змінювати ранги під час бою.')
+            chatError(massRankState.lastNotice)
+            renderMassRankPanel()
+            return
+        end
         if massRankState.phase ~= 'idle' then
             clearRankConfirmAttributes(self)
             return
         end
-        local wave, macro = buildNextMassRankWave()
-        if #wave == 0 or not macro or macro == '' then
+        local live, liveErr = readLiveRosterSnapshot()
+        if not live then
+            stopMassRankWithReason(liveErr)
+            renderMassRankPanel()
+            return
+        end
+        if not massRankState.snapshot then
+            massRankState.snapshot = createMassRankSnapshotFromLive(live)
+        end
+        if not massRankState.snapshot then
+            clearRankConfirmAttributes(self)
+            return
+        end
+        if not validateSnapshotAgainstLiveRoster(live) then
+            renderMassRankPanel()
+            return
+        end
+        local wave, macro, _, waveErr = buildNextMassRankWave(live)
+        if waveErr then
+            stopMassRankWithReason(waveErr)
+            renderMassRankPanel()
+            return
+        end
+        if not wave or #wave == 0 or not macro or macro == '' then
             clearRankConfirmAttributes(self)
             return
         end
@@ -1908,29 +2251,58 @@ local function createMassRankPanel(hostFrame)
         self:SetAttribute('macrotext', macro)
         massRankState.wave = wave
         massRankState.armed = true
+        massRankState.lastNotice = nil
         massRankState.confirmationRetries = 0
         massRankState.retryScheduled = false
     end)
 
     execBtn:SetScript('PostClick', function(self)
         clearRankConfirmAttributes(self)
-        if not massRankState.armed or not massRankState.wave then return end
+        if not massRankState.armed or not massRankState.wave or not massRankState.snapshot then return end
         massRankState.armed = false
         massRankState.phase = 'waiting'
+        massRankState.waveToken = massRankState.waveToken + 1
+        massRankState.sentCommands = massRankState.sentCommands + #massRankState.wave
         for _, w in ipairs(massRankState.wave) do
-            massRankState.statuses[w.name] = 'sending'
+            local rec = massRankState.snapshot.byName[w.name]
+            if rec then
+                rec.status = 'sending'
+            end
         end
         renderMassRankPanel()
+        local opToken = massRankState.operationToken
+        local wToken = massRankState.waveToken
         if C_Timer and type(C_Timer.After) == 'function' then
             C_Timer.After(0.5, function()
-                if massRankState.phase == 'waiting' then
-                    Roster:RequestUpdate()
-                    scheduleMassRankRetry()
+                if massRankState.operationToken ~= opToken or massRankState.waveToken ~= wToken or massRankState.phase ~= 'waiting' then
+                    return
                 end
+                Roster:RequestUpdate()
+                scheduleMassRankRetry(opToken, wToken)
             end)
         else
             Roster:RequestUpdate()
-            scheduleMassRankRetry()
+            scheduleMassRankRetry(opToken, wToken)
+        end
+    end)
+
+    p:SetScript('OnHide', function()
+        if massRankPanel and massRankPanel.executeButton then
+            clearRankConfirmAttributes(massRankPanel.executeButton)
+        end
+        massRankState.armed = false
+        massRankState.retryScheduled = false
+        massRankState.waveToken = massRankState.waveToken + 1
+        if massRankState.phase == 'waiting' then
+            if massRankState.snapshot and massRankState.wave then
+                for _, w in ipairs(massRankState.wave) do
+                    local rec = massRankState.snapshot.byName[w.name]
+                    if rec and rec.status == 'sending' then
+                        rec.status = 'unknown'
+                    end
+                end
+            end
+            stopMassRankWithReason(T('операцію зупинено через закриття вкладки.'))
         end
     end)
 
@@ -4474,8 +4846,12 @@ function Roster:Load()
     self:Render()
     handleRankRosterUpdate()
     handleMassRankRosterUpdate()
-    if massRankPanel and massRankPanel:IsShown() and massRankState.phase ~= 'waiting' then
-        renderMassRankPanel()
+    if massRankPanel then
+        massRankPanel.altLookupCache = nil
+        massRankPanel.lastVisibleFirst = nil
+        if massRankPanel:IsShown() and massRankState.phase ~= 'waiting' then
+            renderMassRankPanel()
+        end
     end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('roster.load', debugprofilestop() - t0) end
     return #rosterData
@@ -4578,6 +4954,18 @@ if type(OldKraken.On)=='function' then
     OldKraken:On('ROSTER_ADDON_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('WORKSHOP_PROFESSIONS_CHANGED',function() Roster:ScheduleRefresh(false) end)
     OldKraken:On('GUILD_ROSTER_ALTS_UPDATED',function()
+        if massRankPanel then
+            massRankPanel.altLookupCache = nil
+            massRankPanel.lastVisibleFirst = nil
+            if massRankPanel.visibleCache then
+                for _, entry in ipairs(massRankPanel.visibleCache) do
+                    entry.altMetaResolved = false
+                end
+            end
+            if massRankPanel:IsShown() and massRankState.phase ~= 'waiting' then
+                renderMassRankPanel()
+            end
+        end
         if rosterFrame and rosterFrame.profilePanel and rosterFrame.profilePanel.IsVisible and rosterFrame.profilePanel:IsVisible() and rosterFrame.profilePanel.member then
             RenderMemberProfile(rosterFrame.profilePanel.member)
         end
