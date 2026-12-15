@@ -54,6 +54,15 @@ local SORT_LABELS = {
     class = "Клас",
     rank = "Ранг",
     zone = "Локація",
+    lastOnline = "Останній вхід",
+}
+
+local INACTIVITY_OPTIONS = {
+    { "all", "Усі" },
+    { "30", "Понад 30 днів" },
+    { "60", "Понад 60 днів" },
+    { "90", "Понад 90 днів" },
+    { "180", "Понад 180 днів" },
 }
 
 local settings
@@ -61,6 +70,40 @@ local addonFilter = 'all'
 local rankFilter = 'all'
 local minLevelFilter = nil
 local maxLevelFilter = nil
+local inactivityFilter = 'all'
+
+local function matchesInactivityFilter(duration, thresholdKey)
+    if not thresholdKey or thresholdKey == 'all' then return true end
+    if type(duration) ~= 'table' then return false end
+    local y = tonumber(duration.years) or 0
+    local m = tonumber(duration.months) or 0
+    local d = tonumber(duration.days) or 0
+    if y > 0 then return true end
+    if thresholdKey == '30' then
+        return m >= 1 or d >= 30
+    elseif thresholdKey == '60' then
+        return m >= 2
+    elseif thresholdKey == '90' then
+        return m >= 3
+    elseif thresholdKey == '180' then
+        return m >= 6
+    end
+    return true
+end
+
+local function InactivityFilterLabel(value)
+    for _, entry in ipairs(INACTIVITY_OPTIONS) do
+        if entry[1] == value then return T(entry[2]) end
+    end
+    return T("Усі")
+end
+
+local function SortModeLabel()
+    if settings and settings.sort == "lastOnline" then
+        return settings.ascending and T("Останній вхід (найновіші)") or T("Останній вхід (найдавніші)")
+    end
+    return T("За колонкою")
+end
 
 local CYR_LOWER = {
     ['А'] = 'а', ['Б'] = 'б', ['В'] = 'в', ['Г'] = 'г', ['Ґ'] = 'ґ', ['Д'] = 'д',
@@ -1367,8 +1410,14 @@ local function UpdateFilterButtonLabels()
     if rosterFrame.rankDropdown then
         UIDropDownMenu_SetText(rosterFrame.rankDropdown, RankFilterLabel(rankFilter))
     end
+    if rosterFrame.inactivityDropdown then
+        UIDropDownMenu_SetText(rosterFrame.inactivityDropdown, InactivityFilterLabel(inactivityFilter))
+    end
+    if rosterFrame.sortDropdown then
+        UIDropDownMenu_SetText(rosterFrame.sortDropdown, SortModeLabel())
+    end
     if rosterFrame.filtersButton then
-        local active = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil)
+        local active = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
         local lbl = type(rosterFrame.filtersButton.GetFontString) == 'function' and rosterFrame.filtersButton:GetFontString()
         local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
         if lbl and type(lbl.SetTextColor) == 'function' then
@@ -1432,6 +1481,12 @@ local function MatchesFilters(member)
         return false
     end
 
+    if inactivityFilter ~= 'all' then
+        if member.isOnline or not matchesInactivityFilter(member.lastOnline, inactivityFilter) then
+            return false
+        end
+    end
+
     if addonFilter ~= 'all' then
         if addonFilter:sub(1, 4) == 'ver:' then
             if IsAlphaVersionFilterEnabled() and GetAddonVersion(member.name) ~= addonFilter:sub(5) then return false end
@@ -1461,6 +1516,20 @@ local function SortMembers(a, b)
     elseif key == "rank" then
         left = a.rankIndex or 0
         right = b.rankIndex or 0
+    elseif key == "lastOnline" then
+        local aa, bb = a.lastOnline, b.lastOnline
+        if (aa ~= nil) ~= (bb ~= nil) then return aa ~= nil end
+        if aa and bb then
+            local av, bv = aa.years, bb.years
+            if av == bv then av, bv = aa.months, bb.months end
+            if av == bv then av, bv = aa.days, bb.days end
+            if av == bv then av, bv = aa.hours, bb.hours end
+            if av ~= bv then
+                if asc then return av < bv end
+                return av > bv
+            end
+        end
+        return (a.nameLower or string.lower(a.name or "")) < (b.nameLower or string.lower(b.name or ""))
     elseif key == "zone" then
         if not a.isOnline then
             local aa, bb = a.lastOnline, b.lastOnline
@@ -1818,7 +1887,7 @@ local function CreateRosterWindow(parent)
     frame.filtersCatcher = filtersCatcher
 
     local filtersPopover = CreateFrame("Frame", "OldKrakenRosterFiltersPopover", frame)
-    filtersPopover:SetSize(288, 102)
+    filtersPopover:SetSize(316, 190)
     filtersPopover:SetPoint("TOPRIGHT", filtersButton, "BOTTOMRIGHT", 0, -6)
     if type(filtersPopover.SetFrameLevel) == "function" and type(frame.GetFrameLevel) == "function" then
         filtersPopover:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
@@ -1906,7 +1975,7 @@ local function CreateRosterWindow(parent)
 
     local rankDropdown = CreateFrame("Frame", "OldKrakenRosterRankDropdown", filtersPopover, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(rankDropdown, {rounded = true})
-    rankDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68 - 16, -10)
+    rankDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -10)
     UIDropDownMenu_SetWidth(rankDropdown, 174)
     UIDropDownMenu_JustifyText(rankDropdown, "LEFT")
     UIDropDownMenu_Initialize(rankDropdown, function(_, level)
@@ -1953,7 +2022,7 @@ local function CreateRosterWindow(parent)
     local minLevelBox = CreateFrame("EditBox", "OldKrakenRosterMinLevel", filtersPopover, "InputBoxTemplate")
     OldKraken.UIStyle.Input(minLevelBox, {rounded = true})
     minLevelBox:SetSize(46, 28)
-    minLevelBox:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 68, -56)
+    minLevelBox:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108, -56)
     minLevelBox:SetAutoFocus(false)
     if minLevelBox.SetNumeric then minLevelBox:SetNumeric(true) end
     if minLevelBox.SetMaxLetters then minLevelBox:SetMaxLetters(2) end
@@ -2025,6 +2094,77 @@ local function CreateRosterWindow(parent)
         filtersPopover:Hide()
     end)
     frame.maxLevelBox = maxLevelBox
+
+    local inactivityLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    inactivityLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -108)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(inactivityLabel, 12, false) end
+    inactivityLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    inactivityLabel:SetText(T("Останній вхід:"))
+
+    local inactivityDropdown = CreateFrame("Frame", "OldKrakenRosterInactivityDropdown", filtersPopover, "UIDropDownMenuTemplate")
+    OldKraken.UIStyle.Dropdown(inactivityDropdown, {rounded = true})
+    inactivityDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -98)
+    UIDropDownMenu_SetWidth(inactivityDropdown, 174)
+    UIDropDownMenu_JustifyText(inactivityDropdown, "LEFT")
+    UIDropDownMenu_Initialize(inactivityDropdown, function(_, level)
+        for _, entry in ipairs(INACTIVITY_OPTIONS) do
+            local value, label = entry[1], T(entry[2])
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = label
+            info.value = value
+            info.checked = inactivityFilter == value
+            info.func = function()
+                inactivityFilter = value
+                Roster:Render()
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(inactivityDropdown, InactivityFilterLabel(inactivityFilter))
+    frame.inactivityDropdown = inactivityDropdown
+
+    local sortLabel = filtersPopover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sortLabel:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 14, -152)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(sortLabel, 12, false) end
+    sortLabel:SetTextColor(mutedLvl[1], mutedLvl[2], mutedLvl[3])
+    sortLabel:SetText(T("Сортування:"))
+
+    local sortDropdown = CreateFrame("Frame", "OldKrakenRosterSortDropdown", filtersPopover, "UIDropDownMenuTemplate")
+    OldKraken.UIStyle.Dropdown(sortDropdown, {rounded = true})
+    sortDropdown:SetPoint("TOPLEFT", filtersPopover, "TOPLEFT", 108 - 16, -142)
+    UIDropDownMenu_SetWidth(sortDropdown, 174)
+    UIDropDownMenu_JustifyText(sortDropdown, "LEFT")
+    UIDropDownMenu_Initialize(sortDropdown, function(_, level)
+        local sortModes = {
+            { "column", T("За колонкою"), function()
+                if settings.sort == "lastOnline" then
+                    settings.sort = "level"
+                    settings.ascending = true
+                end
+                Roster:Render()
+            end, settings.sort ~= "lastOnline" },
+            { "lastOnlineDesc", T("Останній вхід (найдавніші)"), function()
+                settings.sort = "lastOnline"
+                settings.ascending = false
+                Roster:Render()
+            end, settings.sort == "lastOnline" and not settings.ascending },
+            { "lastOnlineAsc", T("Останній вхід (найновіші)"), function()
+                settings.sort = "lastOnline"
+                settings.ascending = true
+                Roster:Render()
+            end, settings.sort == "lastOnline" and settings.ascending },
+        }
+        for _, mode in ipairs(sortModes) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = mode[2]
+            info.value = mode[1]
+            info.checked = mode[4]
+            info.func = mode[3]
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(sortDropdown, SortModeLabel())
+    frame.sortDropdown = sortDropdown
 
     local exportDialog
     local function ShowExportDialog(tsvText)
@@ -2119,6 +2259,7 @@ local function CreateRosterWindow(parent)
         settings.class = "ALL"
         addonFilter = "all"
         rankFilter = "all"
+        inactivityFilter = "all"
         minLevelFilter = nil
         maxLevelFilter = nil
         searchBox:SetText("")
@@ -3074,6 +3215,7 @@ local function runRender(self)
     local activeRank = rankFilter ~= 'all' and rankFilter or nil
     local minLvl = minLevelFilter
     local maxLvl = maxLevelFilter
+    local activeInactivity = inactivityFilter ~= 'all' and inactivityFilter or nil
     local activeAddon = addonFilter ~= 'all' and addonFilter or nil
     local addonVer = activeAddon and activeAddon:sub(1, 4) == 'ver:' and activeAddon:sub(5) or nil
     local alphaVerEnabled = addonVer and IsAlphaVersionFilterEnabled() or false
@@ -3105,6 +3247,11 @@ local function runRender(self)
         end
         if ok and maxLvl and (tonumber(member.level) or 0) > maxLvl then
             ok = false
+        end
+        if ok and activeInactivity then
+            if member.isOnline or not matchesInactivityFilter(member.lastOnline, activeInactivity) then
+                ok = false
+            end
         end
         if ok and activeAddon then
             if addonVer then

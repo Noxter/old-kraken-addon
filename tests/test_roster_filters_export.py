@@ -168,7 +168,97 @@ def test_tsv_export_and_officer_note_gate():
     """)
 
 
+def test_inactivity_filter_and_last_online_sort():
+    lua = setup_env(lang='ukUA')
+    lua.execute("""
+        rosterMembers = {
+            {'OnlineGuy', 'Офіцер', 1, 60, 'Жрець', 'Каражан', '', '', true, nil, 'PRIEST'},
+            {'RecentOff', 'Учасник', 2, 60, 'Воїн', 'Оргріммар', '', '', false, nil, 'WARRIOR'},
+            {'Old35Days', 'Учасник', 2, 60, 'Маг', 'Штормград', '', '', false, nil, 'MAGE'},
+            {'Old95Days', 'Новачок', 4, 40, 'Мисливець', 'Барренс', '', '', false, nil, 'HUNTER'},
+            {'Old1Year', 'Новачок', 4, 25, 'Друїд', 'Танаріс', '', '', false, nil, 'DRUID'},
+            {'UnknownOff', 'Новачок', 4, 15, 'Розбійник', 'Дуротар', '', '', false, nil, 'ROGUE'},
+        }
+        function GetGuildRosterLastOnline(idx)
+            if idx == 2 then return 0, 0, 10, 0 end
+            if idx == 3 then return 0, 1, 5, 0 end
+            if idx == 4 then return 0, 3, 5, 0 end
+            if idx == 5 then return 1, 0, 2, 0 end
+            return nil
+        end
+
+        OldKraken.GuildRoster:Load()
+        OldKraken.GuildRoster:Show()
+
+        local R = OldKraken.GuildRoster
+        local frame = OldKrakenRosterFrame
+        assert(frame.inactivityDropdown ~= nil and frame.sortDropdown ~= nil)
+
+        local function visibleNames()
+            local tsv = R:BuildExportTSV()
+            local names = {}
+            local first = true
+            for line in string.gmatch(tsv .. '\\n', '([^\\n]*)\\n') do
+                if line ~= '' then
+                    if first then
+                        first = false
+                    else
+                        local name = string.match(line, '^([^\\t]+)')
+                        if name then table.insert(names, name) end
+                    end
+                end
+            end
+            return names
+        end
+
+        -- 1) Sort by lastOnline (oldest first): online first, then oldest offline, then nil offline at the bottom
+        local pickedSort
+        local origAdd = UIDropDownMenu_AddButton
+        UIDropDownMenu_AddButton = function(info)
+            if info.value == 'lastOnlineDesc' then pickedSort = info end
+        end
+        frame.sortDropdown._init(frame.sortDropdown, 1)
+        UIDropDownMenu_AddButton = origAdd
+        assert(pickedSort ~= nil, 'sort dropdown must expose lastOnlineDesc')
+        pickedSort.func()
+        local sorted = visibleNames()
+        assert(#sorted == 6)
+        assert(sorted[1] == 'OnlineGuy', 'online member must stay first')
+        assert(sorted[2] == 'Old1Year' and sorted[3] == 'Old95Days' and sorted[4] == 'Old35Days' and sorted[5] == 'RecentOff',
+            'offline members with data must sort oldest first')
+        assert(sorted[6] == 'UnknownOff', 'offline members without lastOnline must be separated at the bottom')
+
+        -- 2) Inactivity filter > 90 days excludes online, < 90 days, and nil
+        local function pickInactivity(val)
+            local picked
+            local orig = UIDropDownMenu_AddButton
+            UIDropDownMenu_AddButton = function(info)
+                if info.value == val then picked = info end
+            end
+            frame.inactivityDropdown._init(frame.inactivityDropdown, 1)
+            UIDropDownMenu_AddButton = orig
+            assert(picked ~= nil, 'inactivity dropdown must expose ' .. tostring(val))
+            picked.func()
+        end
+
+        pickInactivity('90')
+        local over90 = visibleNames()
+        assert(#over90 == 2 and over90[1] == 'Old1Year' and over90[2] == 'Old95Days',
+            'over 90 days filter must match only >= 3 months offline')
+
+        pickInactivity('180')
+        local over180 = visibleNames()
+        assert(#over180 == 1 and over180[1] == 'Old1Year',
+            'over 180 days filter must match only >= 6 months offline')
+
+        -- 3) Reset restores all members
+        frame.resetButton.scripts.OnClick(frame.resetButton)
+        assert(#visibleNames() == 6, 'reset must clear inactivity filter')
+    """)
+
+
 if __name__ == '__main__':
     test_extended_search_and_filters()
     test_tsv_export_and_officer_note_gate()
+    test_inactivity_filter_and_last_online_sort()
     print('Roster extended filters and TSV export checks passed')

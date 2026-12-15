@@ -26,6 +26,9 @@ assert(db.schemaVersion == 7 and db.roster.altLinks.keep == 'alt' and type(db.ro
 OldKrakenDB = {schemaVersion=6, statics={keep="st"}, roster={altLinks={keep="alt6"}, history={keep="hist6"}}}
 db = OldKraken.Database.Initialize()
 assert(db.schemaVersion == 7 and db.statics.keep == 'st' and db.roster.altLinks.keep == 'alt6' and db.roster.history.keep == 'hist6' and type(db.roster.observations) == 'table')
+OldKrakenDB = {schemaVersion=7, settings={roster={sort='lastOnline', ascending=false}}}
+db = OldKraken.Database.Initialize()
+assert(db.settings.roster.sort == 'lastOnline' and db.settings.roster.ascending == false)
 OldKrakenDB = {schemaVersion=99, other='new'}
 db = OldKraken.Database.Initialize()
 assert(db.schemaVersion == 99 and db.other == 'new' and db.groupFinder == nil and db.workshop == nil and db.guildChat == nil and db.statics == nil and db.roster == nil)
