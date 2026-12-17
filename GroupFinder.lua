@@ -819,12 +819,17 @@ function Finder:SyncStep()
         if self.lfgCancelPending then
             if self.lfgCards and self.lfgCards[self.identity] then
                 self.lfgCancelPending = nil
+                persist(self)
                 return true
             end
             local rev = self.lfgCancelPending
             local tomb = self.lfgTombstones and self.lfgTombstones[self.identity]
             if tomb and tomb.rev and tomb.rev > rev then rev = tomb.rev end
-            if not self:SendLfgCancel(rev) then return false end
+            if not self:SendLfgCancel(rev) then
+                if not self.lfgCancelPending then persist(self) end
+                return false
+            end
+            persist(self)
             return true
         end
         local lfgOwner = self.lfgSyncPending and next(self.lfgSyncPending)
@@ -1082,7 +1087,12 @@ function Finder:ReceiveLfgCancel(sender, payload)
     if existing and rev < (existing.rev or 0) then return false end
     local removed = existing ~= nil
     self.lfgCards[owner] = nil
-    if owner == self.identity then persist(self) end
+    if owner == self.identity then
+        if self.lfgCancelPending and rev >= self.lfgCancelPending then
+            self.lfgCancelPending = nil
+        end
+        persist(self)
+    end
     return removed
 end
 

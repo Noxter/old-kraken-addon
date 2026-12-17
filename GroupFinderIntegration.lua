@@ -211,6 +211,12 @@ local function saveOwned()
     else
         storage.lfgTombstone = nil
     end
+    local cancelPending = finder.lfgCancelPending
+    if type(cancelPending) == 'number' and cancelPending % 1 == 0 and cancelPending >= 1 and cancelPending <= 2147483647 then
+        storage.lfgCancelPending = cancelPending
+    else
+        storage.lfgCancelPending = nil
+    end
 end
 
 function finder:GroupAlertsEnabled()
@@ -761,6 +767,20 @@ local function connect()
                 updatedAt = updatedAt,
             }
         end
+    end
+    local savedCancelPending = storage.lfgCancelPending
+    if not finder.lfgCards[identity]
+        and type(savedCancelPending) == 'number'
+        and savedCancelPending % 1 == 0
+        and savedCancelPending >= 1
+        and savedCancelPending <= 2147483647 then
+        local tomb = finder.lfgTombstones[identity]
+        if tomb and tomb.rev and tomb.rev > savedCancelPending then
+            savedCancelPending = tomb.rev
+        end
+        finder.lfgCancelPending = savedCancelPending
+    else
+        finder.lfgCancelPending = nil
     end
     finder.onPersist = saveOwned
     saveOwned()
