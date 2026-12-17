@@ -150,19 +150,22 @@ assert(not u4 and err4 == 'invalid_url')
 local u5, err5 = comm.NormalizeDiscordURL('https://discord.gg/bad link')
 assert(not u5 and err5 == 'invalid_url')
 
--- 2. Rank authorization: GM (0), Officer (1), and custom officer rank (4 with CanEditOfficerNote) allowed; Member (5) denied
+-- 2. Rank authorization: only the guild leader (rank 0) may edit Discord settings
 _G_setPlayer('Noxter')
 assert(comm:CanEditGuildDiscord() == true)
+assert(comm:SetGuildDiscordConfig(true, 'discord.gg/test', true) == true)
 _G_setPlayer('OfficerBob')
-assert(comm:CanEditGuildDiscord() == true)
+assert(comm:CanEditGuildDiscord() == false)
+assert(comm:SetGuildDiscordConfig(true, 'discord.gg/test', true) == false)
 _G_setPlayer('CustomOfficer')
-assert(comm:CanEditGuildDiscord() == true)
+assert(comm:CanEditGuildDiscord() == false)
+assert(comm:SetGuildDiscordConfig(true, 'discord.gg/test', true) == false)
 _G_setPlayer('MemberJoe')
 assert(comm:CanEditGuildDiscord() == false)
 assert(comm:SetGuildDiscordConfig(true, 'discord.gg/test', true) == false)
 
 -- 3. Visibility logic: enabled + non-empty URL
-_G_setPlayer('OfficerBob')
+_G_setPlayer('Noxter')
 local okSet, entry = comm:SetGuildDiscordConfig(true, '', true)
 assert(okSet and entry.url == '' and comm:IsGuildDiscordVisible() == false)
 
@@ -186,25 +189,31 @@ hub.discordButton.scripts.OnClick(hub.discordButton)
 assert(hub.updateBox:IsShown() == true)
 assert(hub.updateBox.input:GetText() == 'https://discord.gg/kraken')
 
--- 5. Inbound GCFG from non-guild outsider is ignored; from GM / custom officer is accepted
+-- 5. Inbound GCFG: outsider, ordinary officer, and custom officer are ignored; only GM is accepted
 local discordChanges = 0
 OldKraken:On('GUILD_DISCORD_CHANGED', function() discordChanges = discordChanges + 1 end)
 
 _G_advanceTime(5)
 comm.handlers.GCFG('Outsider', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/fake')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
+comm.handlers.GCFG('OfficerBob', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/officer')
+assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
+comm.handlers.GCFG('CustomOfficer', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/custom')
+assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
 
-comm.handlers.GCFG('CustomOfficer', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/official')
+comm.handlers.GCFG('Noxter', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/official')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/official')
 assert(discordChanges >= 1)
 
 -- Stale update is ignored
 comm.handlers.GCFG('Noxter', '0\\031' .. tostring(GetServerTime() + 50) .. '\\031https://discord.gg/stale')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/official')
-assert(comm:IsGuildDiscordVisible() == true)
 
--- 6. GCFGQ reply only by GM/Officer
+-- 6. GCFGQ reply only by GM
 local beforeQueue = #comm.queue
+_G_setPlayer('OfficerBob')
+comm.handlers.GCFGQ('Someone')
+assert(#comm.queue == beforeQueue)
 _G_setPlayer('MemberJoe')
 comm.handlers.GCFGQ('Someone')
 assert(#comm.queue == beforeQueue)
