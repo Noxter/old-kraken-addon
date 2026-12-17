@@ -68,6 +68,24 @@ function OldKraken.UIStyle.EmblemPath()
     return 'Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\OldKrakenKraken.tga'
 end
 
+function OldKraken.UIStyle.IsWinterSeason()
+    if type(date) ~= 'function' then return false end
+    local dt = date('*t')
+    if type(dt) ~= 'table' then return false end
+    return (dt.month == 12 and dt.day >= 15) or (dt.month == 1 and dt.day <= 15)
+end
+
+function OldKraken.UIStyle.ApplySantaHat(parent, anchor, size, offsetX, offsetY)
+    if not OldKraken.UIStyle.IsWinterSeason() or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
+    local hat = parent:CreateTexture(nil, 'OVERLAY', nil, 4)
+    if not hat then return nil end
+    local s = size or 40
+    hat:SetSize(s, s)
+    hat:SetPoint('CENTER', anchor or parent, 'CENTER', offsetX or 4, offsetY or math.floor(s * 0.38))
+    hat:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\SantaHat.tga')
+    return hat
+end
+
 local function addOutline(frame, color)
     local edgeSize = 1.5
     local edges = {}
@@ -665,7 +683,7 @@ function OldKraken.UIStyle.Dropdown(frame, options)
     local name = frame:GetName()
     if not name then return end
     frame.oldKrakenStyled = true
-    if type(frame.SetHeight) == 'function' then frame:SetHeight(36) end
+    if type(frame.SetHeight) == 'function' then frame:SetHeight(32) end
     for _, part in ipairs({'Left', 'Middle', 'Right'}) do
         local texture = _G[name .. part]
         if texture then
@@ -678,11 +696,11 @@ function OldKraken.UIStyle.Dropdown(frame, options)
         if options.rounded then
             local fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -8)
             fill:SetPoint('TOPLEFT', frame, 'TOPLEFT', 16, -2)
-            fill:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', -16, 0)
+            fill:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', -16, -2)
             fill:SetColorTexture(0, 0, 0, 0)
             frame.oldKrakenFill = fill
 
-            local fillParts, ringParts = slicePill(frame, 'BACKGROUND', -7, options.capWidth or 6, {left = 16, right = -16, top = -2, bottom = 0})
+            local fillParts, ringParts = slicePill(frame, 'BACKGROUND', -7, options.capWidth or 6, {left = 16, right = -16, top = -2, bottom = -2})
             frame.oldKrakenFillParts = fillParts
             frame.oldKrakenRingParts = ringParts
             for _, t in ipairs(fillParts) do
@@ -699,7 +717,7 @@ function OldKraken.UIStyle.Dropdown(frame, options)
         else
             local fill = frame:CreateTexture(nil, 'BACKGROUND', nil, -7)
             fill:SetPoint('TOPLEFT', frame, 'TOPLEFT', 16, -2)
-            fill:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', -16, 0)
+            fill:SetPoint('BOTTOMRIGHT', frame, 'BOTTOMRIGHT', -16, -2)
             fill:SetColorTexture(unpack(colors.button))
             frame.oldKrakenFill = fill
 
@@ -798,17 +816,22 @@ function OldKraken.UIStyle.Dropdown(frame, options)
         end
         frame.oldKrakenChevron = chevron
     end
-    local function ensureSecondaryDropDownHooks()
-        local list2 = _G.DropDownList2
-        if not list2 or type(list2) ~= 'table' or list2.oldKrakenShowHook then return end
-        list2.oldKrakenStylePredicate = isOldKrakenDropdownOpen
-        attachDropDownListHooks(list2)
+    local function ensureDropDownListHooks()
+        for _, listName in ipairs({'DropDownList1', 'DropDownList2'}) do
+            local list = _G and _G[listName]
+            if list and type(list) == 'table' then
+                if list.oldKrakenStylePredicate == nil then
+                    list.oldKrakenStylePredicate = isOldKrakenDropdownOpen
+                end
+                attachDropDownListHooks(list)
+            end
+        end
     end
-    ensureSecondaryDropDownHooks()
+    ensureDropDownListHooks()
     if toggle and toggle.HookScript and not toggle.oldKrakenClickHook then
         toggle.oldKrakenClickHook = true
         toggle:HookScript('OnClick', function()
-            ensureSecondaryDropDownHooks()
+            ensureDropDownListHooks()
             local list = _G.DropDownList1
             if not list or not list:IsShown() then return end
             OldKraken.UIStyle.StyleDropDownList(list, isOldKrakenDropdownOpen)
@@ -1148,23 +1171,28 @@ function OldKraken.UIStyle.SegmentedTabs(parent, items, onSelect, options)
         tab.label:SetText(item.label)
         tab.badge = CreateFrame('Frame', nil, tab)
         tab.badge:SetSize(18, 16)
-        tab.badge:SetPoint('RIGHT', tab, 'RIGHT', -7, 0)
+        tab.badge:SetPoint('RIGHT', tab, 'RIGHT', -6, 0)
         local bFillParts, bRingParts = slicePill(tab.badge, 'BACKGROUND', nil, 4)
         tab.badge.fillParts, tab.badge.ringParts = bFillParts, bRingParts
         tab.badge.fill = bFillParts[2]
         tab.badge.borderEdges = bRingParts
+        local bFill = {0.03, 0.04, 0.07, 0.55}
         for _, t in ipairs(bFillParts) do
-            t:SetVertexColor(colors.brandGold[1], colors.brandGold[2], colors.brandGold[3], 0.95)
-            t.color = colors.brandGold
+            t:SetVertexColor(bFill[1], bFill[2], bFill[3], bFill[4])
+            t.color = bFill
         end
+        local bEdge = {colors.brandGold[1], colors.brandGold[2], colors.brandGold[3], 0.9}
         for _, t in ipairs(bRingParts) do
-            t:SetVertexColor(0.55, 0.42, 0.18, 0.7)
-            t.color = {0.55, 0.42, 0.18, 0.7}
+            t:SetVertexColor(bEdge[1], bEdge[2], bEdge[3], bEdge[4])
+            t.color = bEdge
         end
         tab.badge.text = tab.badge:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         OldKraken.UIStyle.Font(tab.badge.text, 11, false)
+        if type(tab.badge.text.SetJustifyH) == 'function' then tab.badge.text:SetJustifyH('CENTER') end
+        if type(tab.badge.text.SetJustifyV) == 'function' then tab.badge.text:SetJustifyV('MIDDLE') end
+        if type(tab.badge.text.SetShadowOffset) == 'function' then tab.badge.text:SetShadowOffset(0, 0) end
         tab.badge.text:SetPoint('CENTER', tab.badge, 'CENTER', 0, 0)
-        tab.badge.text:SetTextColor(0.06, 0.07, 0.10, 1)
+        tab.badge.text:SetTextColor(colors.white[1], colors.white[2], colors.white[3], 1)
         tab.badge:Hide()
         tab:SetScript('OnClick', function() if onSelect then onSelect(item.key) end end)
         box.tabs[item.key] = tab
@@ -1216,7 +1244,7 @@ function OldKraken.UIStyle.SegmentedTabs(parent, items, onSelect, options)
             tab.badge:SetWidth(badgeW)
             if type(tab.label.ClearAllPoints) == 'function' then
                 tab.label:ClearAllPoints()
-                local shift = math.floor((badgeW + 2) / 2 + 0.5)
+                local shift = math.floor((badgeW + 6) / 2 + 0.5)
                 tab.label:SetPoint('CENTER', tab, 'CENTER', -shift, 0)
             end
         else

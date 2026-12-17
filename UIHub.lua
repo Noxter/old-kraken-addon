@@ -402,6 +402,9 @@ local function createWindow()
     Hub.brandMark.texture = Hub.brandMark:CreateTexture(nil, 'ARTWORK')
     Hub.brandMark.texture:SetAllPoints(Hub.brandMark)
     Hub.brandMark.texture:SetTexture(OldKraken.UIStyle.EmblemPath())
+    if OldKraken.UIStyle.ApplySantaHat then
+        Hub.brandMark.santaHat = OldKraken.UIStyle.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
+    end
 
     local brand = frame:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(brand, 15, true) end

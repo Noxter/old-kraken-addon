@@ -9,7 +9,11 @@ local matchingGroups = 0
 local roles = {'tank', 'healer', 'dps'}
 
 local function attachGroupIndicator(targetButton)
-    if not targetButton or rawget(targetButton, 'groupIndicator') or type(targetButton.CreateTexture) ~= 'function' then return end
+    if not targetButton or type(targetButton.CreateTexture) ~= 'function' then return end
+    if not rawget(targetButton, 'santaHat') and OldKraken.UIStyle and OldKraken.UIStyle.ApplySantaHat then
+        targetButton.santaHat = OldKraken.UIStyle.ApplySantaHat(targetButton, targetButton.icon or targetButton, 20, 6, 8)
+    end
+    if rawget(targetButton, 'groupIndicator') then return end
     local indicator = targetButton:CreateTexture(nil, 'OVERLAY', nil, 2)
     indicator:SetTexture('Interface\\AddOns\\OldKraken\\Media\\StatusOnline.tga')
     indicator:SetSize(12, 12)
@@ -206,6 +210,9 @@ local function createOwnButton(db)
     icon:SetSize(18, 18)
     icon:SetTexture(OldKraken.UIStyle.EmblemPath())
     button.icon = icon
+    if OldKraken.UIStyle and OldKraken.UIStyle.ApplySantaHat then
+        button.santaHat = OldKraken.UIStyle.ApplySantaHat(button, icon, 16, 6, 8)
+    end
     local border = button:CreateTexture(nil, 'OVERLAY')
     border:SetTexture('Interface\\Minimap\\MiniMap-TrackingBorder')
     border:SetSize(52, 52)
@@ -379,9 +386,11 @@ local function placeGameMenuButton(menu)
     local addonsLabel = type(ADDONS) == 'string' and ADDONS or 'AddOns'
     local target = findGameMenuChild(menu, addonsLabel, 'AddOns')
     if not (target and target ~= gameMenuButton and target.layoutIndex) then return end
-    gameMenuButton.layoutIndex = target.layoutIndex - 0.001
-    gameMenuButton.topPadding = nil
+    gameMenuButton.layoutIndex = target.layoutIndex - 0.0005
+    local euiBtn = _G and _G.EllesmereUI_GameMenuButton
+    gameMenuButton.topPadding = (type(euiBtn) == 'table' and type(euiBtn.IsShown) == 'function' and euiBtn:IsShown()) and 10 or nil
     if type(menu.MarkDirty) == 'function' then menu:MarkDirty() end
+    if type(menu.Layout) == 'function' then pcall(menu.Layout, menu) end
 end
 
 local function attachGameMenuButton()
