@@ -926,7 +926,7 @@ refresh=function()
     local selectedVisible = false
     for key, group in pairs(Finder.groups or {}) do
         local hiddenOffline = isGroupHiddenByOfflineOwner(key, group)
-        if not group.closed and not hiddenOffline then totalOpenGroups = totalOpenGroups + 1 end
+        if not group.closed and not hiddenOffline and #group.members < group.maxSize then totalOpenGroups = totalOpenGroups + 1 end
         local levelMatches = true
         if minLevel and maxLevel then
             levelMatches = group.maxLevel >= minLevel and group.minLevel <= maxLevel
@@ -977,6 +977,15 @@ refresh=function()
     local empty = #lines == 0 and showGroupList
     local hasFilters = filterCategory ~= 'all' or filterRole ~= '' or filterFree or filterDungeon ~= ''
         or searchText ~= '' or minText ~= '' or maxText ~= ''
+    if window.resetFilterButton then
+        window.resetFilterButton:SetEnabled(hasFilters)
+        local resetLbl = window.resetFilterButton.GetFontString and window.resetFilterButton:GetFontString()
+        if resetLbl then
+            local colors = OldKraken.UIStyle.Colors or {}
+            local rc = hasFilters and (colors.brandGold or {0.88, 0.69, 0.32}) or (colors.mutedText or {0.63, 0.67, 0.73})
+            resetLbl:SetTextColor(rc[1], rc[2], rc[3])
+        end
+    end
     if tab == 'applications' then
         window.emptyList:SetText(T('Ви ще не подали жодної заявки.'))
     elseif tab == 'mine' then
