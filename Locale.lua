@@ -1426,6 +1426,17 @@ local english = {
     ["Не вдалося визначити ваш поточний ранг у гільдії."] = "Could not determine your current guild rank.",
     ["Команда для %s перевищує ліміт 255 байтів."] = "Command for %s exceeds the 255-byte limit.",
     ["Недостатньо прав для наступного кроку."] = "Insufficient permissions for the next step.",
+    ["Потрібен танк"] = "Need tank",
+    ["Потрібен хіл"] = "Need healer",
+    ["Потрібен ДД"] = "Need DPS",
+    ["40 — Лігво Оніксії (Ony)"] = "40 — Onyxia's Lair (Ony)",
+    ["20 — Вершина Гіджала (HS)"] = "20 — Hyjal Summit (HS)",
+    ["10 — Курганні глибини / UBRS"] = "10 — Barrow Deeps / UBRS",
+    ["Виключити зі складу статика"] = "Remove from static roster",
+    ["Р"] = "R",
+    ["Повернути в основу"] = "Return to main roster",
+    ["Ш"] = "W",
+    ["Гравець офлайн"] = "Player is offline",
 }
 
 local language = 'ukUA'

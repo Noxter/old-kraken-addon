@@ -3630,9 +3630,9 @@ local function CreateRosterWindow(parent)
     CreateColumnHeader(frame, T("РАНГ"), "rank", 225, 105)
     CreateColumnHeader(frame, T("РІВ."), "level", 340, 44)
     CreateColumnHeader(frame, T("КЛАС"), "class", 394, 80)
-    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 484, 180)
-    CreateColumnHeader(frame, T("ПРОФЕСІЇ"), nil, 674, 70)
-    frame.addonHeader = CreateColumnHeader(frame, T("АДДОН"), nil, 754, 130)
+    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 484, 168)
+    CreateColumnHeader(frame, T("ПРОФЕСІЇ"), nil, 662, 96)
+    frame.addonHeader = CreateColumnHeader(frame, T("АДДОН"), nil, 766, 118)
 
     local headerDivider = frame:CreateTexture(nil, "ARTWORK")
     headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -155)
@@ -4398,8 +4398,8 @@ local function CreateRow(index, parent)
         { x = 225, width = 105 },
         { x = 340, width = 44 },
         { x = 394, width = 80 },
-        { x = 484, width = 180 },
-        { x = 674, width = 70 },
+        { x = 484, width = 168 },
+        { x = 662, width = 96 },
         { x = 766, width = 104 },
     }
 
@@ -4421,13 +4421,13 @@ local function CreateRow(index, parent)
     row.onlineDot:SetWidth(8)
     row.onlineDot:SetHeight(8)
     row.addonDot = row:CreateTexture(nil, 'OVERLAY')
-    row.addonDot:SetSize(8, 8); row.addonDot:SetPoint('LEFT', row, 'LEFT', 754, 0)
+    row.addonDot:SetSize(8, 8); row.addonDot:SetPoint('LEFT', row, 'LEFT', 766, 0)
     if OldKraken.UIStyle.PillBadge then
         row.versionBadge = OldKraken.UIStyle.PillBadge(row, '', 'neutral', {
             width = 90, height = 19, fontSize = 11, rounded = true,
             customColors = {success = {0.349, 0.902, 0.502, 1}}
         })
-        row.versionBadge:SetPoint('LEFT', row, 'LEFT', 754, 0)
+        row.versionBadge:SetPoint('LEFT', row, 'LEFT', 766, 0)
         row.versionBadge:Hide()
     end
     row.cellHovers = {}
@@ -4456,7 +4456,7 @@ local function CreateRow(index, parent)
     row.professions = {}
     for i=1,2 do
         local icon=CreateFrame('Button',nil,row)
-        icon:SetSize(20,20); icon:SetPoint('LEFT',row,'LEFT',674+(i-1)*24,0)
+        icon:SetSize(20,20); icon:SetPoint('LEFT',row,'LEFT',662+(i-1)*24,0)
         icon.texture=icon:CreateTexture(nil,'ARTWORK'); icon.texture:SetAllPoints(icon)
         icon:SetScript('OnClick',function(self)
             if self.memberName and self.professionID and OldKraken.WorkshopRecipes then

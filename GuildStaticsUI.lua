@@ -38,6 +38,12 @@ for h = 0, 23 do
     TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:30', h)
 end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
+local function formatDays(days)
+    if not days or #days == 0 then return '' end
+    local out = {}
+    for _, d in ipairs(days) do out[#out + 1] = T(d) end
+    return table.concat(out, ', ')
+end
 local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено', declined = 'Відхилено', removed = 'Виключено' }
 
 local function statusColor(status, c)
@@ -472,7 +478,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     metaPanel:SetSize(CARD_W - 24, 64)
     metaPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -52)
 
-    local daysText = table.concat(s.days or {}, ', ')
+    local daysText = formatDays(s.days)
     local schedValText = string.format('%s · %s–%s', daysText ~= '' and daysText or '—', s.timeStart or '20:00', s.timeEnd or '23:00')
     local metaRows = {
         { T('Розклад:'), schedValText },
@@ -1063,7 +1069,7 @@ local function renderAuthor()
         b:SetSize(33, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 36, -160)
         stylePillButton(b, daySet[d] == true)
-        b:SetText(d)
+        b:SetText(T(d))
         b:SetScript('OnClick', function()
             daySet[d] = not daySet[d]
             draft.days = {}
@@ -2864,7 +2870,7 @@ local function renderFreeAgents()
         local schedLbl = makeLabel(card, 11, false, c.mutedText)
         schedLbl:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -39)
         schedLbl:SetJustifyH('RIGHT')
-        schedLbl:SetText(string.format('%s · %s–%s', table.concat(fa.days or {}, ', '), fa.timeStart or '', fa.timeEnd or ''))
+        schedLbl:SetText(string.format('%s · %s–%s', formatDays(fa.days), fa.timeStart or '', fa.timeEnd or ''))
 
         local noteBox = makeRecessedBox(card)
         noteBox:SetSize(CARD_W - 24, 44)
