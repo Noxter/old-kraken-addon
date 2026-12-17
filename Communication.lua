@@ -1030,7 +1030,7 @@ local function IsAuthorizedDiscordMember(name)
     for i = 1, numMembers do
         local memberName, _, rankIndex = GetGuildRosterInfo(i)
         if PresenceKey(memberName) == key then
-            return type(rankIndex) == 'number' and rankIndex >= 0
+            return type(rankIndex) == 'number' and rankIndex == 0
         end
     end
     return false
@@ -1056,13 +1056,9 @@ function Communication.NormalizeDiscordURL(raw)
 end
 
 function Communication:CanEditGuildDiscord()
-    if not IsInGuild or not IsInGuild() then return false end
-    if type(IsGuildLeader) == 'function' and IsGuildLeader() == true then return true end
-    if type(CanEditOfficerNote) == 'function' and CanEditOfficerNote() == true then return true end
-    if type(CanEditGuildInfo) == 'function' and CanEditGuildInfo() == true then return true end
-    if type(CanGuildPromote) == 'function' and CanGuildPromote() == true then return true end
-    if type(CanGuildRemove) == 'function' and CanGuildRemove() == true then return true end
-    return IsLocalGateAuthorAuthorized()
+    return IsInGuild and IsInGuild()
+        and type(IsGuildLeader) == 'function'
+        and IsGuildLeader() == true
 end
 
 function Communication:GetGuildDiscordConfig()
