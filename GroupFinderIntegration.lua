@@ -895,6 +895,9 @@ local function clearLfgOnInitialLogin()
         finder.lfgTombstones[finder.identity] = { rev = nextRev, at = GetServerTime() }
         if finder.lfgCards then finder.lfgCards[finder.identity] = nil end
         if finder.lfgSyncPending then finder.lfgSyncPending[finder.identity] = nil end
+        if type(finder.SendLfgCancel) == 'function' then
+            finder:SendLfgCancel(nextRev)
+        end
         saveOwned()
         OldKraken:Fire('GROUP_FINDER_CHANGED')
     end

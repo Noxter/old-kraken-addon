@@ -1,6 +1,6 @@
 import runpy
 from pathlib import Path
-from lupa import LuaRuntime
+from lupa.lua51 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -110,6 +110,64 @@ def test_lfg_board_model_and_ui():
     """)
 
 
+def test_lfg_cancel_queue_failure_and_retry():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(r"""
+    OldKraken = { name = 'OldKraken', Translate = function(t) return t end }
+    GetTime = function() return 1000 end
+    GetServerTime = function() return 1700000000 end
+    UnitGetAvailableRoles = function() return true, true, true end
+    """)
+    lua.execute((ROOT / 'GroupFinder.lua').read_text(encoding='utf-8'))
+    lua.execute(r"""
+    local Finder = OldKraken.GroupFinder
+    local sent = {}
+    local allowSend = true
+    Finder:Initialize('Hero', function(kind, payload, target)
+        if not allowSend then return false end
+        sent[#sent + 1] = { kind = kind, payload = payload, target = target }
+        return true
+    end)
+
+    -- 1. CancelLfg when queue is full retains lfgCancelPending and retries in SyncStep
+    local ok, card = Finder:PublishLfg({'lbrs'}, {tank = true}, 60, 'WARRIOR')
+    assert(ok and card.rev == 1)
+    allowSend = false
+    local cancelled = Finder:CancelLfg('manual')
+    assert(cancelled == true)
+    assert(Finder.lfgCards['Hero'] == nil)
+    assert(Finder.lfgTombstones['Hero'] and Finder.lfgTombstones['Hero'].rev == 2)
+    assert(Finder.lfgCancelPending == 2)
+    assert(Finder:SyncStep() == false, 'SyncStep must return false while LFGCAN send fails')
+    assert(Finder.lfgCancelPending == 2)
+
+    allowSend = true
+    assert(Finder:SyncStep() == true, 'SyncStep must retry LFGCAN and succeed when queue recovers')
+    assert(Finder.lfgCancelPending == nil)
+    assert(#sent == 2 and sent[2].kind == 'LFGCAN')
+    local f = Finder._unpackFields(sent[2].payload, 2)
+    assert(f[1] == 'Hero' and tonumber(f[2]) == 2)
+
+    -- Subsequent SyncStep must not resend LFGCAN
+    assert(Finder:SyncStep() == true)
+    assert(#sent == 2)
+
+    -- 2. Re-publishing after a failed CancelLfg clears stale lfgCancelPending
+    ok, card = Finder:PublishLfg({'lbrs'}, {tank = true}, 60, 'WARRIOR')
+    assert(ok and card.rev == 3)
+    allowSend = false
+    assert(Finder:CancelLfg('manual') == true)
+    assert(Finder.lfgCancelPending == 4)
+    allowSend = true
+    ok, card = Finder:PublishLfg({'brd'}, {tank = true}, 60, 'WARRIOR')
+    assert(ok and card.rev == 5)
+    assert(Finder.lfgCancelPending == nil)
+    assert(Finder:SyncStep() == true)
+    assert(sent[#sent].kind == 'LFGPUB', 'Stale LFGCAN must not be sent after re-publish')
+    print('LFG Board (§57) cancel retry tests passed')
+    """)
+
+
 def test_lfg_board_integration_lifecycle():
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.execute(r"""
@@ -155,14 +213,25 @@ def test_lfg_board_integration_lifecycle():
     IsInGroup = function() return false end
     IsInRaid = function() return false end
     GetNumGroupMembers = function() return 0 end
+    local integFrame
     CreateFrame = function()
-        local f = { scripts = {} }
-        function f:RegisterEvent() end
+        local f = { scripts = {}, events = {} }
+        function f:RegisterEvent(ev)
+            self.events[ev] = true
+            if ev == 'PLAYER_ENTERING_WORLD' then integFrame = f end
+        end
         function f:SetScript(k, fn) self.scripts[k] = fn end
         return f
     end
+    _G._getIntegFrame = function() return integFrame end
     _G._testSent = sentProto
     _G._testPrinted = printed
+    _G._allowSend = true
+    OldKraken.Communication.SendProtocol = function(self, kind, payload, target)
+        if not _G._allowSend then return false, 'queue full' end
+        sentProto[#sentProto + 1] = { kind = kind, payload = payload, target = target }
+        return true
+    end
     """)
     for fname in ('GroupFinder.lua', 'GroupFinderIntegration.lua'):
         lua.execute((ROOT / fname).read_text(encoding='utf-8'))
@@ -176,11 +245,14 @@ def test_lfg_board_integration_lifecycle():
     assert(Finder.lfgCards['Hero'] ~= nil)
 
     -- 1. /reload (isInitialLogin=false, isReloadingUi=true) keeps active LFG silently
+    local integFrame = _G._getIntegFrame()
+    assert(integFrame and type(integFrame.scripts.OnEvent) == 'function')
     local beforeReloadSent = #_testSent
-    -- Simulate reload by re-running handleIntegrationEvent via a fresh frame hook
-    -- First, verify storage.lfg was persisted
+    integFrame.scripts.OnEvent(integFrame, 'PLAYER_ENTERING_WORLD', false, true)
+    assert(Finder.lfgCards['Hero'] ~= nil, '/reload must keep active LFG card')
     local saved = OldKraken.DB.groupFinder['Forever\001OldKrakenGuild\001Hero']
     assert(type(saved) == 'table' and type(saved.lfg) == 'table' and saved.lfg.dungeons[1] == 'lbrs')
+    assert(#_testSent == beforeReloadSent, '/reload must not send LFGCAN')
 
     -- 2. Group join cancels LFG once with single chat notice
     function IsInGroup() return true end
@@ -199,6 +271,121 @@ def test_lfg_board_integration_lifecycle():
     """)
 
 
+def test_lfg_initial_login_cleanup_broadcast_and_peer_tombstone():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(r"""
+    local listeners = {}
+    local sentProto = {}
+    OldKraken = {
+        name = 'OldKraken',
+        version = '0.5.18-alpha.1',
+        DB = {
+            schemaVersion = 7,
+            settings = { groupFinderNotifications = true },
+            groupFinder = {
+                ['Forever\001OldKrakenGuild\001Hero'] = {
+                    lfg = {
+                        owner = 'Hero',
+                        level = 60,
+                        classFile = 'WARRIOR',
+                        roles = { tank = true, healer = false, dps = false },
+                        dungeons = { 'lbrs' },
+                        rev = 3,
+                        updatedAt = 1699999900,
+                    },
+                },
+            },
+        },
+        Translate = function(t) return t end,
+        On = function(_, ev, fn) listeners[ev] = fn end,
+        Fire = function(_, ev, ...) if listeners[ev] then listeners[ev](...) end end,
+        Print = function() end,
+        PrintError = function() end,
+    }
+    OldKraken.Database = { GetRealmScope = function() return 'Forever' end }
+    OldKraken.ActivityCatalog = {
+        dungeon = { { value = 'lbrs', label = 'Нижній пік Чорної гори (LBRS)', min = 55, max = 60 } },
+    }
+    _G._allowSend = false
+    OldKraken.Communication = {
+        handlers = {},
+        RegisterHandler = function(self, kind, fn) self.handlers[kind] = fn end,
+        SendProtocol = function(self, kind, payload, target)
+            if not _G._allowSend then return false, 'transport unavailable' end
+            sentProto[#sentProto + 1] = { kind = kind, payload = payload, target = target }
+            return true
+        end,
+    }
+    C_Timer = { After = function(_, fn) end, NewTicker = function(_, fn) return { Cancel = function() end } end }
+    C_GuildInfo = { GuildRoster = function() end }
+    GetTime = function() return 1000 end
+    GetServerTime = function() return 1700000000 end
+    GetRealmName = function() return 'Forever' end
+    GetGuildInfo = function() return 'OldKrakenGuild' end
+    UnitName = function(u) if u == 'player' then return 'Hero' end end
+    UnitLevel = function() return 60 end
+    UnitClass = function() return 'Warrior', 'WARRIOR' end
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    GetNumGroupMembers = function() return 0 end
+    local integFrame
+    CreateFrame = function()
+        local f = { scripts = {}, events = {} }
+        function f:RegisterEvent(ev)
+            self.events[ev] = true
+            if ev == 'PLAYER_ENTERING_WORLD' then integFrame = f end
+        end
+        function f:SetScript(k, fn) self.scripts[k] = fn end
+        return f
+    end
+    _G._getIntegFrame = function() return integFrame end
+    _G._testSent = sentProto
+    """)
+    for fname in ('GroupFinder.lua', 'GroupFinderIntegration.lua'):
+        lua.execute((ROOT / fname).read_text(encoding='utf-8'))
+
+    lua.execute(r"""
+    local Finder = OldKraken.GroupFinder
+    local integFrame = _G._getIntegFrame()
+    assert(integFrame and type(integFrame.scripts.OnEvent) == 'function')
+
+    -- Initial login when transport is initially unavailable
+    integFrame.scripts.OnEvent(integFrame, 'PLAYER_ENTERING_WORLD', true, false)
+    assert(Finder.lfgCards['Hero'] == nil, 'Initial login must clear restored LFG card locally')
+    assert(Finder.lfgTombstones['Hero'] and Finder.lfgTombstones['Hero'].rev == 4)
+    assert(Finder.lfgCancelPending == 4, 'Failed LFGCAN on login must queue retry via lfgCancelPending')
+    local saved = OldKraken.DB.groupFinder['Forever\001OldKrakenGuild\001Hero']
+    assert(saved.lfg == nil and saved.lfgTombstone and saved.lfgTombstone.rev == 4)
+    assert(#_testSent == 0)
+
+    -- Transport recovers: SyncStep delivers LFGCAN
+    _G._allowSend = true
+    assert(Finder:SyncStep() == true)
+    assert(Finder.lfgCancelPending == nil)
+    assert(#_testSent == 1 and _testSent[1].kind == 'LFGCAN')
+    local fields = Finder._unpackFields(_testSent[1].payload, 2)
+    assert(fields[1] == 'Hero' and tonumber(fields[2]) == 4)
+
+    -- Peer side: receives LFGCAN, removes stale card, rejects stale LFGPUB/LFGSYNC replay
+    local peerLua = Finder
+    assert(peerLua:ReceiveLfg('PeerHero', peerLua._pack({'PeerHero', '3', '60', 'WARRIOR', 'T', 'lbrs'})))
+    assert(peerLua.lfgCards['PeerHero'] ~= nil)
+    -- Non-owner cannot cancel
+    assert(not peerLua:ReceiveLfgCancel('Spoofer', peerLua._pack({'PeerHero', '4'})))
+    assert(peerLua.lfgCards['PeerHero'] ~= nil)
+    -- Owner LFGCAN removes card and blocks stale resurrection
+    assert(peerLua:ReceiveLfgCancel('PeerHero', peerLua._pack({'PeerHero', '4'})))
+    assert(peerLua.lfgCards['PeerHero'] == nil)
+    assert(not peerLua:ReceiveLfg('PeerHero', peerLua._pack({'PeerHero', '3', '60', 'WARRIOR', 'T', 'lbrs'})))
+    assert(not peerLua:ReceiveLfg('PeerHero', peerLua._pack({'PeerHero', '4', '60', 'WARRIOR', 'T', 'lbrs'})))
+    assert(peerLua.lfgCards['PeerHero'] == nil)
+
+    print('LFG Board (§57) initial login cleanup & peer anti-resurrection tests passed')
+    """)
+
+
 if __name__ == '__main__':
     test_lfg_board_model_and_ui()
+    test_lfg_cancel_queue_failure_and_retry()
     test_lfg_board_integration_lifecycle()
+    test_lfg_initial_login_cleanup_broadcast_and_peer_tombstone()

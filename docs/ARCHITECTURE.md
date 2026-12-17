@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.
@@ -68,7 +68,7 @@
 
 Порядок полів за модулями (payload — вивід `_pack`, якщо не вказано інше):
 
-- **Group Finder** (`GroupFinderIntegration`): `ANNOUNCE`/`UPDATE`/`SYNC`/`CANCEL`/`BUMP` → `EncodeGroup`; `JOIN` → `applicationFields`; `RESPONSE` → `{owner,id,applicant,decision,version}`; `QUERY` → `""`.
+- **Group Finder** (`GroupFinderIntegration`): `ANNOUNCE`/`UPDATE`/`SYNC`/`CANCEL`/`BUMP` → `EncodeGroup`; `JOIN` → `applicationFields`; `RESPONSE` → `{owner,id,applicant,decision,version}`; `QUERY` → `""`; `LFGPUB`/`LFGSYNC` → `{owner,rev,level,classFile,roleMask,dungeonsCSV}`; `LFGCAN` → `{owner,rev}`.
 - **Guild Events**: `CEVENT`/`CVNEW`/`CVCANCEL`/`CVSTATE` → `encode(e)` = `{id,owner,rev,when,kind,size,cancelled,title,description,n,(name,role)×n,activity,statusCodes}` (maxFields 212); `CEVRSVP` → `{owner,id,role,version[,roleCode]}`; `CEVAST` → `{eventID,assistantRev,count,name1..nameK}` (maxFields 13, ≤10 асистентів); `CEVACT` → `{owner,eventID,requestID,'desc',description}` або `{owner,eventID,requestID,'decide',targetName,status}` (maxFields 6, ≤600 B); `CEVQUERY` → `""`.
 - **Workshop (професії)**: `WKPROF` → `{timestamp,n,(id,rank,maximum)×n}` (maxFields 38); `WKRELAY` → `{owner,professionPayload}`; `WKQUERY` → `""`.
 - **Workshop (рецепти)**: `WRQUERY` → `{token,query}`; `WRBATCH` → `{sender,token,rows…}` (maxFields 98); `WRRESULT` → 8 полів; `WRLEARN`/`WRFORGET` → 6 полів.
@@ -127,6 +127,7 @@
 - LFG-probe **read-only**: `C_LFGList`/`C_LFGInfo` лише читаються, `Search`/`CreateListing`/`UpdateListing` не викликаються.
 - Періодичний `QUERY` (синк) + `RequestSync()`; `ClearProtocolState()` викликається при деактивації інтеграції.
 - Автоматичне закриття при вході в підземелля: `GroupFinderIntegration.lua` на `PLAYER_ENTERING_WORLD`/`ZONE_CHANGED_NEW_AREA` перевіряє `IsInInstance()` (`inInstance == true and instanceType == 'party'`), одноразово закриває відкриті оголошення автора через `Finder:Cancel()` (зі збереженням 60-хв `IDLE_GROUP_TTL`, без повторного відкриття при зміні складу та з можливістю ручного `Finder:Reopen()`).
+- **Дошка LFG («Шукають групу», §57):** `PublishLfg` (`LFGPUB`), `CancelLfg` (`LFGCAN`), `OnQuery`/`SyncStep` (`LFGSYNC` лише для власної активної анкети), `MAX_LFG_CARDS = 100`, `LFG_TTL = 3600`. `ReceiveLfg`/`ReceiveLfgCancel` авторитетні лише від власника (`sender == owner`) із монотонним `rev` і `lfgTombstones` для захисту від повторного відтворення. На початковому вході (`PLAYER_ENTERING_WORLD` з `isInitialLogin == true and not isReloadingUi`) збережена анкета очищується локально через tombstone і ставить `LFGCAN` у чергу; якщо постановка `LFGCAN` у чергу (`SendProtocol`) не вдалася під час `CancelLfg` або початкового очищення, `lfgCancelPending` зберігає ревізію для повторної спроби в `SyncStep()` до моменту постановки в чергу (успіх `SendProtocol` означає постановку в чергу, а не гарантію доставки).
 
 
 ### Group Finder — каталог активностей і рівневі сповіщення

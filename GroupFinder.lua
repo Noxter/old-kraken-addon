@@ -170,7 +170,7 @@ function Finder:Initialize(identity, send)
     self.groups, self.requests, self.pending, self.syncPending, self.requestVersions = {}, {}, {}, {}, {}
     self.pendingVersions, self.pendingRoles, self.decisions, self.decisionSync = {}, {}, {}, {}
     self.deletedGroups, self.reopenFloors = {}, {}
-    self.lfgCards, self.lfgTombstones, self.lfgSyncPending = {}, {}, {}
+    self.lfgCards, self.lfgTombstones, self.lfgSyncPending, self.lfgCancelPending = {}, {}, {}, nil
     self.retryKeys, self.retryIndex = nil, nil
     self.sequence = 0
     self.requestSequence = GetServerTime() * 1000
@@ -816,6 +816,17 @@ end
 function Finder:SyncStep()
     local key = next(self.syncPending)
     if not key then
+        if self.lfgCancelPending then
+            if self.lfgCards and self.lfgCards[self.identity] then
+                self.lfgCancelPending = nil
+                return true
+            end
+            local rev = self.lfgCancelPending
+            local tomb = self.lfgTombstones and self.lfgTombstones[self.identity]
+            if tomb and tomb.rev and tomb.rev > rev then rev = tomb.rev end
+            if not self:SendLfgCancel(rev) then return false end
+            return true
+        end
         local lfgOwner = self.lfgSyncPending and next(self.lfgSyncPending)
         if lfgOwner then
             local card = lfgOwner == self.identity and self.lfgCards and self.lfgCards[lfgOwner]
@@ -978,9 +989,23 @@ function Finder:PublishLfg(dungeons, rolesInput, level, classFile)
     local payload = self:EncodeLfg(card)
     if #payload > 2560 then return false, 'payload' end
     if not self.send('LFGPUB', payload) then return false, 'queue' end
+    self.lfgCancelPending = nil
     self.lfgCards[self.identity] = card
     persist(self)
     return true, card
+end
+
+function Finder:SendLfgCancel(rev)
+    if not self.identity or type(rev) ~= 'number' or rev % 1 ~= 0 or rev < 1 or rev > MAX_GROUP_REVISION then
+        self.lfgCancelPending = nil
+        return false
+    end
+    if self.send('LFGCAN', pack({ self.identity, string.format('%.0f', rev) })) then
+        self.lfgCancelPending = nil
+        return true
+    end
+    self.lfgCancelPending = rev
+    return false
 end
 
 function Finder:CancelLfg(reason)
@@ -993,8 +1018,10 @@ function Finder:CancelLfg(reason)
     self.lfgTombstones[self.identity] = { rev = rev, at = GetServerTime() }
     self.lfgCards[self.identity] = nil
     if self.lfgSyncPending then self.lfgSyncPending[self.identity] = nil end
-    if reason ~= 'offline' and rev <= MAX_GROUP_REVISION then
-        self.send('LFGCAN', pack({ self.identity, string.format('%.0f', rev) }))
+    if reason ~= 'offline' then
+        self:SendLfgCancel(rev)
+    else
+        self.lfgCancelPending = nil
     end
     persist(self)
     return true
