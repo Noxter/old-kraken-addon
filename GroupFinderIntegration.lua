@@ -185,6 +185,32 @@ local function saveOwned()
         end
     end
     storage.minRequestVersions = nil
+    local ownLfg = finder.lfgCards and finder.lfgCards[finder.identity]
+    if type(ownLfg) == 'table' then
+        local copyDungeons = {}
+        for _, d in ipairs(ownLfg.dungeons or {}) do copyDungeons[#copyDungeons + 1] = d end
+        storage.lfg = {
+            owner = ownLfg.owner,
+            level = ownLfg.level,
+            classFile = ownLfg.classFile or '',
+            roles = {
+                tank = ownLfg.roles and ownLfg.roles.tank == true or false,
+                healer = ownLfg.roles and ownLfg.roles.healer == true or false,
+                dps = ownLfg.roles and ownLfg.roles.dps == true or false,
+            },
+            dungeons = copyDungeons,
+            rev = ownLfg.rev or 1,
+            updatedAt = ownLfg.updatedAt or GetServerTime(),
+        }
+    else
+        storage.lfg = nil
+    end
+    local ownLfgTomb = finder.lfgTombstones and finder.lfgTombstones[finder.identity]
+    if type(ownLfgTomb) == 'table' and type(ownLfgTomb.rev) == 'number' then
+        storage.lfgTombstone = { rev = ownLfgTomb.rev, at = tonumber(ownLfgTomb.at) or 0 }
+    else
+        storage.lfgTombstone = nil
+    end
 end
 
 function finder:GroupAlertsEnabled()
@@ -230,6 +256,22 @@ for _, kind in ipairs({'ANNOUNCE', 'UPDATE', 'SYNC', 'CANCEL'}) do
     local messageKind = kind
     comm:RegisterHandler(kind, function(sender, id, payload) receiveGroup(messageKind, sender, id, payload) end)
 end
+for _, kind in ipairs({'LFGPUB', 'LFGSYNC'}) do
+    comm:RegisterHandler(kind, function(sender, _, payload)
+        if not active then return end
+        local name = normalizeSender(sender)
+        if name and finder:ReceiveLfg(name, payload) then
+            OldKraken:Fire('GROUP_FINDER_CHANGED')
+        end
+    end)
+end
+comm:RegisterHandler('LFGCAN', function(sender, _, payload)
+    if not active then return end
+    local name = normalizeSender(sender)
+    if name and finder:ReceiveLfgCancel(name, payload) then
+        OldKraken:Fire('GROUP_FINDER_CHANGED')
+    end
+end)
 comm:RegisterHandler('BUMP', function(sender, _, payload)
     if not active then return end
     local name = normalizeSender(sender)
@@ -369,7 +411,16 @@ end
 local function reconcileParty(additionsOnly)
     local party, isGrouped, partyRoles = readParty()
     if not party then soloSince = nil; diagnostics.partySyncError = 'unavailable'; return end
-    if isGrouped then soloSince = nil end
+    if isGrouped then
+        soloSince = nil
+        if finder.lfgCards and finder.lfgCards[finder.identity] then
+            if finder:CancelLfg('group_join') then
+                saveOwned()
+                chatInfo(T('|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви приєдналися до групи.'))
+                OldKraken:Fire('GROUP_FINDER_CHANGED')
+            end
+        end
+    end
     if additionsOnly then
         if #party == 0 then return end
         local current = {}; for _, name in ipairs(party) do current[name] = true end
@@ -680,6 +731,37 @@ local function connect()
             else finder.lastActivity[group.id] = ts end
         end
     end
+    if type(storage.lfgTombstone) == 'table' and type(storage.lfgTombstone.rev) == 'number' then
+        finder.lfgTombstones[identity] = {
+            rev = storage.lfgTombstone.rev,
+            at = tonumber(storage.lfgTombstone.at) or 0,
+        }
+    end
+    if type(storage.lfg) == 'table' and type(storage.lfg.dungeons) == 'table' and #storage.lfg.dungeons > 0
+        and type(storage.lfg.roles) == 'table' then
+        local savedLfg = storage.lfg
+        local tomb = finder.lfgTombstones[identity]
+        local rev = tonumber(savedLfg.rev) or 1
+        local updatedAt = tonumber(savedLfg.updatedAt) or serverNow
+        if (not tomb or rev > (tomb.rev or 0)) and serverNow - updatedAt < 3600 then
+            local copyDungeons = {}
+            for _, d in ipairs(savedLfg.dungeons) do copyDungeons[#copyDungeons + 1] = d end
+            finder.lfgCards[identity] = {
+                owner = identity,
+                level = tonumber(savedLfg.level) or (type(UnitLevel) == 'function' and tonumber(UnitLevel('player'))) or 60,
+                classFile = type(savedLfg.classFile) == 'string' and savedLfg.classFile or '',
+                roles = {
+                    tank = savedLfg.roles.tank == true,
+                    healer = savedLfg.roles.healer == true,
+                    dps = savedLfg.roles.dps == true,
+                },
+                dungeons = copyDungeons,
+                rev = rev,
+                seenAt = GetTime(),
+                updatedAt = updatedAt,
+            }
+        end
+    end
     finder.onPersist = saveOwned
     saveOwned()
     active = true
@@ -801,7 +883,24 @@ function finder:Connect()
     return ok
 end
 
-local function handleIntegrationEvent(event)
+local firstEnteringWorldHandled = false
+
+local function clearLfgOnInitialLogin()
+    if not active then return end
+    local card = finder.lfgCards and finder.lfgCards[finder.identity]
+    local tomb = finder.lfgTombstones and finder.lfgTombstones[finder.identity]
+    if card or (storage and storage.lfg) then
+        local nextRev = math.max(card and card.rev or 0, tomb and tomb.rev or 0, storage and storage.lfg and storage.lfg.rev or 0) + 1
+        finder.lfgTombstones = finder.lfgTombstones or {}
+        finder.lfgTombstones[finder.identity] = { rev = nextRev, at = GetServerTime() }
+        if finder.lfgCards then finder.lfgCards[finder.identity] = nil end
+        if finder.lfgSyncPending then finder.lfgSyncPending[finder.identity] = nil end
+        saveOwned()
+        OldKraken:Fire('GROUP_FINDER_CHANGED')
+    end
+end
+
+local function handleIntegrationEvent(event, arg1, arg2)
     if event == 'GROUP_ROSTER_UPDATE' or event == 'PLAYER_ROLES_ASSIGNED' or event == 'ROLE_CHANGED_INFORM' then
         partyDirty = true
         -- Capture a confirmed join or role update; defer removals until the
@@ -810,14 +909,22 @@ local function handleIntegrationEvent(event)
         return
     end
     if event ~= 'ZONE_CHANGED_NEW_AREA' then connect() end
-    if event == 'PLAYER_ENTERING_WORLD' or event == 'ZONE_CHANGED_NEW_AREA' then
+    if event == 'PLAYER_ENTERING_WORLD' then
+        if not firstEnteringWorldHandled then
+            firstEnteringWorldHandled = true
+            if arg1 == true and not arg2 then
+                clearLfgOnInitialLogin()
+            end
+        end
+        closeOwnedOnDungeonEntry()
+    elseif event == 'ZONE_CHANGED_NEW_AREA' then
         closeOwnedOnDungeonEntry()
     end
 end
 
-frame:SetScript('OnEvent', function(_, event)
+frame:SetScript('OnEvent', function(_, event, ...)
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
-    handleIntegrationEvent(event)
+    handleIntegrationEvent(event, ...)
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('gf.event', debugprofilestop() - t0) end
 end)
 

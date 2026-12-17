@@ -574,7 +574,7 @@ local english = {
     ["Асистенти події"] = "Event assistants",
     ["Асистенти (%d/%d)"] = "Assistants (%d/%d)",
     ["Обрати гравця"] = "Select player",
-    ["Пошук гравця..."] = "Search player...",
+    ["Пошук гравця, підземелля..."] = "Search player, dungeon...",
     ["Призначені:"] = "Assigned:",
     [" (учасник)"] = " (signed up)",
     ["Додати"] = "Add",
@@ -1446,6 +1446,42 @@ local english = {
     ["Повернути в основу"] = "Return to main roster",
     ["Ш"] = "W",
     ["Гравець офлайн"] = "Player is offline",
+    ["Шукають групу"] = "LFG",
+    ["Створити запис"] = "Post LFG",
+    ["Редагувати запис"] = "Edit LFG",
+    ["Зняти"] = "Remove",
+    ["Пошук гравця, підземелля..."] = "Search player, dungeon...",
+    ["Хілер"] = "Healer",
+    ["Боєць (DPS)"] = "DPS",
+    ["ПЕРСОНАЖ"] = "CHARACTER",
+    ["РІВ."] = "LVL",
+    ["ПІДЗЕМЕЛЛЯ"] = "DUNGEONS",
+    ["РОЛІ"] = "ROLES",
+    ["ДІЯ"] = "ACTION",
+    ["Без автопідбору · Контакт через /w"] = "No auto-matchmaking · Contact via /w",
+    ["Запросити"] = "Invite",
+    ["Написати"] = "Whisper",
+    ["Привіт! Бажаєш приєднатись до нас у %s?"] = "Hi! Would you like to join us for %s?",
+    ["Привіт! Бажаєш приєднатись до нашої групи?"] = "Hi! Would you like to join our group?",
+    ["Ролі (можна обрати кілька):"] = "Roles (select one or more):",
+    ["Усі підземелля"] = "All dungeons",
+    ["Усі підземелля (окрім рейдів):"] = "All dungeons (excluding raids):",
+    ["Підземелля під ваш рівень (%d):"] = "Dungeons for your level (%d):",
+    ["Показати всі підземелля незалежно від вашого рівня."] = "Show all dungeons regardless of your level.",
+    ["Показано всі доступні підземелля незалежно від вашого рівня."] = "Showing all available dungeons regardless of your level.",
+    ["Показано лише підземелля під ваш рівень (%d). Увімкніть «Усі підземелля», щоб обрати будь-яке."] = "Showing dungeons for your level (%d) only. Check 'All dungeons' to pick any.",
+    ["Опублікувати"] = "Publish",
+    ["Зберегти"] = "Save",
+    ["Оберіть хоча б одну роль."] = "Select at least one role.",
+    ["Ця роль недоступна для вашого класу."] = "This role is not available for your class.",
+    ["Оберіть хоча б одне підземелля."] = "Select at least one dungeon.",
+    ["Не вдалося надіслати заявку. Перевірте зв’язок."] = "Failed to send LFG post. Check your connection.",
+    ["Перевірте вибрані ролі та підземелля."] = "Check your selected roles and dungeons.",
+    ["Наразі немає активних заявок гравців."] = "No active player LFG posts right now.",
+    ["Жодна заявка не відповідає вибраним фільтрам."] = "No LFG posts match the selected filters.",
+    ["Показано заявок: %d (усього на дошці: %d)"] = "Showing %d posts (total on board: %d)",
+    ["|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви приєдналися до групи."] = "|cff2ec4b6Old Kraken|r: Your LFG post was removed because you joined a group.",
+    ["|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви створили власну групу."] = "|cff2ec4b6Old Kraken|r: Your LFG post was removed because you created your own group.",
 }
 
 local language = 'ukUA'
@@ -1537,4 +1573,7 @@ function OldKraken.InitializeLocale(db)
         end
     end
     labelTables = {}
+    BINDING_HEADER_OLDKRAKEN = 'Old Kraken'
+    BINDING_NAME_OLDKRAKEN_TOGGLE_CHAT = OldKraken.Translate('Відкрити Чат гільдії')
+    BINDING_NAME_OLDKRAKEN_TOGGLE_HUB = OldKraken.Translate('Відкрити вікно Old Kraken')
 end

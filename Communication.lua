@@ -27,10 +27,10 @@ Communication.pendingTransmissions = {}
 Communication.reservedReplaySlots = 0
 Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
-local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
+local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,LFGCAN=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
     STAPP=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
-    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
+    ANNOUNCE=1,UPDATE=1,BUMP=1,LFGPUB=1,LFGSYNC=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
     STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
 local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STRESP = true, STFAINV = true, STFAINVR = true }
@@ -116,6 +116,7 @@ end
 
 local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
     UPDATE = true, QUERY = true, SYNC = true, BUMP = true,
+    LFGPUB = true, LFGCAN = true, LFGSYNC = true,
     CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true, CEVMETA = true,
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
@@ -175,11 +176,12 @@ function Communication:ResetTraffic()
 end
 local GROUP_SNAPSHOTS={ANNOUNCE=true,UPDATE=true,SYNC=true,CANCEL=true,BUMP=true}
 local CRITICAL_KINDS={JOIN=true,RESPONSE=true,CANCEL=true,ANNOUNCE=true,UPDATE=true,BUMP=true,
+    LFGPUB=true,LFGCAN=true,
     CEVENT=true,CVNEW=true,CEVRSVP=true,WORDER=true,WOREQ=true,WOPAY=true,WORESULT=true}
 -- Group Finder owns these kinds; every other kind belongs to another subsystem and
 -- must survive a Group Finder state reset.
 local GROUP_FINDER_KINDS={ANNOUNCE=true,CANCEL=true,JOIN=true,RESPONSE=true,
-    UPDATE=true,QUERY=true,SYNC=true,BUMP=true}
+    UPDATE=true,QUERY=true,SYNC=true,BUMP=true,LFGPUB=true,LFGCAN=true,LFGSYNC=true}
 local function groupRecordKey(kind,payload)
     if not GROUP_SNAPSHOTS[kind] and kind~='RESPONSE' and kind~='JOIN' then return end
     local fields,pos={},1
