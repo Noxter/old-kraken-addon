@@ -145,6 +145,10 @@ lua.execute('''
             end,
         },
     }
+    OldKraken.GroupFinder = { Show = function(self, requestedTab) groupFinderRequestedTab = requestedTab end }
+    OldKraken.GuildStatics = { ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end }
+    discordCanEdit = false
+    OldKraken.Communication = { CanEditGuildDiscord = function() return discordCanEdit end }
     OldKraken.GuildRosterHistory:CreateEmbedded(nil, activateHistoryTab)
     _G.createdFrames = createdFrames
 ''')
@@ -163,7 +167,11 @@ lua.execute('''
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     assert(wn:CanOpenTab('groups') == true)
+    assert(wn:CanOpenTab('settings') == false, 'Discord settings shortcut must be hidden from non-GM members')
+    discordCanEdit = true
     assert(wn:CanOpenTab('settings') == true)
+    discordCanEdit = false
+    assert(wn:CanOpenTab('freeAgents') == true)
     canManageRoster = false
     assert(wn:CanOpenTab('roster') == false, 'roster shortcut must be hidden without rank permission')
     canManageRoster = true
@@ -236,10 +244,10 @@ lua.execute('''
         },
         {
             title = 'Рівень предметів у заявках',
-            desc = 'Рівень предметів передається окремими сумісними повідомленнями для заявок до статиків і карток вільних агентів.',
+            desc = 'Рівень предметів тепер видно у вітрині вільних агентів; дані передаються окремо, зі збереженням сумісності старих клієнтів.',
             enTitle = 'Item Level in Applications',
-            enDesc = 'Item level is sent in separate compatible messages for static applications and Free Agent cards.',
-            tab = 'statics',
+            enDesc = 'Item level is now visible in the Free Agents showcase; data is sent separately to preserve compatibility with older clients.',
+            tab = 'freeAgents',
             showOpenButton = true,
         },
         {
@@ -279,18 +287,27 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 3, 'only the three new 0.5.18 cards should render Open buttons')
+    assert(#openButtons == 2, 'non-GM members must not see the GM-only Discord settings shortcut')
     for i, card in ipairs(cards) do
         if card.showOpenButton then
             assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
         end
     end
     openButtons[1].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'groups', 'LFG card must open Groups')
+    assert(groupFinderRequestedTab == 'lfg', 'LFG card must open the Looking for Group screen')
     openButtons[2].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'statics', 'item-level card must open Statics')
-    openButtons[3].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'settings', 'Discord card must open Settings')
+    assert(freeAgentsShowCalls == 1, 'item-level card must open the Free Agents showcase')
+
+    -- GM-only Discord shortcut appears only for the Guild Master.
+    discordCanEdit = true
+    wn:Show(true)
+    local gmOpenButtons = {}
+    for _, f in ipairs(_G.createdFrames) do
+        if f.text == 'Відкрити' then gmOpenButtons[#gmOpenButtons + 1] = f end
+    end
+    assert(#gmOpenButtons == 3, 'GM must see the Discord settings shortcut')
+    gmOpenButtons[3].scripts.OnClick()
+    assert(shownPages[#shownPages] == 'settings', 'GM Discord card must open Settings')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
