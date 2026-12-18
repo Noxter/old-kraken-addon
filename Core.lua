@@ -140,7 +140,7 @@ end
 
 function OldKraken.UIStyle.ApplySantaHat(parent, anchor, size, offsetX, offsetY)
     local holiday = OldKraken.UIStyle.GetActiveHoliday()
-    if not holiday or holiday == 'independence' or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
+    if holiday ~= 'winter' or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
     local hat = parent:CreateTexture(nil, 'OVERLAY', nil, 4)
     if not hat then return nil end
     local s = size or 40
