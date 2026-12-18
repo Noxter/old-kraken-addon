@@ -92,9 +92,6 @@ end
 
 local HOLIDAY_ACCESSORIES = {
     winter = 'SantaHat.tga',
-    halloween = 'WitchHat.tga',
-    independence = 'TridentBadge.tga',
-    easter = 'EasterEgg.tga',
 }
 
 function OldKraken.UIStyle.GetActiveHoliday()
