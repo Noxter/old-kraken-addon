@@ -410,43 +410,15 @@ local function createWindow()
     end
 
     if type(frame.CreateTexture) == 'function' then
-        local snowTiles, garlandTiles, glowTiles = {}, {}, {}
-        local snow = frame:CreateTexture(nil, 'ARTWORK', nil, 1)
-        snow:SetTexture(baseMedia .. 'WinterSnow.tga')
-        snow:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
-        snow:SetSize(WINDOW_WIDTH - 4, 26)
-        snowTiles[1] = snow
-
-        local segCount = 3
-        local segWidth = (WINDOW_WIDTH - 4) / segCount
-        for i = 1, segCount do
-            local leftOffset = 2 + (i - 1) * segWidth
-
-            local glow = frame:CreateTexture(nil, 'OVERLAY', nil, 1)
-            glow:SetTexture(baseMedia .. 'WinterGarlandGlow.tga')
-            glow:SetPoint('TOPLEFT', frame, 'TOPLEFT', leftOffset, -24)
-            glow:SetSize(segWidth, 28)
-            glowTiles[i] = glow
-
-            local garland = frame:CreateTexture(nil, 'OVERLAY', nil, 2)
-            garland:SetTexture(baseMedia .. 'WinterGarland.tga')
-            garland:SetPoint('TOPLEFT', frame, 'TOPLEFT', leftOffset, -24)
-            garland:SetSize(segWidth, 28)
-            garlandTiles[i] = garland
-        end
-        Hub.festiveSnowTiles = snowTiles
-        Hub.festiveGarlandTiles = garlandTiles
-        Hub.festiveGlowTiles = glowTiles
-
         local bannerTex = frame:CreateTexture(nil, 'OVERLAY', nil, 2)
         bannerTex:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
-        bannerTex:SetSize(WINDOW_WIDTH - 4, 34)
+        bannerTex:SetSize(WINDOW_WIDTH - 4, 58)
         bannerTex:Hide()
         Hub.festiveBannerTex = bannerTex
 
         local bannerGlow = frame:CreateTexture(nil, 'OVERLAY', nil, 1)
         bannerGlow:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
-        bannerGlow:SetSize(WINDOW_WIDTH - 4, 34)
+        bannerGlow:SetSize(WINDOW_WIDTH - 4, 58)
         bannerGlow:Hide()
         Hub.festiveBannerGlow = bannerGlow
 
@@ -456,9 +428,6 @@ local function createWindow()
             if not frame:IsShown() then return end
             glowElapsed = glowElapsed + (elapsed or 0)
             local alpha = 0.55 + 0.35 * math.sin(glowElapsed * 2.2)
-            for _, g in ipairs(glowTiles) do
-                if type(g.SetAlpha) == 'function' then g:SetAlpha(alpha) end
-            end
             if type(bannerGlow.SetAlpha) == 'function' and bannerGlow:IsShown() then
                 bannerGlow:SetAlpha(alpha)
             end
@@ -467,6 +436,7 @@ local function createWindow()
     end
 
     local HOLIDAY_BANNERS = {
+        winter = { tex = 'WinterSnow.tga', h = 58 },
         halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 58 },
         independence = { tex = 'IndependenceRibbon.tga', h = 58 },
         easter = { tex = 'SpringBlossom.tga', h = 58 },
@@ -476,7 +446,6 @@ local function createWindow()
         local style = OldKraken.UIStyle
         local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
         local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
-        local showWinter = (enabled == true and holiday == 'winter')
         local showAccessory = (holiday ~= nil)
         if Hub.brandMark then
             local brandTex = Hub.brandMark.texture
@@ -508,13 +477,6 @@ local function createWindow()
                 if type(hat.SetShown) == 'function' then hat:SetShown(showHatOverlay) end
             end
         end
-        for _, list in ipairs({Hub.festiveSnowTiles, Hub.festiveGarlandTiles, Hub.festiveGlowTiles}) do
-            if type(list) == 'table' then
-                for _, tex in ipairs(list) do
-                    if type(tex.SetShown) == 'function' then tex:SetShown(showWinter) end
-                end
-            end
-        end
         local cfg = enabled and holiday and HOLIDAY_BANNERS[holiday] or nil
         if Hub.festiveBannerTex then
             if cfg and cfg.tex then
@@ -535,7 +497,7 @@ local function createWindow()
             end
         end
         if Hub.festiveGlowFrame and type(Hub.festiveGlowFrame.SetShown) == 'function' then
-            Hub.festiveGlowFrame:SetShown(showWinter or (cfg ~= nil and cfg.glow ~= nil))
+            Hub.festiveGlowFrame:SetShown(cfg ~= nil and cfg.glow ~= nil)
         end
     end
     Hub.RefreshFestiveDecor()
