@@ -1488,6 +1488,19 @@ local english = {
     ["Показано заявок: %d (усього на дошці: %d)"] = "Showing %d posts (total on board: %d)",
     ["|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви приєдналися до групи."] = "|cff2ec4b6Old Kraken|r: Your LFG post was removed because you joined a group.",
     ["|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви створили власну групу."] = "|cff2ec4b6Old Kraken|r: Your LFG post was removed because you created your own group.",
+    ["Статистика"] = "Statistics",
+    ["Увесь ростер"] = "Entire roster",
+    ["Тільки онлайн"] = "Online only",
+    ["Скан: повний (%d/%d)"] = "Scan: complete (%d/%d)",
+    ["Скан: неповний (%d/%d)"] = "Scan: incomplete (%d/%d)",
+    ["Live-агрегація · 0 мережевого трафіку"] = "Live aggregation · 0 network traffic",
+    ["Ростер ще не завантажено (0 записів). Натисніть «Оновити» або зачекайте відповіді сервера."] = "Roster is not loaded yet (0 entries). Click Refresh or wait for server data.",
+    ["Скан ростера неповний: завантажено %d з %d записів."] = "Roster scan is incomplete: loaded %d of %d entries.",
+    ["Класи"] = "Classes",
+    ["Рівні"] = "Levels",
+    ["Ранги гільдії"] = "Guild ranks",
+    ["← До Статистики"] = "← To Statistics",
+    ["Статистика: "] = "Stats: ",
 }
 
 local language = 'ukUA'
