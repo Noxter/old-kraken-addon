@@ -39,7 +39,7 @@ function parent:CreateTexture()
     }
 end
 local hat = style.ApplySantaHat(parent, parent, 16, 6, 8)
-assert(hat and hat.texture == 'Interface\\AddOns\\OldKraken\\Media\\SantaHat.tga')
+assert(hat and hat.texture == 'Interface\\\\AddOns\\\\OldKraken\\\\Media\\\\SantaHat.tga')
 
 OldKraken.DB.settings.festiveDecor = false
 assert(style.IsFestiveEnabled() == false)
