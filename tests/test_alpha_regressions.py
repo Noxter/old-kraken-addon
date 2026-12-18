@@ -280,7 +280,7 @@ ui.detailsRosterHeader.SetPoint=function(self,_,_,_,x,y) hdrY=y end
 
 for k in pairs(finder.groups) do finder.groups[k]=nil end
 ui:Show()
-if ui.tabs and ui.tabs[1] and ui.tabs[1].button and ui.tabs[1].button.scripts.OnClick then ui.tabs[1].button.scripts.OnClick() end
+if ui.tabBar and ui.tabBar.tabs and ui.tabBar.tabs.all and ui.tabBar.tabs.all.scripts.OnClick then ui.tabBar.tabs.all.scripts.OnClick() end
 if ui.searchFilter and ui.searchFilter.SetText then ui.searchFilter:SetText('') end
 local other={id='wrap_test',owner='Other Owner',title='Wrap Test',category='dungeon',dungeon='rfc',role='tank',maxSize=5,minLevel=1,maxLevel=60,description='',members={'Other Owner'}}
 finder.groups[other.owner..'\001'..other.id]=other
@@ -288,14 +288,14 @@ OldKraken.listeners.GROUP_FINDER_CHANGED()
 ui.rows[1].scripts.OnClick()
 assert(ui.detailsHeading.text=='Wrap Test')
 assert(not ui.detailsKV[5].key.shown and not ui.detailsKV[5].val.shown)
-assert(divY==-140 and hdrY==-154)
+assert(divY==-115 and hdrY==-127)
 
 other.description='Довгий опис у кілька рядків'
 local meta=getmetatable(ui.detailsKV[5].val); local oldIndex=meta.__index
 meta.__index=function(self,k) if k=='GetStringHeight' then return function() return 48 end end; return oldIndex(self,k) end
 OldKraken.listeners.GROUP_FINDER_CHANGED()
 assert(ui.detailsKV[5].key.shown and ui.detailsKV[5].val.shown)
-assert(divY==-198 and hdrY==-212)
+assert(divY==-168 and hdrY==-180)
 meta.__index=oldIndex
 ui.detailsDivider.SetPoint,ui.detailsRosterHeader.SetPoint=oldDivSet,oldHdrSet
 """)
@@ -326,8 +326,8 @@ def test_pvp_cards_shown_and_fit_at_levels_10_20_60():
     lua.execute(r"""
 local ui = OldKrakenGroupFinderFrame
 ui:Show()
-if ui.tabs and ui.tabs[2] and ui.tabs[2].button and ui.tabs[2].button.scripts.OnClick then
-    ui.tabs[2].button.scripts.OnClick()
+if ui.tabBar and ui.tabBar.tabs and ui.tabBar.tabs.create and ui.tabBar.tabs.create.scripts.OnClick then
+    ui.tabBar.tabs.create.scripts.OnClick()
 end
 selectDropdown(ui.categoryButton, 'pvp')
 local origUnitLevel = UnitLevel

@@ -38,6 +38,12 @@ for h = 0, 23 do
     TIME_OPTIONS[#TIME_OPTIONS + 1] = string.format('%02d:30', h)
 end
 local DAYS_ORDER = { 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд' }
+local function formatDays(days)
+    if not days or #days == 0 then return '' end
+    local out = {}
+    for _, d in ipairs(days) do out[#out + 1] = T(d) end
+    return table.concat(out, ', ')
+end
 local STATUS_LABELS = { pending = 'Очікує', accepted = 'Прийнято', rejected = 'Відхилено', declined = 'Відхилено', removed = 'Виключено' }
 
 local function statusColor(status, c)
@@ -472,7 +478,7 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     metaPanel:SetSize(CARD_W - 24, 64)
     metaPanel:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -52)
 
-    local daysText = table.concat(s.days or {}, ', ')
+    local daysText = formatDays(s.days)
     local schedValText = string.format('%s · %s–%s', daysText ~= '' and daysText or '—', s.timeStart or '20:00', s.timeEnd or '23:00')
     local metaRows = {
         { T('Розклад:'), schedValText },
@@ -1063,7 +1069,7 @@ local function renderAuthor()
         b:SetSize(33, 24)
         b:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12 + (idx - 1) * 36, -160)
         stylePillButton(b, daySet[d] == true)
-        b:SetText(d)
+        b:SetText(T(d))
         b:SetScript('OnClick', function()
             daySet[d] = not daySet[d]
             draft.days = {}
@@ -1445,7 +1451,12 @@ local function renderAuthor()
 
                 local info = makeLabel(aCard, 11, false, c.mutedText)
                 info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
-                info:SetText(T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні'))
+                local attText = T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')
+                local appIlvl = tonumber(app.ilvl) and math.floor(app.ilvl) or nil
+                if appIlvl and appIlvl > 0 then
+                    attText = attText .. string.format(' · |cffe6edf7ilvl: %d|r', appIlvl)
+                end
+                info:SetText(attText)
 
                 if hasNote then
                     local quoteBar = aCard:CreateTexture(nil, 'ARTWORK')
@@ -2824,11 +2835,18 @@ local function renderFreeAgents()
         dot:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -14)
         dot:SetTexture(onlineAlias and ONLINE_TEX or OFFLINE_TEX)
 
+        local ilvlVal = tonumber(fa.ilvl) and math.floor(fa.ilvl) or nil
+        local hasIlvl = ilvlVal and ilvlVal > 0
+
         local nameLbl = makeLabel(card, 14, true, c.text)
         nameLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
         nameLbl:SetWidth(226)
         nameLbl:SetJustifyH('LEFT')
-        nameLbl:SetText(coloredName(fa.name, fa.classFile))
+        local nameText = coloredName(fa.name, fa.classFile)
+        if hasIlvl then
+            nameText = nameText .. string.format(' |cff9aa5b4· ilvl: %d|r', ilvlVal)
+        end
+        nameLbl:SetText(nameText)
 
         local styleColor = STYLE_COLORS[fa.style] or c.brandGold
         local styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
@@ -2842,7 +2860,7 @@ local function renderFreeAgents()
         local armoryBtn = makeButton(card, nil, { rounded = true })
         armoryBtn:SetSize(58, 22)
         armoryBtn:SetPoint('RIGHT', styleBadgeFrame, 'LEFT', -6, 0)
-        tintBorder(armoryBtn, c.mutedText, 0.25)
+        tintBorder(armoryBtn, c.selEdge or c.text, 0.55)
         armoryBtn:SetText(T('Armory'))
         armoryBtn:SetScript('OnClick', function()
             showArmoryDialog(fa.name)
@@ -2864,7 +2882,7 @@ local function renderFreeAgents()
         local schedLbl = makeLabel(card, 11, false, c.mutedText)
         schedLbl:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -39)
         schedLbl:SetJustifyH('RIGHT')
-        schedLbl:SetText(string.format('%s · %s–%s', table.concat(fa.days or {}, ', '), fa.timeStart or '', fa.timeEnd or ''))
+        schedLbl:SetText(string.format('%s · %s–%s', formatDays(fa.days), fa.timeStart or '', fa.timeEnd or ''))
 
         local noteBox = makeRecessedBox(card)
         noteBox:SetSize(CARD_W - 24, 44)

@@ -45,6 +45,9 @@ local MAX_GROUPS = 100
 local GROUP_TTL = 3600
 local IDLE_GROUP_TTL = 3600
 local MAX_GROUP_REVISION = 2147483647
+local LFG_TTL = 3600
+local MAX_LFG_CARDS = 100
+local MAX_LFG_DUNGEONS = 40
 Finder.IDLE_GROUP_TTL = IDLE_GROUP_TTL
 local function persist(self)
     if type(self.onPersist) == 'function' then self.onPersist() end
@@ -167,6 +170,7 @@ function Finder:Initialize(identity, send)
     self.groups, self.requests, self.pending, self.syncPending, self.requestVersions = {}, {}, {}, {}, {}
     self.pendingVersions, self.pendingRoles, self.decisions, self.decisionSync = {}, {}, {}, {}
     self.deletedGroups, self.reopenFloors = {}, {}
+    self.lfgCards, self.lfgTombstones, self.lfgSyncPending, self.lfgCancelPending = {}, {}, {}, nil
     self.retryKeys, self.retryIndex = nil, nil
     self.sequence = 0
     self.requestSequence = GetServerTime() * 1000
@@ -196,6 +200,12 @@ function Finder:Create(title, category, description, maxSize, minLevel, maxLevel
     if not self.send('ANNOUNCE', payload) then return false, 'queue' end
     self.groups[self.identity .. '\001' .. id] = group
     self.lastActivity[id] = GetServerTime()
+    if self.lfgCards and self.lfgCards[self.identity] and self:CancelLfg('group_create') then
+        if OldKraken and type(OldKraken.Print) == 'function' then
+            local tr = OldKraken.Translate or function(t) return t end
+            OldKraken:Print(tr('|cff2ec4b6Old Kraken|r: Вашу заявку на пошук групи знято, бо ви створили власну групу.'))
+        end
+    end
     persist(self)
     return true, id
 end
@@ -536,6 +546,31 @@ function Finder:Prune()
             if not activeNames[name] then self.roleCapabilities[name] = nil; changed = true end
         end
     end
+    for owner, card in pairs(self.lfgCards or {}) do
+        if owner ~= self.identity and now - (card.seenAt or 0) > LFG_TTL then
+            self.lfgCards[owner] = nil
+        end
+    end
+    if self.lfgTombstones then
+        local nowServer = GetServerTime()
+        local lfgTombList = {}
+        for owner, tomb in pairs(self.lfgTombstones) do
+            if owner ~= self.identity and nowServer - (tomb.at or 0) > LFG_TTL * 2 then
+                self.lfgTombstones[owner] = nil
+            else
+                lfgTombList[#lfgTombList + 1] = { owner = owner, at = tomb.at or 0 }
+            end
+        end
+        if #lfgTombList > MAX_DELETED_FENCE then
+            table.sort(lfgTombList, function(a, b)
+                if a.at ~= b.at then return a.at < b.at end
+                return a.owner < b.owner
+            end)
+            for i = 1, #lfgTombList - MAX_DELETED_FENCE do
+                self.lfgTombstones[lfgTombList[i].owner] = nil
+            end
+        end
+    end
     return changed
 end
 
@@ -771,12 +806,43 @@ function Finder:OnQuery()
     for id, entries in pairs(self.decisions) do
         for applicant in pairs(entries) do self.decisionSync[id .. '\001' .. applicant] = true end
     end
+    if self.lfgCards and self.lfgCards[self.identity] then
+        self.lfgSyncPending = self.lfgSyncPending or {}
+        self.lfgSyncPending[self.identity] = true
+    end
 end
 
 -- Drain snapshots incrementally; a saturated transport retains the snapshot for retry.
 function Finder:SyncStep()
     local key = next(self.syncPending)
     if not key then
+        if self.lfgCancelPending then
+            if self.lfgCards and self.lfgCards[self.identity] then
+                self.lfgCancelPending = nil
+                persist(self)
+                return true
+            end
+            local rev = self.lfgCancelPending
+            local tomb = self.lfgTombstones and self.lfgTombstones[self.identity]
+            if tomb and tomb.rev and tomb.rev > rev then rev = tomb.rev end
+            if not self:SendLfgCancel(rev) then
+                if not self.lfgCancelPending then persist(self) end
+                return false
+            end
+            persist(self)
+            return true
+        end
+        local lfgOwner = self.lfgSyncPending and next(self.lfgSyncPending)
+        if lfgOwner then
+            local card = lfgOwner == self.identity and self.lfgCards and self.lfgCards[lfgOwner]
+            if not card then
+                self.lfgSyncPending[lfgOwner] = nil
+                return true
+            end
+            if not self.send('LFGSYNC', self:EncodeLfg(card)) then return false end
+            self.lfgSyncPending[lfgOwner] = nil
+            return true
+        end
         local decisionKey = next(self.decisionSync)
         if not decisionKey then return true end
         local id, applicant = decisionKey:match('^([^\001]+)\001(.+)$')
@@ -814,6 +880,226 @@ function Finder:RetryPending()
         and not self.send('JOIN', applicationFields(self,owner,id,role,version)) then return false end
     self.retryIndex = self.retryIndex + 1
     return false
+end
+
+local function encodeLfgRoleMask(roleTable)
+    if type(roleTable) ~= 'table' then return '' end
+    local out = {}
+    if roleTable.tank then out[#out + 1] = 'T' end
+    if roleTable.healer then out[#out + 1] = 'H' end
+    if roleTable.dps then out[#out + 1] = 'D' end
+    return table.concat(out)
+end
+
+local function decodeLfgRoleMask(mask)
+    if type(mask) ~= 'string' or #mask < 1 or #mask > 3 then return nil end
+    local out = { tank = false, healer = false, dps = false }
+    local seen = {}
+    for i = 1, #mask do
+        local ch = mask:sub(i, i)
+        if seen[ch] then return nil end
+        seen[ch] = true
+        if ch == 'T' then out.tank = true
+        elseif ch == 'H' then out.healer = true
+        elseif ch == 'D' then out.dps = true
+        else return nil end
+    end
+    if not (out.tank or out.healer or out.dps) then return nil end
+    return out
+end
+
+local function normalizeLfgDungeons(dungeons)
+    if type(dungeons) ~= 'table' then return nil end
+    local catalog = OldKraken and OldKraken.ActivityCatalog
+    local allowed
+    if catalog and type(catalog.dungeon) == 'table' then
+        allowed = {}
+        for _, entry in ipairs(catalog.dungeon) do
+            if type(entry) == 'table' and type(entry.value) == 'string' then
+                allowed[entry.value] = true
+            end
+        end
+    end
+    local out, seen = {}, {}
+    for _, id in ipairs(dungeons) do
+        if type(id) == 'string' and #id <= 32 and validID(id) and (not allowed or allowed[id]) and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = id
+            if #out >= MAX_LFG_DUNGEONS then break end
+        end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+
+local function countMap(t)
+    local n = 0
+    for _ in pairs(t or {}) do n = n + 1 end
+    return n
+end
+
+function Finder:EncodeLfg(card)
+    return pack({
+        card.owner,
+        string.format('%.0f', card.rev or 1),
+        tostring(card.level or 1),
+        card.classFile or '',
+        encodeLfgRoleMask(card.roles),
+        table.concat(card.dungeons or {}, ','),
+    })
+end
+
+function Finder:PublishLfg(dungeons, rolesInput, level, classFile)
+    if not self.identity then return false, 'init' end
+    local normDungeons = normalizeLfgDungeons(dungeons)
+    if not normDungeons then return false, 'dungeons' end
+    local normRoles = {
+        tank = type(rolesInput) == 'table' and rolesInput.tank == true or false,
+        healer = type(rolesInput) == 'table' and rolesInput.healer == true or false,
+        dps = type(rolesInput) == 'table' and rolesInput.dps == true or false,
+    }
+    if not (normRoles.tank or normRoles.healer or normRoles.dps) then return false, 'roles' end
+    for _, rKey in ipairs({'tank', 'healer', 'dps'}) do
+        if normRoles[rKey] and not self:CanPerformRole(self.identity, rKey) then
+            return false, 'class_role'
+        end
+    end
+    local lv = tonumber(level)
+    if not lv and type(UnitLevel) == 'function' then lv = tonumber(UnitLevel('player')) end
+    lv = math.floor(lv or 60)
+    if lv < 1 or lv > 255 then lv = 60 end
+    local cf = type(classFile) == 'string' and classFile or ''
+    if cf == '' and type(UnitClass) == 'function' then
+        local _, rawClass = UnitClass('player')
+        if type(rawClass) == 'string' then cf = rawClass end
+    end
+    if cf ~= '' and (not cf:match('^[A-Z]+$') or #cf > 16) then cf = '' end
+    self.lfgCards = self.lfgCards or {}
+    self.lfgTombstones = self.lfgTombstones or {}
+    local existing = self.lfgCards[self.identity]
+    local tomb = self.lfgTombstones[self.identity]
+    if not existing and countMap(self.lfgCards) >= MAX_LFG_CARDS then return false, 'capacity' end
+    local rev = math.max(existing and existing.rev or 0, tomb and tomb.rev or 0) + 1
+    if rev > MAX_GROUP_REVISION then return false, 'revision' end
+    local card = {
+        owner = self.identity,
+        level = lv,
+        classFile = cf,
+        roles = normRoles,
+        dungeons = normDungeons,
+        rev = rev,
+        seenAt = GetTime(),
+        updatedAt = GetServerTime(),
+    }
+    local payload = self:EncodeLfg(card)
+    if #payload > 2560 then return false, 'payload' end
+    if not self.send('LFGPUB', payload) then return false, 'queue' end
+    self.lfgCancelPending = nil
+    self.lfgCards[self.identity] = card
+    persist(self)
+    return true, card
+end
+
+function Finder:SendLfgCancel(rev)
+    if not self.identity or type(rev) ~= 'number' or rev % 1 ~= 0 or rev < 1 or rev > MAX_GROUP_REVISION then
+        self.lfgCancelPending = nil
+        return false
+    end
+    if self.send('LFGCAN', pack({ self.identity, string.format('%.0f', rev) })) then
+        self.lfgCancelPending = nil
+        return true
+    end
+    self.lfgCancelPending = rev
+    return false
+end
+
+function Finder:CancelLfg(reason)
+    if not self.identity or not self.lfgCards then return false end
+    local card = self.lfgCards[self.identity]
+    if not card then return false end
+    self.lfgTombstones = self.lfgTombstones or {}
+    local tomb = self.lfgTombstones[self.identity]
+    local rev = math.max(card.rev or 0, tomb and tomb.rev or 0) + 1
+    self.lfgTombstones[self.identity] = { rev = rev, at = GetServerTime() }
+    self.lfgCards[self.identity] = nil
+    if self.lfgSyncPending then self.lfgSyncPending[self.identity] = nil end
+    if reason ~= 'offline' then
+        self:SendLfgCancel(rev)
+    else
+        self.lfgCancelPending = nil
+    end
+    persist(self)
+    return true
+end
+
+function Finder:ReceiveLfg(sender, payload)
+    local fields = unpackFields(payload, 6)
+    if not fields or #fields ~= 6 then return false end
+    local owner, revStr, lvStr, classFile, roleMask, dungeonsCSV = fields[1], fields[2], fields[3], fields[4], fields[5], fields[6]
+    if not validText(owner, 1, 128) or sender ~= owner then return false end
+    local rev = tonumber(revStr)
+    local lv = tonumber(lvStr)
+    if not rev or rev % 1 ~= 0 or rev < 1 or rev > MAX_GROUP_REVISION then return false end
+    if not lv or lv % 1 ~= 0 or lv < 1 or lv > 255 then return false end
+    if type(classFile) ~= 'string' or (classFile ~= '' and (not classFile:match('^[A-Z]+$') or #classFile > 16)) then return false end
+    local parsedRoles = decodeLfgRoleMask(roleMask)
+    if not parsedRoles then return false end
+    if type(dungeonsCSV) ~= 'string' or dungeonsCSV == '' or #dungeonsCSV > 1500 then return false end
+    local rawDungeons = {}
+    for token in dungeonsCSV:gmatch('[^,]+') do
+        rawDungeons[#rawDungeons + 1] = token
+    end
+    local normDungeons = normalizeLfgDungeons(rawDungeons)
+    if not normDungeons then return false end
+    self.lfgCards = self.lfgCards or {}
+    self.lfgTombstones = self.lfgTombstones or {}
+    local tomb = self.lfgTombstones[owner]
+    if tomb and rev <= (tomb.rev or 0) then return false end
+    local existing = self.lfgCards[owner]
+    if existing and rev <= (existing.rev or 0) then return false end
+    if not existing and countMap(self.lfgCards) >= MAX_LFG_CARDS then return false end
+    self.lfgCards[owner] = {
+        owner = owner,
+        level = lv,
+        classFile = classFile,
+        roles = parsedRoles,
+        dungeons = normDungeons,
+        rev = rev,
+        seenAt = GetTime(),
+        updatedAt = GetServerTime(),
+    }
+    return true
+end
+
+function Finder:ReceiveLfgCancel(sender, payload)
+    local fields = unpackFields(payload, 2)
+    if not fields or #fields ~= 2 then return false end
+    local owner, revStr = fields[1], fields[2]
+    if not validText(owner, 1, 128) or sender ~= owner then return false end
+    local rev = tonumber(revStr)
+    if not rev or rev % 1 ~= 0 or rev < 1 or rev > MAX_GROUP_REVISION then return false end
+    self.lfgCards = self.lfgCards or {}
+    self.lfgTombstones = self.lfgTombstones or {}
+    local tomb = self.lfgTombstones[owner]
+    if tomb and rev <= (tomb.rev or 0) then return false end
+    self.lfgTombstones[owner] = { rev = rev, at = GetServerTime() }
+    local existing = self.lfgCards[owner]
+    if existing and rev < (existing.rev or 0) then return false end
+    local removed = existing ~= nil
+    self.lfgCards[owner] = nil
+    if owner == self.identity then
+        if self.lfgCancelPending and rev >= self.lfgCancelPending then
+            self.lfgCancelPending = nil
+        end
+        persist(self)
+    end
+    return removed
+end
+
+function Finder:DeleteOfflineLfg(owner)
+    if not owner or owner == self.identity or not self.lfgCards or not self.lfgCards[owner] then return false end
+    self.lfgCards[owner] = nil
+    return true
 end
 
 Finder._pack, Finder._unpackFields = pack, unpackFields

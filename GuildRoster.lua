@@ -3053,8 +3053,8 @@ local function CreateRosterWindow(parent)
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
     OldKraken.UIStyle.Input(searchBox, {rounded = true})
-    searchBox:SetSize(204, 34)
-    searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 13, -59)
+    searchBox:SetSize(204, 32)
+    searchBox:SetPoint("TOPLEFT", frame, "TOPLEFT", 13, -60)
     searchBox:SetAutoFocus(false)
     searchBox:SetTextInsets(10, 26, 0, 0)
     searchBox:SetText(settings.search or "")
@@ -3115,7 +3115,7 @@ local function CreateRosterWindow(parent)
 
     local statusDropdown = CreateFrame("Frame", "OldKrakenRosterStatusDropdown", frame, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(statusDropdown, {rounded = true})
-    statusDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 227 - 16, -57)
+    statusDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 227 - 16, -58)
     UIDropDownMenu_SetWidth(statusDropdown, 128)
     UIDropDownMenu_JustifyText(statusDropdown, "LEFT")
     UIDropDownMenu_Initialize(statusDropdown, function(_, level)
@@ -3132,7 +3132,7 @@ local function CreateRosterWindow(parent)
 
     local classDropdown = CreateFrame("Frame", "OldKrakenClassDropdown", frame, "UIDropDownMenuTemplate")
     OldKraken.UIStyle.Dropdown(classDropdown, {rounded = true})
-    classDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 395 - 16, -57)
+    classDropdown:SetPoint("TOPLEFT", frame, "TOPLEFT", 395 - 16, -58)
     UIDropDownMenu_SetWidth(classDropdown, 124)
     UIDropDownMenu_JustifyText(classDropdown, "LEFT")
     UIDropDownMenu_Initialize(classDropdown, function(_, level)
@@ -3163,7 +3163,7 @@ local function CreateRosterWindow(parent)
 
     local filter = CreateFrame('Frame', 'OldKrakenRosterAddonFilter', frame, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(filter, {rounded = true})
-    filter:SetPoint('TOPLEFT', frame, 'TOPLEFT', 559 - 16, -57)
+    filter:SetPoint('TOPLEFT', frame, 'TOPLEFT', 559 - 16, -58)
     UIDropDownMenu_SetWidth(filter, 134)
     UIDropDownMenu_JustifyText(filter, 'LEFT')
     UIDropDownMenu_Initialize(filter, function(_, level)
@@ -3190,8 +3190,8 @@ local function CreateRosterWindow(parent)
 
     local filtersButton = CreateFrame("Button", "OldKrakenRosterFiltersButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(filtersButton, nil, {rounded = true})
-    filtersButton:SetSize(72, 34)
-    filtersButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 733, -59)
+    filtersButton:SetSize(72, 32)
+    filtersButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 733, -60)
     filtersButton:SetText(T("Фільтри"))
     frame.filtersButton = filtersButton
 
@@ -3589,8 +3589,8 @@ local function CreateRosterWindow(parent)
 
     local resetButton = CreateFrame("Button", "OldKrakenRosterResetButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(resetButton, nil, {rounded = true})
-    resetButton:SetSize(74, 34)
-    resetButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 813, -59)
+    resetButton:SetSize(74, 32)
+    resetButton:SetPoint("TOPLEFT", frame, "TOPLEFT", 813, -60)
     resetButton:SetText(T("Скинути"))
     local muted = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText or {0.63, 0.67, 0.73}
     local resetLabel = resetButton:GetFontString()
@@ -3630,9 +3630,9 @@ local function CreateRosterWindow(parent)
     CreateColumnHeader(frame, T("РАНГ"), "rank", 225, 105)
     CreateColumnHeader(frame, T("РІВ."), "level", 340, 44)
     CreateColumnHeader(frame, T("КЛАС"), "class", 394, 80)
-    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 484, 180)
-    CreateColumnHeader(frame, T("ПРОФЕСІЇ"), nil, 674, 70)
-    frame.addonHeader = CreateColumnHeader(frame, T("АДДОН"), nil, 754, 130)
+    CreateColumnHeader(frame, T("ЛОКАЦІЯ"), "zone", 484, 168)
+    CreateColumnHeader(frame, T("ПРОФЕСІЇ"), nil, 662, 96)
+    frame.addonHeader = CreateColumnHeader(frame, T("АДДОН"), nil, 766, 118)
 
     local headerDivider = frame:CreateTexture(nil, "ARTWORK")
     headerDivider:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -155)
@@ -4398,8 +4398,8 @@ local function CreateRow(index, parent)
         { x = 225, width = 105 },
         { x = 340, width = 44 },
         { x = 394, width = 80 },
-        { x = 484, width = 180 },
-        { x = 674, width = 70 },
+        { x = 484, width = 168 },
+        { x = 662, width = 96 },
         { x = 766, width = 104 },
     }
 
@@ -4421,13 +4421,13 @@ local function CreateRow(index, parent)
     row.onlineDot:SetWidth(8)
     row.onlineDot:SetHeight(8)
     row.addonDot = row:CreateTexture(nil, 'OVERLAY')
-    row.addonDot:SetSize(8, 8); row.addonDot:SetPoint('LEFT', row, 'LEFT', 754, 0)
+    row.addonDot:SetSize(8, 8); row.addonDot:SetPoint('LEFT', row, 'LEFT', 766, 0)
     if OldKraken.UIStyle.PillBadge then
         row.versionBadge = OldKraken.UIStyle.PillBadge(row, '', 'neutral', {
             width = 90, height = 19, fontSize = 11, rounded = true,
             customColors = {success = {0.349, 0.902, 0.502, 1}}
         })
-        row.versionBadge:SetPoint('LEFT', row, 'LEFT', 754, 0)
+        row.versionBadge:SetPoint('LEFT', row, 'LEFT', 766, 0)
         row.versionBadge:Hide()
     end
     row.cellHovers = {}
@@ -4456,7 +4456,7 @@ local function CreateRow(index, parent)
     row.professions = {}
     for i=1,2 do
         local icon=CreateFrame('Button',nil,row)
-        icon:SetSize(20,20); icon:SetPoint('LEFT',row,'LEFT',674+(i-1)*24,0)
+        icon:SetSize(20,20); icon:SetPoint('LEFT',row,'LEFT',662+(i-1)*24,0)
         icon.texture=icon:CreateTexture(nil,'ARTWORK'); icon.texture:SetAllPoints(icon)
         icon:SetScript('OnClick',function(self)
             if self.memberName and self.professionID and OldKraken.WorkshopRecipes then
