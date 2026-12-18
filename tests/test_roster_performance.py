@@ -194,4 +194,10 @@ for name in ['StatusOnline','StatusOffline']:
     assert len(data)==18+16*16*4 and data[2]==2 and data[16]==32
     for workflow in ['package-alpha.yml','package-release.yml']:
         assert f'Media/{name}.tga' in (ROOT/'.github/workflows'/workflow).read_text()
-print('PASS: 500-member bounded row pool, scrolling, filters, menu identity, batched events, chunked native professions and packaged status textures')
+
+# Discord icon is referenced by the UI and must be present in both installable packages.
+discord_icon=ROOT/'Media'/'IconDiscord.tga'
+assert discord_icon.is_file(), 'Discord icon source asset must exist'
+for workflow in ['package-alpha.yml','package-release.yml']:
+    assert 'Media/IconDiscord.tga' in (ROOT/'.github/workflows'/workflow).read_text(), f'{workflow} must package the Discord icon'
+print('PASS: 500-member bounded row pool, scrolling, filters, menu identity, batched events, chunked native professions and packaged UI textures')
