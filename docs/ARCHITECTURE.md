@@ -199,10 +199,11 @@
 
 - `UIHub:RegisterPage(key, title, shortcut, create)` — реєстрація **на file scope**, порядок = порядок TOC.
 - Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
-- Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
-- Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
+- Головне вікно: `OldKrakenHubFrame` 1140×680, у `UISpecialFrames` (закривається по Esc).
+- Сторінки створюються **ліниво** (при першому показі). Бренд-марка 40×40, лінійка заголовка 900 px.
 
 - **Discord гільдії (§59):** кнопка в нижній частині сайдбара показується лише за наявності ввімкненої конфігурації з непорожнім URL; клік відкриває діалог копіювання. Панель налаштувань у Settings видима лише ГМу. Конфігурація синхронізується через `GCFG`/`GCFGQ` у `Communication.lua` і зберігається в `DB.settings.guildDiscord[realm\\001guild]`; редагування та приймання конфігурації обмежені ГМом.
+- **Святкове оформлення:** `Core.lua` визначає зимовий сезон (15.12–15.01), Геловін (18.10–02.11), українські державні свята (22–26.08, крім `enUS`) та православний Великдень (±3 дні). `DB.settings.festiveDecor` керує лише сезонними емблемами/декором: вимкнення повертає базову емблему й прибирає декор, але не ховає UIHub або кнопку мінімапи. Для прев'ю доступна `/okr holiday [winter|halloween|independence|easter|off|auto]`.
 
 ### Ростер (`GuildRoster.lua`)
 
@@ -210,6 +211,7 @@
 - **Сортування за локацією — регістронезалежне** (попри те, що каже `README.md`).
 - Addon-фільтр ростера **не персиститься**.
 - Кнопки «Оновити» в ростері **не існує** (розділ про ростер у `README.md` помиляється); оновлення — через `/okr refresh`.
+- **Статистика ростера:** підвкладка після основного списку; `Roster:GetStatistics(scope)` рахує локально завантажений `rosterData` для всього ростера або онлайн-учасників. Три картки показують класи, діапазони рівнів і ранги; рядки відкривають ростер із тимчасовим відповідним фільтром. Агрегація виконується при відкритті/оновленні статистики; окремого мережевого протоколу чи SavedVariables для неї немає. Повний скан не показує статусний напис; неповний — показує попередження та доступне оновлення.
 - Пулінг рядків: 500 членів → ≤ 21 рядок; події ростера коалесцуються; скан професій — чанки по 25.
 - Це ж файл-хост команд `/okr` (див. §11).
 
@@ -251,8 +253,8 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 2. `OldKraken.GroupFinderAPI:HandleCommand(command)` — лише `group api`.
 3. `OldKraken:HandlePerfCommand(command)` — `perf [on|off|reset|report]`.
 4. `OldKraken:HandleHolidayCommand(command)` — `holiday [winter|halloween|independence|easter|off|auto]`.
-4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `statics`|`static`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`; `group api` обробляється окремим read-only probe.
-5. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
+5. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `statics`|`static`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`; `group api` обробляється окремим read-only probe.
+6. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
 
 **Немає help-виводу.** Невідома команда тихо відкриває ростер. Якщо додаєш підкоманду — вписуй її **перед** фолбеком `else` і пам'ятай, що `Communication` перевіряється першим (не називай підкоманду `comm …`, якщо не хочеш перехоплення).
 
