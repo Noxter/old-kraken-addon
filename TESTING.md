@@ -40,7 +40,7 @@
 
 - У вікні РЛа перевірити переведення учасників між основним складом і резервом із коректним перерахунком зайнятих місць та потреб у ролях.
 - За заповненого основного складу перевірити прийняття нової заявки одразу до резерву.
-- На стабільному `0.5.17` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.18-alpha.1`) ці production-прапорці лишаються вимкненими.
+- На стабільному `0.5.18` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.19-alpha.1`) production enforcement/publisher лишаються у standby: `COMPATIBILITY_GATE_ENABLED = false`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`, `MIN_PROTOCOL_VERSION = nil`.
 - Автоматизована перевірка: `python3 tests/test_statics_reserve_and_compat.py`.
 
 ## Вікно «Що нового» (`0.5.15`)
