@@ -464,6 +464,15 @@ local function refreshFestiveHats()
                 if showHat and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
                     hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
                 end
+                if showHat and type(hat.ClearAllPoints) == 'function' and type(hat.SetPoint) == 'function' then
+                    hat:ClearAllPoints()
+                    local anchor = f.icon or f
+                    if holiday == 'halloween' then
+                        hat:SetPoint('CENTER', anchor, 'CENTER', 1, 9)
+                    else
+                        hat:SetPoint('CENTER', anchor, 'CENTER', 6, 8)
+                    end
+                end
                 if type(hat.SetShown) == 'function' then
                     hat:SetShown(showHat)
                 end
