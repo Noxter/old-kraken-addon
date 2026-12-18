@@ -14,5 +14,5 @@ assert "style.EmblemPath()" in HUB
 assert "local showHat = enabled == true and holiday == 'winter'" in MINIMAP
 assert "OldKraken:On('FESTIVE_DECOR_SETTING', refreshFestiveHats)" in MINIMAP
 assert "OldKraken:On('FESTIVE_DECOR_SETTING'" in HUB
-assert "Показувати сезонні емблеми та оформлення під час зимових, геловінських, великодніх і державних свят." in LOCALE
-assert "Show seasonal emblems and decorations during winter, Halloween, Easter, and Ukrainian national holidays." in LOCALE
+assert "Показувати сезонні емблеми та оформлення взимку, на Геловін, Великдень і до Дня Незалежності України." in LOCALE
+assert "Show seasonal emblems and decorations for winter, Halloween, Easter, and Ukrainian Independence Day." in LOCALE
