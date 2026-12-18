@@ -2949,16 +2949,15 @@ local function renderStatsPanel()
 
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
     local muted = colors.mutedText or {0.63, 0.67, 0.73}
-    local green = {0.41, 0.86, 0.55}
     local amber = {0.96, 0.72, 0.28}
 
     if statsPanel.scanIndicator then
         if stats.scanComplete then
-            statsPanel.scanIndicator:SetText(string.format(T('Скан: повний (%d/%d)'), stats.loaded, stats.scanTotal))
-            statsPanel.scanIndicator:SetTextColor(green[1], green[2], green[3])
+            statsPanel.scanIndicator:Hide()
         else
             statsPanel.scanIndicator:SetText(string.format(T('Скан: неповний (%d/%d)'), stats.loaded, stats.scanTotal))
             statsPanel.scanIndicator:SetTextColor(amber[1], amber[2], amber[3])
+            statsPanel.scanIndicator:Show()
         end
     end
 
@@ -3142,15 +3141,6 @@ local function createStatsPanel(hostFrame)
     scanIndicator:SetJustifyH('RIGHT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(scanIndicator, 12, true) end
     p.scanIndicator = scanIndicator
-
-    local liveCaption = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    liveCaption:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -14, -28)
-    liveCaption:SetJustifyH('RIGHT')
-    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(liveCaption, 11, false) end
-    local muted = colors.mutedText or {0.63, 0.67, 0.73}
-    liveCaption:SetTextColor(muted[1], muted[2], muted[3])
-    liveCaption:SetText(T('Live-агрегація · 0 мережевого трафіку'))
-    p.liveCaption = liveCaption
 
     local warningBanner = createStatsPanelFrame(p, 'buttonEdge')
     warningBanner:SetPoint('TOPLEFT', p, 'TOPLEFT', 0, -58)
