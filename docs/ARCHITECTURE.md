@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **56 типів.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **61 тип.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.15` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.15'`; UI Gate блокує сторінки `UIHub` для клієнтів, що локально застосовують цю політику. Окремий статичний ingress guard працює з ефективним порогом `0.5.15` через `USE_GLOBAL_GATE_FLOOR = true`. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.17` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`; статичний ingress guard використовує глобальний Gate floor `0.5.16` через `USE_GLOBAL_GATE_FLOOR = true`. У `alpha` (`0.5.18-alpha.1`) production enforcement і publisher вимкнені; пасивний `GATE_RECEIVER_ENABLED` сам по собі не блокує клієнтів. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
 
 ### Ідентичність — найризикованіше місце
 
@@ -201,6 +201,8 @@
 - Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
 - Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
 - Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
+
+- **Discord гільдії (§59):** кнопка в нижній частині сайдбара показується лише за наявності ввімкненої конфігурації з непорожнім URL; клік відкриває діалог копіювання. Панель налаштувань у Settings видима лише ГМу. Конфігурація синхронізується через `GCFG`/`GCFGQ` у `Communication.lua` і зберігається в `DB.settings.guildDiscord[realm\\001guild]`; редагування та приймання конфігурації обмежені ГМом.
 
 ### Ростер (`GuildRoster.lua`)
 
