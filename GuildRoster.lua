@@ -1667,6 +1667,8 @@ local function renderMassRankPanel(scrollOnly)
                 row.nameText:SetTextColor(0.93, 0.94, 0.96)
             end
             row.nameText:SetText(m.name or '—')
+            local memberLevel = tonumber(m.level)
+            row.levelText:SetText(memberLevel and memberLevel > 0 and tostring(math.floor(memberLevel)) or '—')
             row.curRankText:SetText(m.rank or (isValidRankIndex(m.rankIndex) and formatRankName(names, m.rankIndex) or '—'))
 
             if isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
@@ -2134,10 +2136,11 @@ local function createMassRankPanel(hostFrame)
         fs:SetText(txt)
     end
     hdr(T("ІМ'Я · М/Т"), 42, 200)
-    hdr(T('ПОТОЧНИЙ'), 250, 110)
-    hdr(T("ПРЕВ'Ю"), 370, 170)
-    hdr(T('КРОКИ'), 550, 50)
-    hdr(T('СТАТУС'), 615, 260)
+    hdr(T('РІВ.'), 250, 36)
+    hdr(T('ПОТОЧНИЙ'), 294, 106)
+    hdr(T("ПРЕВ'Ю"), 408, 166)
+    hdr(T('КРОКИ'), 582, 42)
+    hdr(T('СТАТУС'), 636, 233)
 
     local div = p:CreateTexture(nil, 'ARTWORK')
     div:SetPoint('TOPLEFT', p, 'TOPLEFT', 1, -118)
@@ -2217,10 +2220,12 @@ local function createMassRankPanel(hostFrame)
             return fs
         end
         row.nameText = colFS(60, 182)
-        row.curRankText = colFS(249, 110)
-        row.previewText = colFS(369, 170)
-        row.stepsText = colFS(549, 50, 'CENTER')
-        row.statusText = colFS(614, 255)
+        row.levelText = colFS(250, 36)
+        row.levelText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+        row.curRankText = colFS(294, 106)
+        row.previewText = colFS(408, 166)
+        row.stepsText = colFS(582, 42, 'CENTER')
+        row.statusText = colFS(636, 233)
         row:Hide()
         p.rows[i] = row
     end
