@@ -1454,7 +1454,7 @@ local function renderAuthor()
                 local attText = T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')
                 local appIlvl = tonumber(app.ilvl) and math.floor(app.ilvl) or nil
                 if appIlvl and appIlvl > 0 then
-                    attText = attText .. string.format(' · ilvl %d', appIlvl)
+                    attText = attText .. string.format(' · ilvl: %d', appIlvl)
                 end
                 info:SetText(attText)
 
@@ -2840,9 +2840,13 @@ local function renderFreeAgents()
 
         local nameLbl = makeLabel(card, 14, true, c.text)
         nameLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
-        nameLbl:SetWidth(hasIlvl and 168 or 226)
+        nameLbl:SetWidth(226)
         nameLbl:SetJustifyH('LEFT')
-        nameLbl:SetText(coloredName(fa.name, fa.classFile))
+        local nameText = coloredName(fa.name, fa.classFile)
+        if hasIlvl then
+            nameText = nameText .. string.format(' |cff9aa5b4· ilvl: %d|r', ilvlVal)
+        end
+        nameLbl:SetText(nameText)
 
         local styleColor = STYLE_COLORS[fa.style] or c.brandGold
         local styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
@@ -2856,21 +2860,11 @@ local function renderFreeAgents()
         local armoryBtn = makeButton(card, nil, { rounded = true })
         armoryBtn:SetSize(58, 22)
         armoryBtn:SetPoint('RIGHT', styleBadgeFrame, 'LEFT', -6, 0)
-        tintBorder(armoryBtn, c.mutedText, 0.25)
+        tintBorder(armoryBtn, c.selEdge or c.text, 0.55)
         armoryBtn:SetText(T('Armory'))
         armoryBtn:SetScript('OnClick', function()
             showArmoryDialog(fa.name)
         end)
-
-        if hasIlvl then
-            local ilvlBadge = UIStyle.PanelFrame(card, 'panelEdge')
-            ilvlBadge:SetSize(52, 22)
-            ilvlBadge:SetPoint('RIGHT', armoryBtn, 'LEFT', -6, 0)
-            tintBorder(ilvlBadge, c.brandGold, 0.35)
-            local ilvlLbl = makeLabel(ilvlBadge, 11, true, c.brandGold)
-            ilvlLbl:SetPoint('CENTER')
-            ilvlLbl:SetText(string.format('ilvl %d', ilvlVal))
-        end
 
         local roleX = 12
         for _, rKey in ipairs(fa.roles or {}) do
