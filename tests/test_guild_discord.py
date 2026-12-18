@@ -194,20 +194,26 @@ local discordChanges = 0
 OldKraken:On('GUILD_DISCORD_CHANGED', function() discordChanges = discordChanges + 1 end)
 
 _G_advanceTime(5)
-comm.handlers.GCFG('Outsider', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/fake')
+comm.handlers.GCFG('Outsider', 'id-1', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/fake')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
-comm.handlers.GCFG('OfficerBob', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/officer')
+comm.handlers.GCFG('OfficerBob', 'id-2', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/officer')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
-comm.handlers.GCFG('CustomOfficer', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/custom')
+comm.handlers.GCFG('CustomOfficer', 'id-3', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/custom')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/kraken')
 
-comm.handlers.GCFG('Noxter', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/official')
+comm.handlers.GCFG('Noxter', 'id-4', '1\\031' .. tostring(GetServerTime() + 100) .. '\\031https://discord.gg/official')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/official')
 assert(discordChanges >= 1)
 
 -- Stale update is ignored
-comm.handlers.GCFG('Noxter', '0\\031' .. tostring(GetServerTime() + 50) .. '\\031https://discord.gg/stale')
+comm.handlers.GCFG('Noxter', 'id-5', '0\\031' .. tostring(GetServerTime() + 50) .. '\\031https://discord.gg/stale')
 assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/official')
+
+-- End-to-end GF2^GCFG frame via OnAddonMessage (regression for 3-arg handler signature)
+local rawFramePayload = '1\\031' .. tostring(GetServerTime() + 200) .. '\\031https://discord.gg/viaframe'
+local hex = (rawFramePayload:gsub('.', function(ch) return string.format('%02X', string.byte(ch)) end))
+comm:OnAddonMessage(comm.PREFIX, 'GF2^GCFG^999-1-1^1^1^' .. hex, 'GUILD', 'Noxter')
+assert(comm:GetGuildDiscordConfig().url == 'https://discord.gg/viaframe')
 
 -- 6. GCFGQ reply only by GM
 local beforeQueue = #comm.queue
