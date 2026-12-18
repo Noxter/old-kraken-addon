@@ -1,9 +1,35 @@
 # Перевірка Old Kraken — актуальна alpha та історичні регресійні сценарії
 
-Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71427)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Стабільний реліз `main` має версію `0.5.17` (`SavedVariables` `v7`), гілка `alpha` — `0.5.17-alpha.1` зі схемою `SavedVariables` `v7` (`roster.observations`). Розділи з позначкою `0.5.12`–`0.5.14` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
+Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71427)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Стабільний реліз `main` має версію `0.5.18` (`SavedVariables` `v7`), гілка `alpha` — `0.5.18-alpha.1` зі схемою `SavedVariables` `v7` (`roster.observations`). Розділи з позначкою `0.5.12`–`0.5.14` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
 
-Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версії `0.5.17` та `0.5.17-alpha.1` використовують схему SavedVariables `v7`. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версії `0.5.18` та `0.5.18-alpha.1` використовують схему SavedVariables `v7`. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
 
+## Реліз 0.5.18 (раніше 0.5.18-alpha.1) — функції §57–59
+
+Наведені нижче ручні пункти є сценаріями перевірки, а не твердженням, що Live QA вже виконано. Результати автоматизованих тестів, однокористувацької UI-перевірки та двоклієнтної мережевої перевірки фіксуються окремо.
+
+### §57 — Guild LFG Board
+
+- Автоматизована перевірка: `python3 tests/test_lfg_board.py`.
+- Перевірити публікацію, редагування й ручне скасування анкети; кілька підземель і кілька ролей; фільтрацію за підземеллям/роллю.
+- Перевірити, що вступ до будь-якої party/raid знімає власну анкету один раз і показує локальне повідомлення; вихід із групи не відновлює її.
+- Перевірити Offline видалення без повідомлення та без автоматичного відновлення після повернення Online; `/reload` не повинен трактуватися як Offline.
+- Перевірити невизначений стан party/guild roster: він не є підставою видаляти анкету. Для мережевої перевірки використовувати два клієнти однієї гільдії; однокористувацький UI-тест не підтверджує доставку.
+
+### §58 — Item Level у Free Agent та заявках на статик
+
+- Автоматизована перевірка: `python3 tests/test_guild_statics.py` (сценарії `STFAILVL` і `STAPPILVL`).
+- Перевірити, що береться equipped ilvl, а overall використовується лише як fallback; відсутнє/некоректне значення не створює sidecar.
+- Переконатися, що базові `STFA`/`STFARELAY` (13 полів) і `STAPP` (9 полів) залишаються валідними без sidecar.
+- Перевірити кореляцію sidecar з точною парою профіль/власник/ревізія або заявка/статик/заявник; orphan, застарілий, підроблений чи некоректний sidecar не повинен створювати або змінювати запис.
+- Перевірити, що `STAPPILVL` передається лише приватним `WHISPER`, а його втрата не змінює базовий статус доставки заявки. Автоматизована сумісність із 0.5.17 не замінює перевірку реальної доставки між клієнтами.
+
+### §59 — Discord гільдії
+
+- Автоматизована перевірка: `python3 tests/test_guild_discord.py`.
+- Перевірити, що панель налаштувань доступна лише ГМу; офіцер і звичайний учасник не можуть зберігати конфігурацію або надсилати авторитетний `GCFG`.
+- Перевірити валідацію URL (`discord.gg`, `discord.com`, `discordapp.com`), порожнє посилання, вимкнений стан та появу/зникнення кнопки в сайдбарі.
+- На двох клієнтах перевірити `GCFGQ` → відповідь ГМа `GCFG`, синхронізацію між клієнтами тієї самої гільдії та відхилення застарілого timestamp.
 ## Зміна рангів учасників (`0.5.15`)
 
 - Перевірити у профілі учасника кнопку «Змінити ранг»: доступна лише за наявності прав на підвищення/пониження (`CanPromote`/`CanDemote`) та коректної ієрархії рангів; для себе та GM (ранг 0) недоступна.
@@ -14,7 +40,7 @@
 
 - У вікні РЛа перевірити переведення учасників між основним складом і резервом із коректним перерахунком зайнятих місць та потреб у ролях.
 - За заповненого основного складу перевірити прийняття нової заявки одразу до резерву.
-- На стабільному `0.5.16` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.17-alpha.1`) ці production-прапорці лишаються вимкненими.
+- На стабільному `0.5.17` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.18-alpha.1`) ці production-прапорці лишаються вимкненими.
 - Автоматизована перевірка: `python3 tests/test_statics_reserve_and_compat.py`.
 
 ## Вікно «Що нового» (`0.5.15`)
@@ -212,14 +238,14 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 95 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 98 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
 
 | Область | Що перевіряється автоматично |
 |---|---|
 | Communication | Формат і розбиття повідомлень, порядок/повтори фрагментів, тайм-аут, переповнення черги, помилки обробника |
 | Database | Міграція схеми та збереження сумісних даних |
 | Group Finder model/integration | Створення й закриття груп, ролі та місця, заявки/відповіді, sender-authority, застарілі стани, повні імена персонажів, зміна гільдії, повтор заявки після рестарту та очищення запису заявки зі збереженим version fence |
-| Group Finder UI/API | Основні UI-сценарії, живе оновлення складу в банері, блокування зайнятих слотів і read-only діагностика нативного LFG API |
+| Group Finder UI/API | Основні UI-сценарії, живе оновлення складу в банері, блокування зайнятих слотів, життєвий цикл дошки LFG (`test_lfg_board.py` на Lua 5.1 `lupa.lua51.LuaRuntime`) і read-only діагностика нативного LFG API |
 | Guild roster | Рендеринг ростера й доступні дії запрошення |
 | Guild Events | Відображення календаря, сторінки, деталі, підтвердження видалення, ізоляція прямого/ретрансльованого стану, блокування дій і сповіщень із relay |
 | UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі та ізоляція `DropDownList1`/`DropDownList2` |

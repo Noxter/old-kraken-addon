@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STRESP`, `STFAINV`, `STFAINVR`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STRESP`/`STFAINV`/`STFAINVR` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STAPPILVL`, `STRESP`, `STFAINV`, `STFAINVR`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STAPPILVL`/`STRESP`/`STFAINV`/`STFAINVR` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **54 типи.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **61 тип.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -68,7 +68,7 @@
 
 Порядок полів за модулями (payload — вивід `_pack`, якщо не вказано інше):
 
-- **Group Finder** (`GroupFinderIntegration`): `ANNOUNCE`/`UPDATE`/`SYNC`/`CANCEL`/`BUMP` → `EncodeGroup`; `JOIN` → `applicationFields`; `RESPONSE` → `{owner,id,applicant,decision,version}`; `QUERY` → `""`.
+- **Group Finder** (`GroupFinderIntegration`): `ANNOUNCE`/`UPDATE`/`SYNC`/`CANCEL`/`BUMP` → `EncodeGroup`; `JOIN` → `applicationFields`; `RESPONSE` → `{owner,id,applicant,decision,version}`; `QUERY` → `""`; `LFGPUB`/`LFGSYNC` → `{owner,rev,level,classFile,roleMask,dungeonsCSV}`; `LFGCAN` → `{owner,rev}`.
 - **Guild Events**: `CEVENT`/`CVNEW`/`CVCANCEL`/`CVSTATE` → `encode(e)` = `{id,owner,rev,when,kind,size,cancelled,title,description,n,(name,role)×n,activity,statusCodes}` (maxFields 212); `CEVRSVP` → `{owner,id,role,version[,roleCode]}`; `CEVAST` → `{eventID,assistantRev,count,name1..nameK}` (maxFields 13, ≤10 асистентів); `CEVACT` → `{owner,eventID,requestID,'desc',description}` або `{owner,eventID,requestID,'decide',targetName,status}` (maxFields 6, ≤600 B); `CEVQUERY` → `""`.
 - **Workshop (професії)**: `WKPROF` → `{timestamp,n,(id,rank,maximum)×n}` (maxFields 38); `WKRELAY` → `{owner,professionPayload}`; `WKQUERY` → `""`.
 - **Workshop (рецепти)**: `WRQUERY` → `{token,query}`; `WRBATCH` → `{sender,token,rows…}` (maxFields 98); `WRRESULT` → 8 полів; `WRLEARN`/`WRFORGET` → 6 полів.
@@ -76,7 +76,7 @@
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
 
 - **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
-- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER`, `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан; `STFA`/`STFARELAY`/`STFAINV`/`STFAINVR` — анкети вільних агентів, їхня ретрансляція (із відновленням власної анкети для групи альтів автора) та приватні `WHISPER`-only запрошення й відповіді. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
+- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER` (з необов'язковим sidecar `STAPPILVL`), `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан; `STFA`/`STFARELAY`/`STFAINV`/`STFAINVR` — анкети вільних агентів (з необов'язковим sidecar `STFAILVL`), їхня ретрансляція (із відновленням власної анкети для групи альтів автора) та приватні `WHISPER`-only запрошення й відповіді. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
 
 ### Кодек
 
@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.15` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.15'`; UI Gate блокує сторінки `UIHub` для клієнтів, що локально застосовують цю політику. Окремий статичний ingress guard працює з ефективним порогом `0.5.15` через `USE_GLOBAL_GATE_FLOOR = true`. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.17` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`; статичний ingress guard використовує глобальний Gate floor `0.5.16` через `USE_GLOBAL_GATE_FLOOR = true`. У `alpha` (`0.5.18-alpha.1`) production enforcement і publisher вимкнені; пасивний `GATE_RECEIVER_ENABLED` сам по собі не блокує клієнтів. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
 
 ### Ідентичність — найризикованіше місце
 
@@ -127,6 +127,7 @@
 - LFG-probe **read-only**: `C_LFGList`/`C_LFGInfo` лише читаються, `Search`/`CreateListing`/`UpdateListing` не викликаються.
 - Періодичний `QUERY` (синк) + `RequestSync()`; `ClearProtocolState()` викликається при деактивації інтеграції.
 - Автоматичне закриття при вході в підземелля: `GroupFinderIntegration.lua` на `PLAYER_ENTERING_WORLD`/`ZONE_CHANGED_NEW_AREA` перевіряє `IsInInstance()` (`inInstance == true and instanceType == 'party'`), одноразово закриває відкриті оголошення автора через `Finder:Cancel()` (зі збереженням 60-хв `IDLE_GROUP_TTL`, без повторного відкриття при зміні складу та з можливістю ручного `Finder:Reopen()`).
+- **Дошка LFG («Шукають групу», §57):** `PublishLfg` (`LFGPUB`), `CancelLfg` (`LFGCAN`), `OnQuery`/`SyncStep` (`LFGSYNC` лише для власної активної анкети), `MAX_LFG_CARDS = 100`, `LFG_TTL = 3600`. `ReceiveLfg`/`ReceiveLfgCancel` авторитетні лише від власника (`sender == owner`) із монотонним `rev` і `lfgTombstones` для захисту від повторного відтворення. На початковому вході (`PLAYER_ENTERING_WORLD` з `isInitialLogin == true and not isReloadingUi`) збережена анкета очищується локально через tombstone і ставить `LFGCAN` у чергу; якщо постановка `LFGCAN` у чергу (`SendProtocol`) не вдалася під час `CancelLfg` або початкового очищення, `lfgCancelPending` зберігає ревізію в пам'яті та в `SavedVariables` (`storage.lfgCancelPending`) для відновлення після перезапуску й повторної спроби в `SyncStep()` до моменту постановки в чергу, після чого durable pending очищається (успіх `SendProtocol` означає постановку в чергу, а не гарантію доставки).
 
 
 ### Group Finder — каталог активностей і рівневі сповіщення
@@ -200,6 +201,8 @@
 - Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
 - Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
 - Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
+
+- **Discord гільдії (§59):** кнопка в нижній частині сайдбара показується лише за наявності ввімкненої конфігурації з непорожнім URL; клік відкриває діалог копіювання. Панель налаштувань у Settings видима лише ГМу. Конфігурація синхронізується через `GCFG`/`GCFGQ` у `Communication.lua` і зберігається в `DB.settings.guildDiscord[realm\\001guild]`; редагування та приймання конфігурації обмежені ГМом.
 
 ### Ростер (`GuildRoster.lua`)
 
@@ -286,6 +289,16 @@ COMMUNICATION_SEND_FAILED       COMM_WHISPER_DROPPED          INITIALIZED
 
 Клієнт може відповісти на `STQ` кешованим безпосереднім знімком через `STRELAY`: отримувач позначає таку копію неперевіреною, не ретранслює її та не дозволяє їй перезаписати дані, отримані від автора. Прямий знімок автора має пріоритет незалежно від ревізії копії; локальний tombstone захищає від застарілої копії. Доставлення заявки лишається приватним через `STAPP`/`WHISPER`: якщо РЛ недоступний, клієнт зберігає заявку локально й повторює надсилання з того самого персонажа, коли обидва онлайн. Для передачі заявки, поки заявник офлайн, цей механізм не має спільного сховища.
 
+### Item Level у профілях і заявках (§58)
+
+- На клієнті власника персонажа `GetAverageItemLevel()` читається під час публікації/оновлення Free Agent або подання заявки. Перевага надається другому поверненню API (equipped); перше (overall) використовується як fallback, якщо equipped невалідний. Значення нормалізується до додатного цілого; фонових сканувань немає.
+- Базові формати сумісності не змінювалися: `STFA`/`STFARELAY` — 13 полів, `STAPP` — 9 полів. Item Level передається окремо необов'язковими sidecar-повідомленнями:
+  - `STFAILVL` — guild broadcast, payload із 4 полів (`name, owner, rev, ilvl`). Приймач вимагає актуальний профіль із тією самою парою name/owner та revision, перевіряє належність відправника й tombstone; для relayed-профілю діє окрема перевірка relay-відправника.
+  - `STAPPILVL` — адресний `WHISPER` до РЛ, payload із 4 полів (`appId, staticId, applicant, ilvl`). Приймач застосовує значення лише до відповідної pending-заявки від того самого відправника.
+- `STAPPILVL` — `WHISPER`-only та має пріоритет 0; `STFAILVL` іде звичайним guild-маршрутом із пріоритетом 1. Sidecar не змінює базовий статус/ідентифікатор доставки заявки.
+- UI: у картці Free Agent ilvl додається приглушеним inline-текстом після імені; у вхідній заявці — до рядка відвідуваності зі світлим кольоровим виділенням. Окремого ilvl-бейджа немає. Кнопка Armory має виразніший контур.
+
+
 Деталі користувацького сценарію та розділення перевірок на двоклієнтні й польові наведені в `TESTING.md`. Автоматизовані тести підтверджують модель/протокольні інваріанти в симуляції, але не підтверджують реальну доставку addon messages, поведінку UI в build 71427 або роботу з повним рейдовим складом.
 
 ---
@@ -299,7 +312,7 @@ cd ~/Projects/old-kraken-alpha
 for test in tests/test_*.py; do python "$test" || exit 1; done
 ```
 
-- **95 файлів** `tests/test_*.py` у поточній гілці `alpha`.
+- **98 файлів** `tests/test_*.py` у поточній гілці `alpha`.
 - Рантайм: `lupa==2.8`, `from lupa.lua51 import LuaRuntime` — **Lua 5.1**.
 - **Середовище Python:** рекомендований ізольований варіант — `.venv` з `lupa==2.8` (див. `TESTING.md`). Як альтернатива на поточній робочій машині `lupa 2.8` також встановлено в user-site `~/.local/lib/python3.14/site-packages/`; `lua`/`lua5.1`/`luac` у системі **немає**. Якщо агент запускає тести в ізольованій пісочниці без `.venv`, `~/.local` може бути недоступним (`ModuleNotFoundError: No module named 'lupa'`) — у такому разі цикл тестів треба запускати поза пісочницею (`BypassSandbox: true`).
 - **Переважно автономні скрипти:** більшість тестів — прості скрипти з Lua-`assert` усередині `lua.execute('''…''')` (успіх = `print('PASS: …')`); окремі файли (наприклад, `tests/test_phase2_specs.py`) використовують стандартний `unittest` без pytest/conftest.

@@ -20,7 +20,7 @@ local groupAlert
 local refreshAlertRoster
 local lastAlertSoundAt = -math.huge
 local ALERT_DURATION, ALERT_FADE_DURATION, ALERT_SOUND_INTERVAL = 9, 1, 60
-local tab = 'all'
+local tab = 'lfg'
 local offset = 0
 local requestOffset = 0
 local editingDescriptionKey
@@ -229,6 +229,13 @@ local function pruneOfflineApplications()
         local group = Finder.groups and Finder.groups[key]
         local openRemote = type(group) == 'table' and not group.closed and not group.hidden and group.owner ~= Finder.identity and isOwnerOffline(group.owner)
         if not openRemote and not (Finder.pending and Finder.pending[key]) then ownerOfflineSince[key] = nil end
+    end
+    for owner in pairs(Finder.lfgCards or {}) do
+        if owner ~= Finder.identity and isOwnerOffline(owner) then
+            if Finder.DeleteOfflineLfg and Finder:DeleteOfflineLfg(owner) then
+                changed = true
+            end
+        end
     end
     if nextDelay and not offlinePruneTimerPending and C_Timer and type(C_Timer.After) == 'function' then
         offlinePruneTimerPending = true
@@ -919,7 +926,7 @@ refresh=function()
     local selectedVisible = false
     for key, group in pairs(Finder.groups or {}) do
         local hiddenOffline = isGroupHiddenByOfflineOwner(key, group)
-        if not group.closed and not hiddenOffline then totalOpenGroups = totalOpenGroups + 1 end
+        if not group.closed and not hiddenOffline and #group.members < group.maxSize then totalOpenGroups = totalOpenGroups + 1 end
         local levelMatches = true
         if minLevel and maxLevel then
             levelMatches = group.maxLevel >= minLevel and group.minLevel <= maxLevel
@@ -954,13 +961,31 @@ refresh=function()
         -- offline; an unknown owner is not a reason to hide the application.
         if group and not isOwnerOffline(group.owner) then pendingApplications = pendingApplications + 1 end
     end
+    local totalLfg = 0
+    for owner, card in pairs(Finder.lfgCards or {}) do
+        if type(card) == 'table' and (owner == Finder.identity or not isOwnerOffline(owner)) then
+            totalLfg = totalLfg + 1
+        end
+    end
     if window.tabBar and window.tabBar.SetBadge then
+        window.tabBar:SetBadge('lfg', totalLfg)
+        window.tabBar:SetBadge('all', totalOpenGroups)
         window.tabBar:SetBadge('applications', pendingApplications)
         window.tabBar:SetActive(tab)
     end
-    local empty = #lines == 0 and tab ~= 'create'
+    local showGroupList = tab ~= 'create' and tab ~= 'lfg'
+    local empty = #lines == 0 and showGroupList
     local hasFilters = filterCategory ~= 'all' or filterRole ~= '' or filterFree or filterDungeon ~= ''
         or searchText ~= '' or minText ~= '' or maxText ~= ''
+    if window.resetFilterButton then
+        window.resetFilterButton:SetEnabled(hasFilters)
+        local resetLbl = window.resetFilterButton.GetFontString and window.resetFilterButton:GetFontString()
+        if resetLbl then
+            local colors = OldKraken.UIStyle.Colors or {}
+            local rc = hasFilters and (colors.brandGold or {0.88, 0.69, 0.32}) or (colors.mutedText or {0.63, 0.67, 0.73})
+            resetLbl:SetTextColor(rc[1], rc[2], rc[3])
+        end
+    end
     if tab == 'applications' then
         window.emptyList:SetText(T('Ви ще не подали жодної заявки.'))
     elseif tab == 'mine' then
@@ -979,10 +1004,10 @@ refresh=function()
             if item.key == tab then item.button:LockHighlight() else item.button:UnlockHighlight() end
         end
     end
-    window.listScroll:SetShown(tab ~= 'create')
+    window.listScroll:SetShown(showGroupList)
     local listScrollBar = _G.OldKrakenGroupListScrollScrollBar
-    if type(listScrollBar) == 'table' and listScrollBar.SetShown then listScrollBar:SetShown(tab ~= 'create' and #lines > 4) end
-    window.listSummary:SetShown(tab ~= 'create' and (#lines > 0 or tab == 'all'))
+    if type(listScrollBar) == 'table' and listScrollBar.SetShown then listScrollBar:SetShown(showGroupList and #lines > 4) end
+    window.listSummary:SetShown(showGroupList and (#lines > 0 or tab == 'all'))
     local n = #lines
     local mod100, mod10 = n % 100, n % 10
     local word
@@ -1002,13 +1027,13 @@ refresh=function()
     local clampedListScroll = math.max(0, math.min(rawListScroll, math.max(0, fullListHeight - listViewport)))
     if clampedListScroll ~= rawListScroll then window.listScroll:SetVerticalScroll(clampedListScroll) end
     local firstCardIndex = math.floor(clampedListScroll / CARD_STEP) + 1
-    local showingRequests = requestsWindow and requestsWindow:IsShown() and tab ~= 'create'
+    local showingRequests = requestsWindow and requestsWindow:IsShown() and showGroupList
     local g
-    if tab ~= 'create' and selected and type(Finder.groups) == 'table' then
+    if showGroupList and selected and type(Finder.groups) == 'table' then
         g = Finder.groups[selected]
         if type(g) ~= 'table' then g = nil end
     end
-    local detailShown = tab ~= 'create' and (g ~= nil or showingRequests)
+    local detailShown = showGroupList and (g ~= nil or showingRequests)
     local fullWidth = detailShown and 554 or 900
     local cardWidth = #lines > 4 and (fullWidth - 24) or fullWidth
     window.listScroll:SetWidth(cardWidth)
@@ -1124,15 +1149,15 @@ refresh=function()
             if window.deleteButtons[i] then window.deleteButtons[i]:Hide() end
         end
     end
-    if tab == 'create' and requestsWindow then requestsWindow:Hide() end
+    if not showGroupList and requestsWindow then requestsWindow:Hide() end
     window.detailPanel:SetShown(detailShown)
-    window.detailsScroll:SetShown(tab ~= 'create' and not showingRequests and g ~= nil)
+    window.detailsScroll:SetShown(showGroupList and not showingRequests and g ~= nil)
     local detailsScrollBar = _G.OldKrakenGroupDetailsScrollScrollBar
     if type(detailsScrollBar) == 'table' and detailsScrollBar.SetShown then
-        detailsScrollBar:SetShown(g ~= nil and type(g.members) == 'table' and #g.members > 3)
+        detailsScrollBar:SetShown(showGroupList and g ~= nil and type(g.members) == 'table' and #g.members > 3)
     end
-    local canManage = tab ~= 'create' and g and g.owner == Finder.identity and not g.closed
-    local canEditDescription = tab ~= 'create' and g and g.owner == Finder.identity and not g.hidden
+    local canManage = showGroupList and g and g.owner == Finder.identity and not g.closed
+    local canEditDescription = showGroupList and g and g.owner == Finder.identity and not g.hidden
     if not canEditDescription or selected ~= editingDescriptionKey then editingDescriptionKey = nil end
     local editing = canEditDescription and editingDescriptionKey == selected and not showingRequests
     local hasDescription = g ~= nil and (g.description or '') ~= ''
@@ -1190,7 +1215,7 @@ refresh=function()
     if g and not editing then
         local descVal = window.detailsKV and window.detailsKV[5] and window.detailsKV[5].val
         if not showDesc then
-            extraDesc = -26
+            extraDesc = -21
         elseif type(descVal) == 'table' and type(descVal.GetStringHeight) == 'function' then
             local descHeight = tonumber(descVal:GetStringHeight()) or 16
             if descHeight > 16 then extraDesc = descHeight - 16 end
@@ -1198,21 +1223,21 @@ refresh=function()
     end
     if window.detailsDivider then
         window.detailsDivider:ClearAllPoints()
-        window.detailsDivider:SetPoint('TOPLEFT', window.detailsContent, 'TOPLEFT', 0, editing and -194 or (-166 - extraDesc))
+        window.detailsDivider:SetPoint('TOPLEFT', window.detailsContent, 'TOPLEFT', 0, editing and -164 or (-136 - extraDesc))
     end
     if window.detailsRosterHeader then
         window.detailsRosterHeader:ClearAllPoints()
-        window.detailsRosterHeader:SetPoint('TOPLEFT', window.detailsContent, 'TOPLEFT', 0, editing and -208 or (-180 - extraDesc))
+        window.detailsRosterHeader:SetPoint('TOPLEFT', window.detailsContent, 'TOPLEFT', 0, editing and -178 or (-148 - extraDesc))
     end
     local members = g and g.members or {}
-    local top = g and (editing and 240 or (212 + extraDesc)) or (window.details:GetStringHeight() + 8)
+    local top = g and (editing and 208 or (174 + extraDesc)) or (window.details:GetStringHeight() + 8)
     local viewport=tonumber((window.detailsScroll:GetHeight())) or 210
     if viewport<=0 then viewport=210 end
     local oldScroll=tonumber((window.detailsScroll:GetVerticalScroll())) or 0
-    local scrollTop=math.max(0,math.min(oldScroll,math.max(0,math.max(210,top+#members*36+4)-viewport)))
+    local scrollTop=math.max(0,math.min(oldScroll,math.max(0,math.max(210,top+#members*32+4)-viewport)))
     if scrollTop~=oldScroll then window.detailsScroll:SetVerticalScroll(scrollTop) end
-    local first=math.max(1,math.floor((scrollTop-top)/36)+1)
-    local visibleCount=math.max(0,math.min(math.ceil(viewport/36)+1,#members-first+1))
+    local first=math.max(1,math.floor((scrollTop-top)/32)+1)
+    local visibleCount=math.max(0,math.min(math.ceil(viewport/32)+1,#members-first+1))
     for i = 1, math.max(visibleCount, #window.memberRows) do
         local dataIndex=first+i-1
         local row = window.memberRows[i]
@@ -1303,7 +1328,7 @@ refresh=function()
             local coloredRole=roleLabel(memberRole or '')
             local coloredState='|c' .. memberStateColors[state] .. T(state) .. '|r'
 
-            local rowY = -top - (dataIndex - 1) * 36
+            local rowY = -top - (dataIndex - 1) * 32
             local isAuthor = dataIndex == 1
             local canInvite = canManage and not isAuthor and g.partyObserved and not g.partyObserved[name]
             local canRemove = canManage and not isAuthor
@@ -1361,7 +1386,10 @@ refresh=function()
             row.name:Hide(); row.state:Hide(); row.hover:Hide(); row.invite:Hide(); row.remove:Hide()
         end
     end
-    window.detailsContent:SetHeight(math.max(250, top + #members * 36 + 4))
+    window.detailsContent:SetHeight(math.max(250, top + #members * 32 + 4))
+    if type(window.detailsScroll.UpdateScrollChildRect) == 'function' then
+        window.detailsScroll:UpdateScrollChildRect()
+    end
     local isOther = tab ~= 'create' and g and g.owner ~= Finder.identity and not g.closed
     local pending = selected and Finder.pending[selected]
     local alreadyMember = false
@@ -1414,7 +1442,7 @@ refresh=function()
         for _, t in ipairs(window.requestsButton.fillParts) do t:SetVertexColor(fill[1], fill[2], fill[3], fill[4] or 1); t.color = fill end
         for _, t in ipairs(window.requestsButton.ringParts or {}) do t:SetVertexColor(edge[1], edge[2], edge[3], edge[4] or 1); t.color = edge end
     end
-    local showRequestsBtn = tab ~= 'create' and tab ~= 'applications' and (showingRequests or canManage or (not g and haveOwned))
+    local showRequestsBtn = showGroupList and tab ~= 'applications' and (showingRequests or canManage or (not g and haveOwned))
     window.requestsButton:SetShown(showRequestsBtn and true or false)
     for _, control in ipairs(window.filterControls) do control:SetShown(tab == 'all') end
     if window.searchHint then
@@ -1481,6 +1509,750 @@ refresh=function()
     local selectedActivity=dungeon~='' and dungeonLabels[dungeon] or nil
     window.dungeonSelection:SetText(selectedActivity or ((category=='dungeon' or category=='raid') and T('Оберіть картку вище') or categoryLabels[category]))
     catalog.SetArtwork(window.creationArt,dungeon)
+    if window.refreshLfgView then window.refreshLfgView(tab == 'lfg') end
+end
+
+local function createLfgView(f)
+    local colors = OldKraken.UIStyle.Colors or {}
+    local muted = colors.mutedText or {0.63, 0.67, 0.73}
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    local textCol = colors.text or {0.93, 0.94, 0.96}
+    local dangerCol = colors.danger or {0.92, 0.35, 0.35}
+    local lfgSearchText, lfgDungeonFilter, lfgRoleFilter = '', '', ''
+    local LFG_ROWS_PER_PAGE = 9
+    local lfgOffset = 0
+
+    local lfgView = CreateFrame('Frame', nil, f)
+    lfgView:SetSize(900, 504)
+    lfgView:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -103)
+    lfgView:Hide()
+    f.lfgView = lfgView
+
+    local function styleSubtleButton(btn, edgeCol, textCol)
+        if not btn then return end
+        local fill = colors.button or {0.08, 0.095, 0.125, 1}
+        if type(btn.fillParts) == 'table' then
+            for _, t in ipairs(btn.fillParts) do t:SetVertexColor(fill[1], fill[2], fill[3], fill[4] or 1); t.color = fill end
+        end
+        if type(btn.ringParts) == 'table' and edgeCol then
+            for _, t in ipairs(btn.ringParts) do t:SetVertexColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1); t.color = edgeCol end
+        end
+        local lbl = btn.GetFontString and btn:GetFontString()
+        if lbl and textCol then lbl:SetTextColor(textCol[1], textCol[2], textCol[3]) end
+    end
+
+    local openBtn = button(f, T('Створити запис'), 732, -47, 168, function()
+        if f.openLfgModal then f.openLfgModal() end
+    end, 40, 'primary', {rounded = true})
+    openBtn:Hide()
+    f.lfgOpenButton = openBtn
+
+    local editBtn = button(f, T('Редагувати запис'), 732, -47, 168, function()
+        if f.openLfgModal then f.openLfgModal() end
+    end, 40, nil, {rounded = true})
+    styleSubtleButton(editBtn, {0.33, 0.47, 0.76, 0.75}, {0.72, 0.82, 0.98})
+    editBtn:Hide()
+    f.lfgEditButton = editBtn
+
+    local filterPanel
+    if OldKraken.UIStyle.PanelFrame then
+        filterPanel = OldKraken.UIStyle.PanelFrame(lfgView, 'buttonEdge')
+    else
+        filterPanel = CreateFrame('Frame', nil, lfgView)
+        OldKraken.UIStyle.Panel(filterPanel, 0, 0, 900, 60)
+    end
+    filterPanel:SetSize(900, 60)
+    filterPanel:SetPoint('TOPLEFT', lfgView, 'TOPLEFT', 0, 0)
+
+    local searchBox = CreateFrame('EditBox', 'OldKrakenLfgSearchBox', filterPanel, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(searchBox, {rounded = true})
+    searchBox:SetSize(200, 32)
+    searchBox:SetPoint('TOPLEFT', filterPanel, 'TOPLEFT', 13, -14)
+    searchBox:SetAutoFocus(false)
+    searchBox:SetTextInsets(8, 24, 0, 0)
+    searchBox:SetText('')
+    local searchHint = searchBox:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    searchHint:SetPoint('LEFT', searchBox, 'LEFT', 10, 0)
+    searchHint:SetText(T('Пошук гравця, підземелля...'))
+    searchHint:SetTextColor(muted[1], muted[2], muted[3])
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(searchHint, 12) end
+    local clearBtn = CreateFrame('Button', nil, searchBox)
+    clearBtn:SetSize(20, 20)
+    clearBtn:SetPoint('RIGHT', searchBox, 'RIGHT', -5, 0)
+    local clearText = clearBtn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(clearText, 13, true) end
+    clearText:SetPoint('CENTER', clearBtn, 'CENTER', 0, 0)
+    clearText:SetText('×')
+    clearText:SetTextColor(muted[1], muted[2], muted[3])
+    clearBtn:SetScript('OnEnter', function() clearText:SetTextColor(textCol[1], textCol[2], textCol[3]) end)
+    clearBtn:SetScript('OnLeave', function() clearText:SetTextColor(muted[1], muted[2], muted[3]) end)
+    clearBtn:Hide()
+    searchBox:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    searchBox:SetScript('OnEditFocusGained', function() searchHint:Hide() end)
+    searchBox:SetScript('OnEditFocusLost', function(self) searchHint:SetShown((self:GetText() or '') == '') end)
+    searchBox:SetScript('OnTextChanged', function(self)
+        lfgSearchText = self:GetText() or ''
+        local focused = type(self.HasFocus) == 'function' and self:HasFocus()
+        searchHint:SetShown(not focused and lfgSearchText == '')
+        clearBtn:SetShown(lfgSearchText ~= '')
+        lfgOffset = 0
+        if f.refreshLfgView then f.refreshLfgView(tab == 'lfg') end
+    end)
+    clearBtn:SetScript('OnClick', function()
+        local prev = lfgSearchText
+        searchBox:SetText('')
+        if lfgSearchText == prev and prev ~= '' then
+            lfgSearchText = ''
+            local focused = type(searchBox.HasFocus) == 'function' and searchBox:HasFocus()
+            searchHint:SetShown(not focused)
+            clearBtn:Hide()
+            lfgOffset = 0
+            if f.refreshLfgView then f.refreshLfgView(tab == 'lfg') end
+        end
+    end)
+
+    local lfgDungeonChoices = {{value = '', label = T('Підземелля: усі')}}
+    for _, entry in ipairs(dungeonOptions or {}) do
+        if type(entry.value) == 'string' and entry.value ~= '' then
+            lfgDungeonChoices[#lfgDungeonChoices + 1] = {value = entry.value, label = entry.label}
+        end
+    end
+    local dungeonDrop = CreateFrame('Frame', 'OldKrakenLfgDungeonFilter', filterPanel, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(dungeonDrop, {rounded = true})
+    dungeonDrop:SetPoint('TOPLEFT', filterPanel, 'TOPLEFT', 223 - 16, -12)
+    UIDropDownMenu_SetWidth(dungeonDrop, 196)
+    UIDropDownMenu_JustifyText(dungeonDrop, 'LEFT')
+    UIDropDownMenu_Initialize(dungeonDrop, function(_, level)
+        for _, item in ipairs(lfgDungeonChoices) do
+            local val, lbl = item.value, item.label
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = lbl
+            info.value = val
+            info.checked = lfgDungeonFilter == val
+            info.func = function()
+                lfgDungeonFilter = val
+                UIDropDownMenu_SetText(dungeonDrop, lbl)
+                lfgOffset = 0
+                if f.refreshLfgView then f.refreshLfgView(tab == 'lfg') end
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(dungeonDrop, T('Підземелля: усі'))
+
+    local roleChoices = {
+        {value = '', label = T('Роль: усі')},
+        {value = 'tank', label = T('Танк')},
+        {value = 'healer', label = T('Хілер')},
+        {value = 'dps', label = T('Боєць (DPS)')},
+    }
+    local roleDrop = CreateFrame('Frame', 'OldKrakenLfgRoleFilter', filterPanel, 'UIDropDownMenuTemplate')
+    OldKraken.UIStyle.Dropdown(roleDrop, {rounded = true})
+    roleDrop:SetPoint('TOPLEFT', filterPanel, 'TOPLEFT', 455 - 16, -12)
+    UIDropDownMenu_SetWidth(roleDrop, 130)
+    UIDropDownMenu_JustifyText(roleDrop, 'LEFT')
+    UIDropDownMenu_Initialize(roleDrop, function(_, level)
+        for _, item in ipairs(roleChoices) do
+            local val, lbl = item.value, item.label
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = lbl
+            info.value = val
+            info.checked = lfgRoleFilter == val
+            info.func = function()
+                lfgRoleFilter = val
+                UIDropDownMenu_SetText(roleDrop, lbl)
+                lfgOffset = 0
+                if f.refreshLfgView then f.refreshLfgView(tab == 'lfg') end
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    UIDropDownMenu_SetText(roleDrop, T('Роль: усі'))
+
+    local function styleInsetControl(ctrl)
+        if not ctrl then return end
+        local fill = {0.022, 0.030, 0.048, 1}
+        local edge = {0.26, 0.30, 0.38, 0.95}
+        if type(ctrl.fillParts) == 'table' then
+            for _, t in ipairs(ctrl.fillParts) do t:SetVertexColor(fill[1], fill[2], fill[3], fill[4]); t.color = fill end
+        end
+        if type(ctrl.ringParts) == 'table' then
+            for _, t in ipairs(ctrl.ringParts) do t:SetVertexColor(edge[1], edge[2], edge[3], edge[4]); t.color = edge end
+        end
+    end
+    styleInsetControl(searchBox)
+    styleInsetControl(dungeonDrop)
+    styleInsetControl(roleDrop)
+    local resetBtn = button(filterPanel, T('Скинути'), 813, -14, 74, function()
+        lfgSearchText, lfgDungeonFilter, lfgRoleFilter = '', '', ''
+        lfgOffset = 0
+        searchBox:SetText('')
+        searchHint:Show()
+        clearBtn:Hide()
+        UIDropDownMenu_SetText(dungeonDrop, T('Підземелля: усі'))
+        UIDropDownMenu_SetText(roleDrop, T('Роль: усі'))
+        if f.refreshLfgView then f.refreshLfgView(tab == 'lfg') end
+    end, 32, nil, {rounded = true})
+    local resetLbl = resetBtn:GetFontString()
+    if resetLbl then resetLbl:SetTextColor(muted[1], muted[2], muted[3]) end
+    resetBtn:SetEnabled(false)
+
+    local boardPanel
+    if OldKraken.UIStyle.PanelFrame then
+        boardPanel = OldKraken.UIStyle.PanelFrame(lfgView, 'buttonEdge')
+    else
+        boardPanel = CreateFrame('Frame', nil, lfgView)
+        OldKraken.UIStyle.Panel(boardPanel, 0, -72, 900, 404)
+    end
+    boardPanel:SetSize(900, 404)
+    boardPanel:SetPoint('TOPLEFT', lfgView, 'TOPLEFT', 0, -72)
+
+    local headerCols = {
+        {x = 14, w = 144, text = T('ПЕРСОНАЖ')},
+        {x = 166, w = 48, text = T('РІВ.')},
+        {x = 222, w = 312, text = T('ПІДЗЕМЕЛЛЯ')},
+        {x = 562, w = 164, text = T('РОЛІ')},
+        {x = 734, w = 152, text = T('ДІЯ')},
+    }
+    for _, col in ipairs(headerCols) do
+        local h = boardPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        h:SetPoint('LEFT', boardPanel, 'TOPLEFT', col.x, -15)
+        h:SetWidth(col.w); h:SetJustifyH('LEFT')
+        h:SetTextColor(gold[1], gold[2], gold[3])
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(h, 11, true) end
+        h:SetText(col.text)
+    end
+    local hdrDiv = boardPanel:CreateTexture(nil, 'ARTWORK')
+    hdrDiv:SetPoint('TOPLEFT', boardPanel, 'TOPLEFT', 1, -30)
+    hdrDiv:SetSize(898, 1)
+    local divCol = colors.divider or {0.20, 0.23, 0.29, 0.85}
+    hdrDiv:SetColorTexture(divCol[1], divCol[2], divCol[3], divCol[4] or 0.85)
+
+    local emptyText = boardPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+    emptyText:SetPoint('CENTER', boardPanel, 'CENTER', 0, 14)
+    emptyText:SetWidth(420); emptyText:SetJustifyH('CENTER')
+    emptyText:SetTextColor(muted[1], muted[2], muted[3])
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(emptyText, 13) end
+    emptyText:Hide()
+
+    local emptyBtn = button(boardPanel, T('Створити запис'), 366, -214, 168, function()
+        if f.openLfgModal then f.openLfgModal() end
+    end, 32, 'primary', {rounded = true})
+    emptyBtn:Hide()
+
+    local summaryText = lfgView:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    summaryText:SetPoint('TOPLEFT', lfgView, 'TOPLEFT', 4, -484)
+    summaryText:SetTextColor(muted[1], muted[2], muted[3])
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(summaryText, 12) end
+
+    local hintText = lfgView:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    hintText:SetPoint('TOPRIGHT', lfgView, 'TOPRIGHT', -4, -484)
+    hintText:SetTextColor(muted[1], muted[2], muted[3])
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(hintText, 12) end
+    hintText:SetText(T('Без автопідбору · Контакт через /w'))
+
+    local function resolveInviteDungeon(card)
+        for _, group in pairs(Finder.groups or {}) do
+            if type(group) == 'table' and group.owner == Finder.identity and not group.closed and not group.hidden
+                and type(group.dungeon) == 'string' and group.dungeon ~= '' then
+                return dungeonLabels[group.dungeon] or group.dungeon
+            end
+        end
+        if lfgDungeonFilter ~= '' then
+            return dungeonLabels[lfgDungeonFilter] or lfgDungeonFilter
+        end
+        local firstId = card and card.dungeons and card.dungeons[1]
+        if firstId then return dungeonLabels[firstId] or firstId end
+        return nil
+    end
+
+    local function openWhisperWithText(target, msg)
+        local function applyWhisper(eb)
+            if not eb then
+                eb = (type(ChatEdit_GetActiveWindow) == 'function' and ChatEdit_GetActiveWindow())
+                    or (type(ChatEdit_ChooseBoxForSend) == 'function' and ChatEdit_ChooseBoxForSend())
+                    or (DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
+            end
+            if not eb then return end
+            if type(eb.SetAttribute) == 'function' then
+                eb:SetAttribute('chatType', 'WHISPER')
+                eb:SetAttribute('tellTarget', target)
+            end
+            if type(ChatEdit_UpdateHeader) == 'function' then
+                ChatEdit_UpdateHeader(eb)
+            end
+            if type(eb.SetText) == 'function' then
+                eb:SetText(msg or '')
+                if type(eb.SetCursorPosition) == 'function' then
+                    eb:SetCursorPosition(#(msg or ''))
+                end
+            end
+        end
+        if type(ChatEdit_ActivateChat) == 'function' and type(ChatEdit_ChooseBoxForSend) == 'function' then
+            local eb = ChatEdit_ChooseBoxForSend()
+            if eb then
+                if type(eb.SetAttribute) == 'function' then
+                    eb:SetAttribute('chatType', 'WHISPER')
+                    eb:SetAttribute('tellTarget', target)
+                end
+                ChatEdit_ActivateChat(eb)
+                applyWhisper(eb)
+                return
+            end
+        end
+        if type(ChatFrame_SendTell) == 'function' then
+            ChatFrame_SendTell(target)
+            applyWhisper()
+            if C_Timer and type(C_Timer.After) == 'function' then
+                C_Timer.After(0, function() applyWhisper() end)
+            end
+        elseif type(ChatFrame_OpenChat) == 'function' then
+            ChatFrame_OpenChat('/w ' .. target .. ' ' .. (msg or ''))
+            applyWhisper()
+        end
+    end
+
+    local rolePillDefs = {
+        { key = 'tank', label = T('Танк'), width = 48, color = {0.40, 0.70, 1.0} },
+        { key = 'healer', label = T('Хілер'), width = 50, color = {0.41, 0.86, 0.55} },
+        { key = 'dps', label = 'DPS', width = 40, color = {1.0, 0.48, 0.43} },
+    }
+
+    local lfgRows = {}
+    for i = 1, LFG_ROWS_PER_PAGE do
+        local row = CreateFrame('Frame', nil, boardPanel)
+        row:SetSize(896, 38)
+        row:SetPoint('TOPLEFT', boardPanel, 'TOPLEFT', 2, -32 - (i - 1) * 40)
+        row.bg = row:CreateTexture(nil, 'BACKGROUND')
+        row.bg:SetAllPoints(row)
+        row.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0)
+
+        row.name = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+        row.name:SetPoint('LEFT', row, 'LEFT', 12, 0); row.name:SetWidth(144); row.name:SetJustifyH('LEFT'); row.name:SetWordWrap(false)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(row.name, 13, true) end
+
+        row.level = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
+        row.level:SetPoint('LEFT', row, 'LEFT', 164, 0); row.level:SetWidth(48); row.level:SetJustifyH('LEFT')
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(row.level, 12) end
+
+        row.dungeons = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        row.dungeons:SetPoint('LEFT', row, 'LEFT', 220, 0); row.dungeons:SetWidth(312); row.dungeons:SetJustifyH('LEFT'); row.dungeons:SetWordWrap(false)
+        if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(row.dungeons, 12) end
+
+        row.rolePills = {}
+        for _, def in ipairs(rolePillDefs) do
+            local pill
+            if OldKraken.UIStyle.PillBadge then
+                pill = OldKraken.UIStyle.PillBadge(row, def.label, 'neutral', {
+                    width = def.width, height = 20, fontSize = 11, rounded = true,
+                    customColors = { neutral = {def.color[1], def.color[2], def.color[3], 1} },
+                })
+            else
+                pill = CreateFrame('Frame', nil, row)
+                pill:SetSize(def.width, 20)
+                local txt = pill:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                txt:SetPoint('CENTER'); txt:SetText(def.label)
+                txt:SetTextColor(def.color[1], def.color[2], def.color[3])
+            end
+            if type(pill.fillParts) == 'table' then
+                for _, t in ipairs(pill.fillParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.10) end
+            end
+            if type(pill.ringParts) == 'table' then
+                for _, t in ipairs(pill.ringParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.45) end
+            end
+            if pill.label and type(pill.label.SetTextColor) == 'function' then
+                pill.label:SetTextColor(def.color[1], def.color[2], def.color[3])
+            end
+            pill:Hide()
+            row.rolePills[def.key] = { frame = pill, width = def.width }
+        end
+
+        row.inviteBtn = button(row, T('Запросити'), 732, -6, 76, function()
+            local c = row.card
+            if not c then return end
+            local targetDungeon = resolveInviteDungeon(c)
+            local text = targetDungeon
+                and string.format(T('Привіт! Бажаєш приєднатись до нас у %s?'), targetDungeon)
+                or T('Привіт! Бажаєш приєднатись до нашої групи?')
+            openWhisperWithText(c.owner, text)
+        end, 26, 'primary', {rounded = true})
+
+        row.whisperBtn = button(row, T('Написати'), 814, -6, 72, function()
+            if row.card then openWhisperWithText(row.card.owner, '') end
+        end, 26, nil, {rounded = true})
+
+        row.cancelBtn = button(row, T('Зняти'), 732, -6, 72, function()
+            if Finder.CancelLfg and Finder:CancelLfg('manual') then
+                Finder:Changed()
+                refresh()
+            end
+        end, 26, nil, {rounded = true})
+        styleSubtleButton(row.cancelBtn, {0.82, 0.32, 0.30, 0.65}, {0.92, 0.35, 0.35})
+
+        row.dungeonsHit = CreateFrame('Frame', nil, row)
+        row.dungeonsHit:SetPoint('LEFT', row, 'LEFT', 220, 0)
+        row.dungeonsHit:SetSize(312, 34)
+        row.dungeonsHit:EnableMouse(true)
+        row.dungeonsHit:SetScript('OnEnter', function(self)
+            local c = row.card
+            if not c or not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_CURSOR')
+            GameTooltip:SetText(string.format('%s (%d)', c.owner, c.level or 60))
+            for _, dId in ipairs(c.dungeons or {}) do
+                GameTooltip:AddLine('• ' .. (dungeonLabels[dId] or dId), 0.93, 0.94, 0.96)
+            end
+            GameTooltip:Show()
+            if type(GameTooltip.SetBackdropColor) == 'function' then
+                pcall(GameTooltip.SetBackdropColor, GameTooltip, 0.03, 0.04, 0.06, 0.98)
+            end
+            if GameTooltip.NineSlice and type(GameTooltip.NineSlice.SetCenterColor) == 'function' then
+                pcall(GameTooltip.NineSlice.SetCenterColor, GameTooltip.NineSlice, 0.03, 0.04, 0.06, 0.98)
+            end
+        end)
+        row.dungeonsHit:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        row:Hide()
+        lfgRows[i] = row
+    end
+    f.lfgRows = lfgRows
+
+    -- Modal Popup (Blizzard LFG-style compact checkbox list) with dimmed backdrop
+    local modalBackdrop = CreateFrame('Frame', nil, f)
+    modalBackdrop:SetAllPoints(f)
+    if type(modalBackdrop.SetFrameStrata) == 'function' then modalBackdrop:SetFrameStrata('DIALOG') end
+    if type(modalBackdrop.SetFrameLevel) == 'function' then modalBackdrop:SetFrameLevel(45) end
+    modalBackdrop:EnableMouse(true)
+    local backdropTex = modalBackdrop:CreateTexture(nil, 'BACKGROUND')
+    backdropTex:SetAllPoints(modalBackdrop)
+    backdropTex:SetColorTexture(0.01, 0.015, 0.025, 0.72)
+    modalBackdrop:Hide()
+
+    local modal = CreateFrame('Frame', 'OldKrakenLfgModal', modalBackdrop)
+    modal:SetSize(440, 408)
+    modal:SetPoint('CENTER', f, 'CENTER', 0, 0)
+    if type(modal.SetFrameStrata) == 'function' then modal:SetFrameStrata('DIALOG') end
+    if type(modal.SetFrameLevel) == 'function' then modal:SetFrameLevel(50) end
+    modal:EnableMouse(true)
+    if type(modal.SetMovable) == 'function' then modal:SetMovable(true) end
+    if type(modal.SetClampedToScreen) == 'function' then modal:SetClampedToScreen(true) end
+    if type(modal.RegisterForDrag) == 'function' then
+        modal:RegisterForDrag('LeftButton')
+        modal:SetScript('OnDragStart', function(self) if type(self.StartMoving) == 'function' then self:StartMoving() end end)
+        modal:SetScript('OnDragStop', function(self) if type(self.StopMovingOrSizing) == 'function' then self:StopMovingOrSizing() end end)
+    end
+    local modalOpaque = modal:CreateTexture(nil, 'BACKGROUND')
+    modalOpaque:SetAllPoints(modal)
+    modalOpaque:SetColorTexture(0.025, 0.035, 0.055, 1)
+    OldKraken.UIStyle.Panel(modal, 0, 0, 440, 408)
+    modal:Hide()
+    f.lfgModal = modal
+
+    local modalTitle = modal:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+    modalTitle:SetPoint('TOPLEFT', modal, 'TOPLEFT', 16, -12)
+    modalTitle:SetTextColor(gold[1], gold[2], gold[3])
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(modalTitle, 15, true) end
+
+    local function closeLfgModal()
+        modal:Hide()
+        modalBackdrop:Hide()
+    end
+
+    local modalClose = button(modal, '×', 404, -10, 24, closeLfgModal, 24, nil, {rounded = true})
+    local roleHeader = modal:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    roleHeader:SetPoint('TOPLEFT', modal, 'TOPLEFT', 16, -44)
+    roleHeader:SetTextColor(muted[1], muted[2], muted[3])
+    roleHeader:SetText(T('Ролі (можна обрати кілька):'))
+
+    local modalRoles = { tank = false, healer = false, dps = false }
+    local roleCheckboxes = {}
+    local roleX = 16
+    for _, item in ipairs({
+        {key = 'tank', label = T('Танк'), color = {0.40, 0.70, 1.0}},
+        {key = 'healer', label = T('Хілер'), color = {0.41, 0.86, 0.55}},
+        {key = 'dps', label = T('Боєць (DPS)'), color = {1.0, 0.48, 0.43}},
+    }) do
+        local rKey = item.key
+        local cb = CreateFrame('CheckButton', nil, modal, 'UICheckButtonTemplate')
+        cb:SetPoint('TOPLEFT', modal, 'TOPLEFT', roleX, -62)
+        cb:SetSize(24, 24)
+        local lbl = modal:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        lbl:SetPoint('LEFT', cb, 'RIGHT', 2, 0)
+        lbl:SetText(item.label)
+        lbl:SetTextColor(item.color[1], item.color[2], item.color[3])
+        cb:SetScript('OnClick', function(self)
+            if not Finder:CanPerformRole(Finder.identity, rKey) then
+                self:SetChecked(false)
+                modalRoles[rKey] = false
+                return
+            end
+            modalRoles[rKey] = self:GetChecked() and true or false
+        end)
+        cb:SetScript('OnEnter', function(self)
+            if not Finder:CanPerformRole(Finder.identity, rKey) and GameTooltip then
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(T('Ця роль недоступна для вашого класу.'))
+                GameTooltip:Show()
+            end
+        end)
+        cb:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        roleCheckboxes[rKey] = { cb = cb, lbl = lbl }
+        roleX = roleX + (rKey == 'dps' and 120 or 96)
+    end
+
+    local scopeLabel = modal:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    scopeLabel:SetPoint('TOPLEFT', modal, 'TOPLEFT', 16, -98)
+    scopeLabel:SetTextColor(muted[1], muted[2], muted[3])
+
+    local showAllDungeons = false
+    local showAllCb = CreateFrame('CheckButton', nil, modal, 'UICheckButtonTemplate')
+    showAllCb:SetPoint('TOPRIGHT', modal, 'TOPRIGHT', -114, -92)
+    showAllCb:SetSize(24, 24)
+    local showAllLbl = modal:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    showAllLbl:SetPoint('LEFT', showAllCb, 'RIGHT', 2, 0)
+    showAllLbl:SetText(T('Усі підземелля'))
+    showAllCb:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Показати всі підземелля незалежно від вашого рівня.'))
+            GameTooltip:Show()
+        end
+    end)
+    showAllCb:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+
+    local dungeonBox
+    if OldKraken.UIStyle.PanelFrame then
+        dungeonBox = OldKraken.UIStyle.PanelFrame(modal, 'buttonEdge')
+    else
+        dungeonBox = CreateFrame('Frame', nil, modal)
+        OldKraken.UIStyle.Panel(dungeonBox, 16, -124, 408, 206)
+    end
+    dungeonBox:SetSize(408, 206)
+    dungeonBox:SetPoint('TOPLEFT', modal, 'TOPLEFT', 16, -124)
+    local boxBg = dungeonBox:CreateTexture(nil, 'BACKGROUND')
+    boxBg:SetPoint('TOPLEFT', dungeonBox, 'TOPLEFT', 1, -1)
+    boxBg:SetPoint('BOTTOMRIGHT', dungeonBox, 'BOTTOMRIGHT', -1, 1)
+    boxBg:SetColorTexture(0.018, 0.024, 0.038, 0.96)
+
+    local dungeonScroll = CreateFrame('ScrollFrame', 'OldKrakenLfgDungeonScroll', dungeonBox, 'UIPanelScrollFrameTemplate')
+    dungeonScroll:SetPoint('TOPLEFT', dungeonBox, 'TOPLEFT', 6, -7)
+    dungeonScroll:SetSize(372, 192)
+    if dungeonScroll.SetClipsChildren then pcall(dungeonScroll.SetClipsChildren, dungeonScroll, true) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(dungeonScroll, {autoHide = false}) end
+    local dungeonContent = CreateFrame('Frame', nil, dungeonScroll)
+    dungeonContent:SetSize(368, 1)
+    dungeonScroll:SetScrollChild(dungeonContent)
+
+    local modalError = modal:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    modalError:SetPoint('TOPLEFT', modal, 'TOPLEFT', 16, -342)
+    modalError:SetWidth(408); modalError:SetJustifyH('LEFT')
+    modalError:SetTextColor(dangerCol[1], dangerCol[2], dangerCol[3])
+
+    local draftDungeons = {}
+    local dungeonCheckRows = {}
+    local function renderModalDungeons()
+        local playerLv = type(UnitLevel) == 'function' and tonumber(UnitLevel('player')) or 60
+        scopeLabel:SetText(showAllDungeons and T('Усі підземелля (окрім рейдів):') or string.format(T('Підземелля під ваш рівень (%d):'), playerLv))
+        local shown = {}
+        for _, entry in ipairs(dungeonOptions or {}) do
+            if type(entry.value) == 'string' and entry.value ~= '' then
+                local minLv = tonumber(entry.min) or 1
+                local maxLv = tonumber(entry.max) or 60
+                if showAllDungeons or (playerLv >= minLv - 3 and playerLv <= maxLv + 5) then
+                    shown[#shown + 1] = entry
+                end
+            end
+        end
+        dungeonContent:SetHeight(math.max(1, #shown * 24))
+        dungeonScroll:SetVerticalScroll(0)
+        local sb = _G.OldKrakenLfgDungeonScrollScrollBar
+        if type(sb) == 'table' and sb.SetShown then sb:SetShown(#shown > 8) end
+        for i, entry in ipairs(shown) do
+            local item = dungeonCheckRows[i]
+            if not item then
+                local cb = CreateFrame('CheckButton', nil, dungeonContent, 'UICheckButtonTemplate')
+                cb:SetSize(22, 22)
+                local lbl = dungeonContent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                lbl:SetPoint('LEFT', cb, 'RIGHT', 4, 0); lbl:SetWidth(274); lbl:SetJustifyH('LEFT'); lbl:SetWordWrap(false)
+                local lvTxt = dungeonContent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                lvTxt:SetPoint('RIGHT', cb, 'LEFT', 356, 0); lvTxt:SetJustifyH('RIGHT')
+                lvTxt:SetTextColor(muted[1], muted[2], muted[3])
+                item = {cb = cb, lbl = lbl, lv = lvTxt}
+                dungeonCheckRows[i] = item
+            end
+            local dId = entry.value
+            item.cb:ClearAllPoints()
+            item.cb:SetPoint('TOPLEFT', dungeonContent, 'TOPLEFT', 2, -((i - 1) * 24))
+            item.cb:SetChecked(draftDungeons[dId] == true)
+            item.cb:SetScript('OnClick', function(self)
+                draftDungeons[dId] = self:GetChecked() and true or nil
+            end)
+            item.lbl:SetText(entry.label)
+            item.lv:SetText(string.format('%d–%d', tonumber(entry.min) or 1, tonumber(entry.max) or 60))
+            item.cb:Show(); item.lbl:Show(); item.lv:Show()
+        end
+        for i = #shown + 1, #dungeonCheckRows do
+            local item = dungeonCheckRows[i]
+            item.cb:Hide(); item.lbl:Hide(); item.lv:Hide()
+        end
+    end
+
+    showAllCb:SetScript('OnClick', function(self)
+        showAllDungeons = self:GetChecked() and true or false
+        renderModalDungeons()
+    end)
+
+    local modalCancel = button(modal, T('Скасувати'), 234, -368, 90, closeLfgModal, 28, nil, {rounded = true})
+    local modalSave = button(modal, T('Опублікувати'), 330, -368, 96, function()
+        local selectedDungeons = {}
+        for _, entry in ipairs(dungeonOptions or {}) do
+            if type(entry.value) == 'string' and entry.value ~= '' and draftDungeons[entry.value] then
+                selectedDungeons[#selectedDungeons + 1] = entry.value
+            end
+        end
+        if not (modalRoles.tank or modalRoles.healer or modalRoles.dps) then
+            modalError:SetText(T('Оберіть хоча б одну роль.'))
+            return
+        end
+        if #selectedDungeons == 0 then
+            modalError:SetText(T('Оберіть хоча б одне підземелля.'))
+            return
+        end
+        local ok, err = Finder:PublishLfg(selectedDungeons, modalRoles)
+        if ok then
+            closeLfgModal()
+            Finder:Changed()
+            refresh()
+        elseif err == 'queue' then
+            modalError:SetText(T('Не вдалося надіслати заявку. Перевірте зв’язок.'))
+        else
+            modalError:SetText(T('Перевірте вибрані ролі та підземелля.'))
+        end
+    end, 28, 'primary', {rounded = true})
+
+    f.openLfgModal = function()
+        local mine = Finder.lfgCards and Finder.lfgCards[Finder.identity]
+        modalTitle:SetText(mine and T('Редагувати запис') or T('Створити запис'))
+        modalSave:SetText(mine and T('Зберегти') or T('Опублікувати'))
+        modalError:SetText('')
+        for _, k in ipairs({'tank', 'healer', 'dps'}) do
+            local allowed = Finder:CanPerformRole(Finder.identity, k)
+            local checked = allowed and mine and mine.roles and mine.roles[k] == true or false
+            modalRoles[k] = checked
+            local rc = roleCheckboxes[k]
+            rc.cb:SetChecked(checked)
+            if type(rc.cb.SetEnabled) == 'function' then rc.cb:SetEnabled(allowed) end
+            if type(rc.cb.SetAlpha) == 'function' then rc.cb:SetAlpha(allowed and 1 or 0.35) end
+            if type(rc.lbl.SetAlpha) == 'function' then rc.lbl:SetAlpha(allowed and 1 or 0.35) end
+        end
+        draftDungeons = {}
+        if mine and type(mine.dungeons) == 'table' then
+            for _, dId in ipairs(mine.dungeons) do draftDungeons[dId] = true end
+        end
+        showAllDungeons = false
+        showAllCb:SetChecked(false)
+        renderModalDungeons()
+        modalBackdrop:Show()
+        modal:Show()
+    end
+
+    f.refreshLfgView = function(shown)
+        lfgView:SetShown(shown and true or false)
+        local mine = Finder.lfgCards and Finder.lfgCards[Finder.identity]
+        if not shown then
+            openBtn:Hide()
+            editBtn:Hide()
+            closeLfgModal()
+            return
+        end
+        local hasLfgFilters = lfgSearchText ~= '' or lfgDungeonFilter ~= '' or lfgRoleFilter ~= ''
+        resetBtn:SetEnabled(hasLfgFilters)
+        if resetLbl then
+            local rc = hasLfgFilters and gold or muted
+            resetLbl:SetTextColor(rc[1], rc[2], rc[3])
+        end
+        openBtn:SetShown(mine == nil)
+        editBtn:SetShown(mine ~= nil)
+
+        local list, totalCount = {}, 0
+        local q = string.lower(lfgSearchText or '')
+        for owner, card in pairs(Finder.lfgCards or {}) do
+            if type(card) == 'table' and (owner == Finder.identity or not isOwnerOffline(owner)) then
+                totalCount = totalCount + 1
+                local dMatch = lfgDungeonFilter == ''
+                if not dMatch then
+                    for _, dId in ipairs(card.dungeons or {}) do
+                        if dId == lfgDungeonFilter then dMatch = true; break end
+                    end
+                end
+                local rMatch = lfgRoleFilter == '' or (card.roles and card.roles[lfgRoleFilter] == true)
+                local dNamesForSearch = {}
+                for _, dId in ipairs(card.dungeons or {}) do
+                    dNamesForSearch[#dNamesForSearch + 1] = dungeonLabels[dId] or dId
+                end
+                local searchTarget = owner .. ' ' .. table.concat(dNamesForSearch, ' ')
+                local sMatch = q == '' or string.find(string.lower(searchTarget), q, 1, true) ~= nil
+                if dMatch and rMatch and sMatch then
+                    list[#list + 1] = card
+                end
+            end
+        end
+        table.sort(list, function(a, b)
+            if a.owner == Finder.identity and b.owner ~= Finder.identity then return true end
+            if b.owner == Finder.identity and a.owner ~= Finder.identity then return false end
+            return (a.owner or '') < (b.owner or '')
+        end)
+
+        local isEmpty = #list == 0
+        emptyText:SetText(totalCount == 0 and T('Наразі немає активних заявок гравців.') or T('Жодна заявка не відповідає вибраним фільтрам.'))
+        emptyText:SetShown(isEmpty)
+        emptyBtn:SetText(mine and T('Редагувати запис') or T('Створити запис'))
+        emptyBtn:SetShown(isEmpty)
+
+        for i = 1, LFG_ROWS_PER_PAGE do
+            local row = lfgRows[i]
+            local card = list[lfgOffset + i]
+            row.card = card
+            if card then
+                local cc = card.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[card.classFile]
+                if cc then
+                    row.name:SetTextColor(cc.r, cc.g, cc.b)
+                else
+                    row.name:SetTextColor(textCol[1], textCol[2], textCol[3])
+                end
+                row.name:SetText(card.owner)
+                row.level:SetText(tostring(card.level or 60))
+                local dNames = {}
+                for _, dId in ipairs(card.dungeons or {}) do
+                    dNames[#dNames + 1] = dungeonLabels[dId] or dId
+                end
+                local fullD = table.concat(dNames, ', ')
+                row.fullDungeonsText = fullD
+                row.dungeons:SetText(fullD)
+                local rx = 560
+                for _, rKey in ipairs({'tank', 'healer', 'dps'}) do
+                    local rp = row.rolePills and row.rolePills[rKey]
+                    if rp then
+                        if card.roles and card.roles[rKey] then
+                            rp.frame:ClearAllPoints()
+                            rp.frame:SetPoint('LEFT', row, 'LEFT', rx, 0)
+                            rp.frame:Show()
+                            rx = rx + rp.width + 5
+                        else
+                            rp.frame:Hide()
+                        end
+                    end
+                end
+                local isMine = card.owner == Finder.identity
+                row.inviteBtn:SetShown(not isMine)
+                row.whisperBtn:SetShown(not isMine)
+                row.cancelBtn:SetShown(isMine)
+                row:Show()
+            else
+                row.fullDungeonsText = nil
+                row:Hide()
+            end
+        end
+        summaryText:SetText(string.format(T('Показано заявок: %d (усього на дошці: %d)'), #list, totalCount))
+    end
 end
 
 local function createWindow(parent)
@@ -1508,7 +2280,8 @@ local function createWindow(parent)
 
     -- Segmented tabs block (at y = -47)
     local tabItems = {
-        {key='all', label=T('Усі групи'), width=96},
+        {key='lfg', label=T('Шукають групу'), width=136},
+        {key='all', label=T('Усі групи'), width=108},
         {key='create', label=T('Створити'), width=96},
         {key='applications', label=T('Мої заявки'), width=138},
         {key='mine', label=T('Мої оголошення'), width=148},
@@ -1660,10 +2433,10 @@ local function createWindow(parent)
     f.detailPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 570, -179)
 
     f.detailsScroll = CreateFrame('ScrollFrame', 'OldKrakenGroupDetailsScroll', f, 'UIPanelScrollFrameTemplate')
-    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.detailsScroll, {autoHide = false}) end
     if type(f.detailsScroll.SetFrameLevel) == 'function' then
         f.detailsScroll:SetFrameLevel(((type(f.detailPanel.GetFrameLevel) == 'function' and f.detailPanel:GetFrameLevel()) or 1) + 5)
     end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(f.detailsScroll, {autoHide = false}) end
     f.detailsScroll:SetPoint('TOPLEFT', f, 'TOPLEFT', 587, -196); f.detailsScroll:SetSize(276, 276)
     if f.detailsScroll.SetClipsChildren then pcall(f.detailsScroll.SetClipsChildren, f.detailsScroll, true) end
     local previousDetailsScroll=f.detailsScroll:GetScript('OnVerticalScroll')
@@ -1687,7 +2460,7 @@ local function createWindow(parent)
     f.detailsHeading:Hide()
     f.detailsKV = {}
     for idx, labelText in ipairs({T('Автор'), T('Рівні'), T('Роль'), T('Статус'), T('Опис')}) do
-        local rowY = -30 - (idx - 1) * 26
+        local rowY = -24 - (idx - 1) * 21
         local k = f.detailsContent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         k:SetPoint('TOPLEFT', f.detailsContent, 'TOPLEFT', 0, rowY)
         k:SetWidth(70); k:SetJustifyH('LEFT')
@@ -1701,7 +2474,7 @@ local function createWindow(parent)
         v:Hide()
         f.detailsKV[idx] = {key = k, val = v}
     end
-    f.editDescButton = button(f.detailsContent, T('Змінити'), 206, -132, 70, function()
+    f.editDescButton = button(f.detailsContent, T('Змінити'), 206, -106, 70, function()
         local g = selected and Finder.groups[selected]
         if not g or g.owner ~= Finder.identity or g.hidden then return end
         editingDescriptionKey = selected
@@ -1715,7 +2488,7 @@ local function createWindow(parent)
 
     f.editDescBox = CreateFrame('EditBox', nil, f.detailsContent, 'InputBoxTemplate')
     OldKraken.UIStyle.Input(f.editDescBox)
-    f.editDescBox:SetSize(276, 26); f.editDescBox:SetPoint('TOPLEFT', f.detailsContent, 'TOPLEFT', 0, -156)
+    f.editDescBox:SetSize(276, 26); f.editDescBox:SetPoint('TOPLEFT', f.detailsContent, 'TOPLEFT', 0, -130)
     f.editDescBox:SetAutoFocus(false)
     local function saveEditedDescription()
         local g = selected and Finder.groups[selected]
@@ -1736,9 +2509,9 @@ local function createWindow(parent)
     f.editDescBox:SetScript('OnEscapePressed', function(self) self:ClearFocus(); editingDescriptionKey = nil; refresh() end)
     f.editDescBox:Hide()
 
-    f.saveDescButton = button(f.detailsContent, T('Ок'), 208, -130, 38, saveEditedDescription, 22, 'primary', {rounded = true})
+    f.saveDescButton = button(f.detailsContent, T('Ок'), 208, -104, 38, saveEditedDescription, 22, 'primary', {rounded = true})
     f.saveDescButton:Hide()
-    f.cancelDescButton = button(f.detailsContent, '×', 250, -130, 26, function() editingDescriptionKey = nil; refresh() end, 22, nil, {rounded = true})
+    f.cancelDescButton = button(f.detailsContent, '×', 250, -104, 26, function() editingDescriptionKey = nil; refresh() end, 22, nil, {rounded = true})
     f.cancelDescButton:Hide()
     f.detailsDivider = f.detailsContent:CreateTexture(nil, 'ARTWORK')
     f.detailsDivider:SetPoint('TOPLEFT', f.detailsContent, 'TOPLEFT', 0, -166)
@@ -1771,7 +2544,7 @@ local function createWindow(parent)
     f.filterPanel:SetPoint('TOPLEFT', f, 'TOPLEFT', 0, -103)
 
     f.searchFilter = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
-    OldKraken.UIStyle.Input(f.searchFilter)
+    OldKraken.UIStyle.Input(f.searchFilter, {rounded = true})
     f.searchFilter:SetSize(170, 34); f.searchFilter:SetPoint('TOPLEFT', f, 'TOPLEFT', 13, -116)
     f.searchFilter:SetAutoFocus(false); f.searchFilter:SetTextInsets(8, 8, 0, 0); f.searchFilter:SetText('')
     f.searchFilter.label = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
@@ -1814,7 +2587,7 @@ local function createWindow(parent)
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.levelRangeLabel, 12) end
 
     f.minLevelFilter = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
-    OldKraken.UIStyle.Input(f.minLevelFilter)
+    OldKraken.UIStyle.Input(f.minLevelFilter, {rounded = true})
     f.minLevelFilter:SetSize(44, 34); f.minLevelFilter:SetPoint('TOPLEFT', f, 'TOPLEFT', 704, -116)
     f.minLevelFilter:SetAutoFocus(false); f.minLevelFilter:SetTextInsets(6, 6, 0, 0); f.minLevelFilter:SetText('')
     f.minLevelFilter.label = f.levelRangeLabel
@@ -1823,11 +2596,26 @@ local function createWindow(parent)
     if muted then f.minLevelHint:SetTextColor(muted[1], muted[2], muted[3]) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.minLevelHint, 13) end
     f.minLevelFilter:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.minLevelFilter:SetScript('OnTabPressed', function() if f.maxLevelFilter and type(f.maxLevelFilter.SetFocus) == 'function' then f.maxLevelFilter:SetFocus() end end)
     f.minLevelFilter:SetScript('OnEditFocusGained', function() if f.minLevelHint then f.minLevelHint:Hide() end end)
     f.minLevelFilter:SetScript('OnEditFocusLost', function(self) if f.minLevelHint then f.minLevelHint:SetShown((self:GetText() or '') == '') end end)
+    local function sanitizeLevelInput(self)
+        if not self or type(self.GetText) ~= 'function' then return '' end
+        local raw = self:GetText() or ''
+        local digits = raw:gsub('%D', '')
+        if digits ~= '' then
+            local num = tonumber(digits)
+            if num and num < 1 then digits = '1'
+            elseif num and num > 60 then digits = '60' end
+        end
+        if digits ~= raw and type(self.SetText) == 'function' then
+            self:SetText(digits)
+        end
+        return digits
+    end
     f.minLevelFilter:SetScript('OnTextChanged', function(self)
+        local text = sanitizeLevelInput(self)
         if f.minLevelHint then
-            local text = (self and self.GetText and self:GetText()) or (f.minLevelFilter.GetText and f.minLevelFilter:GetText()) or ''
             local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
             f.minLevelHint:SetShown(not focused and text == '')
         end
@@ -1840,7 +2628,7 @@ local function createWindow(parent)
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.levelDash, 13) end
 
     f.maxLevelFilter = CreateFrame('EditBox', nil, f, 'InputBoxTemplate')
-    OldKraken.UIStyle.Input(f.maxLevelFilter)
+    OldKraken.UIStyle.Input(f.maxLevelFilter, {rounded = true})
     f.maxLevelFilter:SetSize(44, 34); f.maxLevelFilter:SetPoint('TOPLEFT', f, 'TOPLEFT', 767, -116)
     f.maxLevelFilter:SetAutoFocus(false); f.maxLevelFilter:SetTextInsets(6, 6, 0, 0); f.maxLevelFilter:SetText('')
     f.maxLevelHint = f.maxLevelFilter:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
@@ -1848,11 +2636,12 @@ local function createWindow(parent)
     if muted then f.maxLevelHint:SetTextColor(muted[1], muted[2], muted[3]) end
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(f.maxLevelHint, 13) end
     f.maxLevelFilter:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    f.maxLevelFilter:SetScript('OnTabPressed', function() if f.minLevelFilter and type(f.minLevelFilter.SetFocus) == 'function' then f.minLevelFilter:SetFocus() end end)
     f.maxLevelFilter:SetScript('OnEditFocusGained', function() if f.maxLevelHint then f.maxLevelHint:Hide() end end)
     f.maxLevelFilter:SetScript('OnEditFocusLost', function(self) if f.maxLevelHint then f.maxLevelHint:SetShown((self:GetText() or '') == '') end end)
     f.maxLevelFilter:SetScript('OnTextChanged', function(self)
+        local text = sanitizeLevelInput(self)
         if f.maxLevelHint then
-            local text = (self and self.GetText and self:GetText()) or (f.maxLevelFilter.GetText and f.maxLevelFilter:GetText()) or ''
             local focused = self and type(self.HasFocus) == 'function' and self:HasFocus()
             f.maxLevelHint:SetShown(not focused and text == '')
         end
@@ -1861,7 +2650,7 @@ local function createWindow(parent)
     -- Backward-compatible alias for single-input callers
     f.levelFilter = f.minLevelFilter
 
-    f.resetFilterButton = button(f, T('Скинути'), 824, -119, 63, resetAllFilters, 28)
+    f.resetFilterButton = button(f, T('Скинути'), 824, -116, 63, resetAllFilters, 34, nil, {rounded = true})
     local resetText = f.resetFilterButton:GetFontString()
     local gold = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold
     if resetText and gold then resetText:SetTextColor(gold[1], gold[2], gold[3]) end
@@ -2416,13 +3205,14 @@ local function createWindow(parent)
         control:SetScript('OnEnter', function(self) if GameTooltip then GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(help); GameTooltip:Show() end end)
         control:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     end
+    createLfgView(f)
     return f
 end
 
 function Finder:Show(requestedTab)
     if not self.active and type(self.Connect) == 'function' then self:Connect() end
     if not self.active then chatError(T('Old Kraken: пошук груп не ініціалізовано.')) return end
-    if requestedTab == 'all' or requestedTab == 'mine' or requestedTab == 'applications' or requestedTab == 'create' then
+    if requestedTab == 'lfg' or requestedTab == 'all' or requestedTab == 'mine' or requestedTab == 'applications' or requestedTab == 'create' then
         tab = requestedTab
         selected = nil
         offset = 0

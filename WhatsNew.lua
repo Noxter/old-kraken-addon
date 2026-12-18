@@ -25,6 +25,27 @@ local CARDS = {
         icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
         tab = 'roster',
     },
+    {
+        title = 'Дошка пошуку груп',
+        desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_MobileBanking',
+        tab = 'groups',
+        showOpenButton = true,
+    },
+    {
+        title = 'Рівень предметів у заявках',
+        desc = 'Рівень предметів передається окремими сумісними повідомленнями для заявок до статиків і карток вільних агентів.',
+        icon = 'Interface\\Icons\\INV_Shoulder_22',
+        tab = 'statics',
+        showOpenButton = true,
+    },
+    {
+        title = 'Посилання Discord гільдії',
+        desc = 'ГМ може налаштувати посилання Discord у налаштуваннях, щоб учасники бачили кнопку переходу.',
+        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        tab = 'settings',
+        showOpenButton = true,
+    },
 }
 
 local frame = nil

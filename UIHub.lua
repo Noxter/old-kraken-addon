@@ -91,6 +91,10 @@ local function layoutNavButtons()
     elseif Hub.bottomDivider then
         Hub.bottomDivider:Hide()
     end
+    if Hub.discordButton then
+        if type(Hub.discordButton.ClearAllPoints) == 'function' then Hub.discordButton:ClearAllPoints() end
+        Hub.discordButton:SetPoint('BOTTOMLEFT', Hub.frame, 'BOTTOMLEFT', 14, 18 + bottomTotal * NAV_STEP + 14)
+    end
 end
 
 local function createPageButton(page)
@@ -312,10 +316,69 @@ local function createWindow()
         end
     end
     Hub.RefreshVersionIndicator()
+
+    local discordBtn = CreateFrame('Button', nil, frame, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(discordBtn, nil, {rounded = true})
+    discordBtn:SetSize(164, 36)
+    if type(discordBtn.SetBackdropColor) == 'function' then
+        discordBtn:SetBackdropColor(0.13, 0.16, 0.32, 0.95)
+    end
+    if type(discordBtn.SetBackdropBorderColor) == 'function' then
+        discordBtn:SetBackdropBorderColor(0.345, 0.396, 0.949, 0.85)
+    end
+    discordBtn:SetText('')
+    local discordLabel = discordBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(discordLabel, 14) end
+    discordLabel:SetPoint('CENTER', discordBtn, 'CENTER', 11, 0)
+    discordLabel:SetJustifyH('CENTER')
+    discordLabel:SetText('Discord')
+    local textColor = colors and colors.white or {1, 1, 1}
+    discordLabel:SetTextColor(textColor[1], textColor[2], textColor[3])
+    discordBtn.label = discordLabel
+
+    local baseMedia = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
+    local discordIcon = discordBtn:CreateTexture(nil, 'OVERLAY')
+    discordIcon:SetSize(16, 16)
+    discordIcon:SetPoint('RIGHT', discordLabel, 'LEFT', -6, 0)
+    discordIcon:SetTexture(baseMedia .. 'IconDiscord.tga')
+    if type(discordIcon.SetVertexColor) == 'function' then
+        discordIcon:SetVertexColor(0.478, 0.541, 0.980, 1)
+    end
+    discordBtn.icon = discordIcon
+    discordBtn:Hide()
+    discordBtn:SetScript('OnClick', function()
+        if type(Hub.ShowDiscordLink) == 'function' then Hub:ShowDiscordLink() end
+    end)
+    discordBtn:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        GameTooltip:SetText(T('Discord гільдії'))
+        GameTooltip:AddLine(T('Натисніть, щоб скопіювати запрошення до Discord.'), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    discordBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    Hub.discordButton = discordBtn
+
+    function Hub.RefreshDiscordButton()
+        if not Hub.discordButton then return end
+        local comm = OldKraken.Communication
+        local visible = comm and type(comm.IsGuildDiscordVisible) == 'function' and comm:IsGuildDiscordVisible()
+        if type(Hub.discordButton.SetShown) == 'function' then
+            Hub.discordButton:SetShown(visible == true)
+        elseif visible then
+            Hub.discordButton:Show()
+        else
+            Hub.discordButton:Hide()
+        end
+    end
+    Hub.RefreshDiscordButton()
+    layoutNavButtons()
+
     if type(OldKraken.On) == 'function' and not Hub.versionListenerRegistered then
         Hub.versionListenerRegistered = true
         OldKraken:On('VERSION_STATUS_CHANGED', Hub.RefreshVersionIndicator)
         OldKraken:On('VERSION_SETTING_CHANGED', Hub.RefreshVersionIndicator)
+        OldKraken:On('GUILD_DISCORD_CHANGED', Hub.RefreshDiscordButton)
         OldKraken:On('COMPATIBILITY_GATE_CHANGED', function()
             if Hub.frame and Hub.frame:IsShown() and Hub.currentPage then
                 Hub:ShowPage(Hub.currentPage)
@@ -339,6 +402,9 @@ local function createWindow()
     Hub.brandMark.texture = Hub.brandMark:CreateTexture(nil, 'ARTWORK')
     Hub.brandMark.texture:SetAllPoints(Hub.brandMark)
     Hub.brandMark.texture:SetTexture(OldKraken.UIStyle.EmblemPath())
+    if OldKraken.UIStyle.ApplySantaHat then
+        Hub.brandMark.santaHat = OldKraken.UIStyle.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
+    end
 
     local brand = frame:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(brand, 15, true) end
@@ -420,12 +486,11 @@ local function createWindow()
     return frame
 end
 
-function Hub:ShowUpdateLink(newest)
+function Hub:ShowCopyLink(titleText, url, hintText, anchorFrame)
     if not self.frame then createWindow() end
     if not self.updateBox then
         local box = CreateFrame('Frame', nil, self.frame)
         box:SetSize(430, 92)
-        box:SetPoint('TOPRIGHT', self.frame, 'TOPRIGHT', -18, -36)
         if type(box.SetFrameLevel) == 'function' and type(self.frame.GetFrameLevel) == 'function' then
             box:SetFrameLevel((self.frame:GetFrameLevel() or 1) + 20)
         end
@@ -450,23 +515,53 @@ function Hub:ShowUpdateLink(newest)
         input:SetAutoFocus(false)
         if type(input.SetTextInsets) == 'function' then input:SetTextInsets(8, 8, 0, 0) end
         input:SetScript('OnEscapePressed', function() box:Hide() end)
+        input:SetScript('OnKeyDown', function(_, key)
+            if type(key) == 'string' and key:upper() == 'C' and type(IsControlKeyDown) == 'function' and IsControlKeyDown() then
+                if C_Timer and type(C_Timer.After) == 'function' then
+                    C_Timer.After(0.05, function() box:Hide() end)
+                else
+                    box:Hide()
+                end
+            end
+        end)
         box.input = input
 
         local hint = box:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         hint:SetPoint('TOPLEFT', box, 'TOPLEFT', 12, -68)
         if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(hint, 11) end
         if colors and colors.mutedText then hint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
-        hint:SetText(T('Натисніть Ctrl+C, щоб скопіювати посилання на CurseForge.'))
+        box.hint = hint
         box:Hide()
         self.updateBox = box
     end
-    local comm = OldKraken.Communication
-    local url = (comm and comm.UPDATE_URL) or 'https://www.curseforge.com/wow/addons/old-kraken'
-    self.updateBox.title:SetText(newest and (T('Оновлення Old Kraken: ') .. tostring(newest)) or T('Сторінка Old Kraken на CurseForge'))
-    self.updateBox.input:SetText(url)
+    if type(self.updateBox.ClearAllPoints) == 'function' then
+        self.updateBox:ClearAllPoints()
+    end
+    if anchorFrame then
+        self.updateBox:SetPoint('BOTTOMLEFT', anchorFrame, 'BOTTOMRIGHT', 10, 0)
+    else
+        self.updateBox:SetPoint('TOPRIGHT', self.frame, 'TOPRIGHT', -18, -36)
+    end
+    self.updateBox.title:SetText(titleText or '')
+    self.updateBox.hint:SetText(hintText or '')
+    self.updateBox.input:SetText(url or '')
     self.updateBox:Show()
     if type(self.updateBox.input.HighlightText) == 'function' then self.updateBox.input:HighlightText() end
     if type(self.updateBox.input.SetFocus) == 'function' then self.updateBox.input:SetFocus() end
+end
+
+function Hub:ShowUpdateLink(newest)
+    local comm = OldKraken.Communication
+    local url = (comm and comm.UPDATE_URL) or 'https://www.curseforge.com/wow/addons/old-kraken'
+    local title = newest and (T('Оновлення Old Kraken: ') .. tostring(newest)) or T('Сторінка Old Kraken на CurseForge')
+    self:ShowCopyLink(title, url, T('Натисніть Ctrl+C, щоб скопіювати посилання на CurseForge.'))
+end
+
+function Hub:ShowDiscordLink()
+    local comm = OldKraken.Communication
+    local cfg = comm and type(comm.GetGuildDiscordConfig) == 'function' and comm:GetGuildDiscordConfig()
+    if not cfg or not cfg.enabled or type(cfg.url) ~= 'string' or cfg.url == '' then return end
+    self:ShowCopyLink(T('Discord гільдії'), cfg.url, T('Натисніть Ctrl+C, щоб скопіювати посилання на Discord.'), self.discordButton)
 end
 
 function Hub:ShowPage(key)
@@ -514,6 +609,8 @@ function Hub:ShowPage(key)
     applyScale(savedScale())
     self.frame:Show()
     page.frame:Show()
+    if type(self.RefreshDiscordButton) == 'function' then self.RefreshDiscordButton() end
+    if comm and type(comm.QueryGuildDiscord) == 'function' then comm:QueryGuildDiscord(false) end
     return page.frame
 end
 
@@ -896,6 +993,188 @@ local function createSettings(parent)
         refreshMainDropdown()
     end)
 
+    local discordPanel = CreateFrame('Frame', nil, page)
+    discordPanel:SetSize(324, 170)
+    discordPanel:SetPoint('TOPLEFT', page, 'TOPLEFT', 576, -376)
+    if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
+        OldKraken.UIStyle.Panel(discordPanel, 0, 0, 324, 170)
+    end
+
+    local discordTitle = discordPanel:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    discordTitle:SetPoint('TOPLEFT', discordPanel, 'TOPLEFT', 18, -14)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(discordTitle, 15, true) end
+    discordTitle:SetText(T('Discord гільдії'))
+
+    local discordToggle
+    if OldKraken.UIStyle and type(OldKraken.UIStyle.Toggle) == 'function' then
+        discordToggle = OldKraken.UIStyle.Toggle(discordPanel, T('Показувати кнопку Discord'), 18, -42, 288)
+    else
+        discordToggle = CreateFrame('Button', nil, discordPanel, 'UIPanelButtonTemplate')
+        OldKraken.UIStyle.Button(discordToggle, nil, {rounded = true})
+        discordToggle:SetSize(288, 30)
+        discordToggle:SetPoint('TOPLEFT', discordPanel, 'TOPLEFT', 18, -42)
+        discordToggle:SetText(T('Показувати кнопку Discord'))
+    end
+
+    local discordHint = discordPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    discordHint:SetPoint('TOPLEFT', discordPanel, 'TOPLEFT', 18, -82)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(discordHint, 12) end
+    discordHint:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+    discordHint:SetText(T('Посилання (discord.gg/...)'))
+
+    local discordInput = CreateFrame('EditBox', nil, discordPanel, 'InputBoxTemplate')
+    OldKraken.UIStyle.Input(discordInput)
+    discordInput:SetSize(288, 26)
+    discordInput:SetPoint('TOPLEFT', discordPanel, 'TOPLEFT', 18, -100)
+    discordInput:SetAutoFocus(false)
+    if type(discordInput.SetMaxLetters) == 'function' then discordInput:SetMaxLetters(200) end
+    if type(discordInput.SetTextInsets) == 'function' then discordInput:SetTextInsets(8, 8, 0, 0) end
+    discordInput:SetScript('OnEscapePressed', function(self)
+        if type(self.ClearFocus) == 'function' then self:ClearFocus() end
+    end)
+
+    local discordSave = CreateFrame('Button', nil, discordPanel, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(discordSave, nil, {rounded = true})
+    discordSave:SetSize(116, 28)
+    discordSave:SetPoint('TOPLEFT', discordPanel, 'TOPLEFT', 18, -132)
+    discordSave:SetText(T('Зберегти'))
+
+    local discordStatus = discordPanel:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    discordStatus:SetPoint('LEFT', discordSave, 'RIGHT', 10, 0)
+    discordStatus:SetWidth(164)
+    discordStatus:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(discordStatus, 11) end
+
+    local discordEnabledDraft = false
+    local discordDirty = false
+    local discordStatusToken = 0
+
+    local function setDiscordStatus(msg, isError, autoClear)
+        discordStatusToken = discordStatusToken + 1
+        local token = discordStatusToken
+        if isError then
+            discordStatus:SetTextColor(1, 0.35, 0.35)
+        elseif msg and msg ~= '' and autoClear then
+            discordStatus:SetTextColor(0.41, 0.86, 0.55)
+        else
+            discordStatus:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+        end
+        discordStatus:SetText(msg or '')
+        if autoClear and msg and msg ~= '' and C_Timer and type(C_Timer.After) == 'function' then
+            C_Timer.After(1, function()
+                if discordStatusToken == token and not discordDirty then
+                    local comm = OldKraken.Communication
+                    local cfg = comm and type(comm.GetGuildDiscordConfig) == 'function' and comm:GetGuildDiscordConfig()
+                    if cfg and cfg.enabled and (cfg.url or '') == '' then
+                        discordStatus:SetTextColor(mutedColor[1], mutedColor[2], mutedColor[3])
+                        discordStatus:SetText(T("Вставте посилання, щоб кнопка з'явилась"))
+                    else
+                        discordStatus:SetText('')
+                    end
+                end
+            end)
+        end
+    end
+
+    local function updateDiscordSaveButton()
+        if type(discordSave.SetEnabled) == 'function' then
+            discordSave:SetEnabled(discordDirty)
+        end
+        if type(discordSave.SetAlpha) == 'function' then
+            discordSave:SetAlpha(discordDirty and 1 or 0.45)
+        end
+        if OldKraken.UIStyle and OldKraken.UIStyle.ApplySelection then
+            OldKraken.UIStyle.ApplySelection(discordSave, discordDirty)
+        end
+    end
+
+    local function syncDiscordDirty()
+        local comm = OldKraken.Communication
+        local cfg = comm and type(comm.GetGuildDiscordConfig) == 'function' and comm:GetGuildDiscordConfig() or { enabled = false, url = '' }
+        local rawUrl = type(discordInput.GetText) == 'function' and discordInput:GetText() or ''
+        local trimmedUrl = (rawUrl:gsub('^%s+', ''):gsub('%s+$', ''))
+        discordDirty = trimmedUrl ~= (cfg.url or '')
+        updateDiscordSaveButton()
+        if discordDirty then
+            setDiscordStatus(T('Є незбережені зміни'), false, false)
+        elseif discordEnabledDraft and (cfg.url or '') == '' then
+            setDiscordStatus(T("Вставте посилання, щоб кнопка з'явилась"), false, false)
+        else
+            setDiscordStatus('', false, false)
+        end
+    end
+
+    local function refreshDiscordSettings(fromEvent)
+        local comm = OldKraken.Communication
+        local canEdit = comm and type(comm.CanEditGuildDiscord) == 'function' and comm:CanEditGuildDiscord() == true
+        if type(discordPanel.SetShown) == 'function' then
+            discordPanel:SetShown(canEdit)
+        elseif canEdit then
+            discordPanel:Show()
+        else
+            discordPanel:Hide()
+        end
+        if not canEdit then return end
+        if fromEvent and discordDirty then return end
+        local cfg = type(comm.GetGuildDiscordConfig) == 'function' and comm:GetGuildDiscordConfig() or { enabled = false, url = '' }
+        discordEnabledDraft = cfg.enabled == true
+        setToggle(discordToggle, T('Показувати кнопку Discord'), discordEnabledDraft)
+        discordInput:SetText(cfg.url or '')
+        discordDirty = false
+        updateDiscordSaveButton()
+        if not fromEvent then
+            if discordEnabledDraft and (cfg.url or '') == '' then
+                setDiscordStatus(T("Вставте посилання, щоб кнопка з'явилась"), false, false)
+            else
+                setDiscordStatus('', false, false)
+            end
+        end
+    end
+
+    local function saveDiscordSettings()
+        local comm = OldKraken.Communication
+        if not (comm and type(comm.SetGuildDiscordConfig) == 'function') then return end
+        local rawUrl = type(discordInput.GetText) == 'function' and discordInput:GetText() or ''
+        local ok, resultOrErr = comm:SetGuildDiscordConfig(discordEnabledDraft, rawUrl, true)
+        if ok then
+            if type(discordInput.ClearFocus) == 'function' then discordInput:ClearFocus() end
+            discordInput:SetText((resultOrErr and resultOrErr.url) or '')
+            discordDirty = false
+            updateDiscordSaveButton()
+            setDiscordStatus(T('Збережено'), false, true)
+        else
+            setDiscordStatus(T('Невірне посилання на Discord'), true, false)
+        end
+    end
+
+    discordToggle:SetScript('OnClick', function()
+        discordEnabledDraft = not discordEnabledDraft
+        setToggle(discordToggle, T('Показувати кнопку Discord'), discordEnabledDraft)
+        local comm = OldKraken.Communication
+        if comm and type(comm.SetGuildDiscordConfig) == 'function' then
+            local rawUrl = type(discordInput.GetText) == 'function' and discordInput:GetText() or ''
+            local ok, resultOrErr = comm:SetGuildDiscordConfig(discordEnabledDraft, rawUrl, true)
+            if ok then
+                discordInput:SetText((resultOrErr and resultOrErr.url) or '')
+                discordDirty = false
+                updateDiscordSaveButton()
+                if discordEnabledDraft and ((resultOrErr and resultOrErr.url) or '') == '' then
+                    setDiscordStatus(T("Вставте посилання, щоб кнопка з'явилась"), false, false)
+                else
+                    setDiscordStatus(T('Збережено'), false, true)
+                end
+            else
+                setDiscordStatus(T('Невірне посилання на Discord'), true, false)
+            end
+        end
+    end)
+    discordInput:SetScript('OnTextChanged', function(_, isUserInput)
+        if isUserInput == false then return end
+        syncDiscordDirty()
+    end)
+    discordSave:SetScript('OnClick', saveDiscordSettings)
+    discordInput:SetScript('OnEnterPressed', saveDiscordSettings)
+
     if type(OldKraken.On) == 'function' then
         OldKraken:On('GUILD_ROSTER_ALTS_UPDATED', refreshMainDropdown)
         OldKraken:On('GROUP_FINDER_ALERT_SETTING', refreshAlertButtons)
@@ -905,6 +1184,7 @@ local function createSettings(parent)
         OldKraken:On('ITEM_LINK_LOCALE_SETTING', refreshAlertButtons)
         OldKraken:On('VERSION_STATUS_CHANGED', refreshAlertButtons)
         OldKraken:On('VERSION_SETTING_CHANGED', refreshAlertButtons)
+        OldKraken:On('GUILD_DISCORD_CHANGED', function() refreshDiscordSettings(true) end)
     end
 
     local active = OldKraken.GetLanguage()
@@ -930,11 +1210,12 @@ local function createSettings(parent)
         settings.language = selected
         ReloadUI()
     end)
-    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons(); refreshMainDropdown() end)
+    page:SetScript('OnShow', function() selectLanguage(active); refreshSmartButton(); refreshAlertButtons(); refreshMainDropdown(); refreshDiscordSettings(false) end)
     selectLanguage(active)
     refreshSmartButton()
     refreshAlertButtons()
     refreshMainDropdown()
+    refreshDiscordSettings(false)
     return page
 end
 

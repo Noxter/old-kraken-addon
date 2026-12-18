@@ -38,6 +38,7 @@ local DEFAULTS = {
         minimap = {},
         versionIndicator = true,
         versionChatNotifications = true,
+        guildDiscord = {},
         roster = {
             status = "all",
             sort = "level",

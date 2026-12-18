@@ -27,14 +27,14 @@ Communication.pendingTransmissions = {}
 Communication.reservedReplaySlots = 0
 Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
-local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
+local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,LFGCAN=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    STAPP=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
-    ANNOUNCE=1,UPDATE=1,BUMP=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
-    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1}
+    STAPP=0,STAPPILVL=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
+    ANNOUNCE=1,UPDATE=1,BUMP=1,LFGPUB=1,LFGSYNC=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
+    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
-local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STRESP = true, STFAINV = true, STFAINVR = true }
-local WHISPER_ONLY_KINDS = { STAPP = true, STRESP = true, STFAINV = true, STFAINVR = true }
+local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
+local WHISPER_ONLY_KINDS = { STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
 local PART_BYTES = 80
 local MAX_PARTS = 32
 local MAX_ASSEMBLIES = 1024
@@ -116,14 +116,16 @@ end
 
 local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true, RESPONSE = true,
     UPDATE = true, QUERY = true, SYNC = true, BUMP = true,
+    LFGPUB = true, LFGCAN = true, LFGSYNC = true,
     CEVENT = true, CVNEW = true, CVSTATE = true, CVCANCEL = true, CEVQUERY = true, CEVRSVP = true, CEVAST = true, CEVACT = true, CEVMETA = true,
     WKPROF = true, WKQUERY = true, WKRELAY = true, WRQUERY = true, WRRESULT = true, WRBATCH = true, WRLEARN = true, WRFORGET = true,
     WRQ = true, WRIDX = true, WRGET = true, WRPAGE = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
     WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
     GRALT = true, GRALTQ = true,
-    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STRESP = true,
-    STFA = true, STFARELAY = true, STFAINV = true, STFAINVR = true }
+    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STAPPILVL = true, STRESP = true,
+    STFA = true, STFARELAY = true, STFAILVL = true, STFAINV = true, STFAINVR = true,
+    GCFG = true, GCFGQ = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
@@ -174,11 +176,12 @@ function Communication:ResetTraffic()
 end
 local GROUP_SNAPSHOTS={ANNOUNCE=true,UPDATE=true,SYNC=true,CANCEL=true,BUMP=true}
 local CRITICAL_KINDS={JOIN=true,RESPONSE=true,CANCEL=true,ANNOUNCE=true,UPDATE=true,BUMP=true,
+    LFGPUB=true,LFGCAN=true,
     CEVENT=true,CVNEW=true,CEVRSVP=true,WORDER=true,WOREQ=true,WOPAY=true,WORESULT=true}
 -- Group Finder owns these kinds; every other kind belongs to another subsystem and
 -- must survive a Group Finder state reset.
 local GROUP_FINDER_KINDS={ANNOUNCE=true,CANCEL=true,JOIN=true,RESPONSE=true,
-    UPDATE=true,QUERY=true,SYNC=true,BUMP=true}
+    UPDATE=true,QUERY=true,SYNC=true,BUMP=true,LFGPUB=true,LFGCAN=true,LFGSYNC=true}
 local function groupRecordKey(kind,payload)
     if not GROUP_SNAPSHOTS[kind] and kind~='RESPONSE' and kind~='JOIN' then return end
     local fields,pos={},1
@@ -1006,6 +1009,185 @@ function Communication:CheckVersionNotification()
     Print(string.format(T('Доступна нова версія %s (у вас %s). Оновіть аддон на CurseForge (/okr).'), newest, tostring(localVersion)))
     return true
 end
+
+local DISCORD_MAX_URL = 200
+local DISCORD_QUERY_COOLDOWN = 60
+local DISCORD_REPLY_COOLDOWN = 5
+
+local function GetGuildDiscordStore(self)
+    local settings = OldKraken.DB and OldKraken.DB.settings
+    if type(settings) == 'table' then
+        if type(settings.guildDiscord) ~= 'table' then settings.guildDiscord = {} end
+        return settings.guildDiscord
+    end
+    if type(self.remoteGuildDiscord) ~= 'table' then self.remoteGuildDiscord = {} end
+    return self.remoteGuildDiscord
+end
+
+local function IsAuthorizedDiscordMember(name)
+    local key = PresenceKey(name)
+    if key == '' then return false end
+    local numMembers = GetNumGuildMembers and GetNumGuildMembers() or 0
+    if numMembers <= 0 or type(GetGuildRosterInfo) ~= 'function' then return false end
+    for i = 1, numMembers do
+        local memberName, _, rankIndex = GetGuildRosterInfo(i)
+        if PresenceKey(memberName) == key then
+            return type(rankIndex) == 'number' and rankIndex == 0
+        end
+    end
+    return false
+end
+
+function Communication.NormalizeDiscordURL(raw)
+    if raw == nil then return '', nil end
+    if Secret(raw) or type(raw) ~= 'string' then return nil, 'invalid_url' end
+    local trimmed = (raw:gsub('^%s+', ''):gsub('%s+$', ''))
+    if trimmed == '' then return '', nil end
+    if #trimmed > DISCORD_MAX_URL or trimmed:find('[%z\1-\31\127]') or trimmed:find('%s') then
+        return nil, 'invalid_url'
+    end
+    local lower = trimmed:lower()
+    if lower:find('^discord%.gg/') or lower:find('^discord%.com/') or lower:find('^discordapp%.com/') then
+        trimmed = 'https://' .. trimmed
+        lower = 'https://' .. lower
+    end
+    if not (lower:find('^https?://discord%.gg/%S+$') or lower:find('^https?://discord%.com/%S+$') or lower:find('^https?://discordapp%.com/%S+$')) then
+        return nil, 'invalid_url'
+    end
+    return trimmed, nil
+end
+
+function Communication:CanEditGuildDiscord()
+    return IsInGuild and IsInGuild()
+        and type(IsGuildLeader) == 'function'
+        and IsGuildLeader() == true
+end
+
+function Communication:GetGuildDiscordConfig()
+    local scope = CompatibilityGateScope(self)
+    if not scope then
+        return { enabled = false, url = '', updatedAt = 0, updatedBy = '' }
+    end
+    local store = GetGuildDiscordStore(self)
+    local entry = store[scope]
+    if type(entry) ~= 'table' then
+        return { enabled = false, url = '', updatedAt = 0, updatedBy = '' }
+    end
+    return {
+        enabled = entry.enabled == true,
+        url = type(entry.url) == 'string' and entry.url or '',
+        updatedAt = tonumber(entry.updatedAt) or 0,
+        updatedBy = type(entry.updatedBy) == 'string' and entry.updatedBy or '',
+    }
+end
+
+function Communication:IsGuildDiscordVisible()
+    local cfg = self:GetGuildDiscordConfig()
+    return cfg.enabled == true and type(cfg.url) == 'string' and cfg.url ~= ''
+end
+
+local function packGuildDiscordPayload(entry)
+    return (entry.enabled and '1' or '0') .. '\031' .. tostring(math.floor(tonumber(entry.updatedAt) or 0)) .. '\031' .. (entry.url or '')
+end
+
+local function unpackGuildDiscordPayload(payload)
+    if type(payload) ~= 'string' or payload == '' then return nil end
+    local flag, tsText, rawUrl = payload:match('^([01])\031(%d+)\031(.*)$')
+    if not flag or not tsText then return nil end
+    local updatedAt = tonumber(tsText)
+    if not updatedAt or updatedAt < 0 then return nil end
+    local url, err = Communication.NormalizeDiscordURL(rawUrl)
+    if not url then return nil, err end
+    return {
+        enabled = flag == '1',
+        updatedAt = updatedAt,
+        url = url,
+    }
+end
+
+function Communication:SetGuildDiscordConfig(enabled, rawUrl, broadcast)
+    if not self:CanEditGuildDiscord() then return false, 'unauthorized' end
+    local url, err = self.NormalizeDiscordURL(rawUrl)
+    if not url then return false, err or 'invalid_url' end
+    local scope = CompatibilityGateScope(self)
+    if not scope then return false, 'no_guild' end
+    local store = GetGuildDiscordStore(self)
+    local now = type(GetServerTime) == 'function' and GetServerTime() or (type(time) == 'function' and time() or 0)
+    local prev = type(store[scope]) == 'table' and tonumber(store[scope].updatedAt) or 0
+    if now <= prev then now = prev + 1 end
+    local entry = {
+        enabled = enabled == true,
+        url = url,
+        updatedAt = now,
+        updatedBy = PlayerName() or '',
+    }
+    store[scope] = entry
+    if type(OldKraken.Fire) == 'function' then
+        OldKraken:Fire('GUILD_DISCORD_CHANGED', entry)
+    end
+    if broadcast ~= false and self.ready then
+        self:SendProtocol('GCFG', packGuildDiscordPayload(entry))
+    end
+    return true, entry
+end
+
+function Communication:QueryGuildDiscord(force)
+    if not self.ready or not IsInGuild or not IsInGuild() then return false end
+    local scope = CompatibilityGateScope(self)
+    if not scope then return false end
+    local now = GetTime and GetTime() or 0
+    if not force and self.discordQueriedScope == scope and self.lastDiscordQuery and (now - self.lastDiscordQuery) < DISCORD_QUERY_COOLDOWN then
+        return false
+    end
+    if self:SendProtocol('GCFGQ', '') then
+        self.discordQueriedScope = scope
+        self.lastDiscordQuery = now
+        return true
+    end
+    return false
+end
+
+Communication:RegisterHandler('GCFG', function(sender, payload)
+    if not IsAuthorizedDiscordMember(sender) then return end
+    local parsed = unpackGuildDiscordPayload(payload)
+    if not parsed then return end
+    local scope = CompatibilityGateScope(Communication)
+    if not scope then return end
+    local store = GetGuildDiscordStore(Communication)
+    local existing = store[scope]
+    local existingAt = type(existing) == 'table' and tonumber(existing.updatedAt) or -1
+    if parsed.updatedAt < existingAt then return end
+    if parsed.updatedAt == existingAt and type(existing) == 'table' and existing.enabled == parsed.enabled and existing.url == parsed.url then
+        return
+    end
+    store[scope] = {
+        enabled = parsed.enabled,
+        url = parsed.url,
+        updatedAt = parsed.updatedAt,
+        updatedBy = type(sender) == 'string' and sender or '',
+    }
+    if type(OldKraken.Fire) == 'function' then
+        OldKraken:Fire('GUILD_DISCORD_CHANGED', store[scope])
+    end
+end)
+
+Communication:RegisterHandler('GCFGQ', function()
+    if not Communication:CanEditGuildDiscord() then return end
+    local scope = CompatibilityGateScope(Communication)
+    if not scope then return end
+    local store = GetGuildDiscordStore(Communication)
+    local entry = store[scope]
+    if type(entry) ~= 'table' then return end
+    if (tonumber(entry.updatedAt) or 0) <= 0 and (type(entry.url) ~= 'string' or entry.url == '') then return end
+    local now = GetTime and GetTime() or 0
+    if Communication.lastDiscordReply and (now - Communication.lastDiscordReply) < DISCORD_REPLY_COOLDOWN then
+        return
+    end
+    if Communication:SendProtocol('GCFG', packGuildDiscordPayload(entry)) then
+        Communication.lastDiscordReply = now
+    end
+end)
+
 local function IsSelfPresenceKey(key)
     if key == '' then return false end
     local fullKey, shortKey = PresenceKey(FullPlayerName()), PresenceKey(PlayerName())
@@ -1847,6 +2029,13 @@ local function handleCommFrameEvent(event, ...)
     elseif event == 'GUILD_ROSTER_UPDATE' then
         Communication:ScheduleRosterPresencePrune()
         Communication:PublishCompatibilityGate(false)
+        local canEdit = Communication:CanEditGuildDiscord()
+        if Communication.lastDiscordCanEdit ~= canEdit then
+            Communication.lastDiscordCanEdit = canEdit
+            if type(OldKraken.Fire) == 'function' then
+                OldKraken:Fire('GUILD_DISCORD_CHANGED')
+            end
+        end
     elseif event == 'CHAT_MSG_SYSTEM' then
         Communication:OnSystemMessage(...)
     end
