@@ -448,6 +448,7 @@ end
 local function refreshFestiveHats()
     local style = OldKraken.UIStyle
     local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
+    local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
     local showHat = holiday == 'winter'
     local targets = {
         {frame = button, size = 16},
