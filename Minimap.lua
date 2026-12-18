@@ -446,7 +446,9 @@ local function updateGameMenuVisibility()
 end
 
 local function refreshFestiveHats()
-    local enabled = OldKraken.UIStyle and type(OldKraken.UIStyle.IsFestiveEnabled) == 'function' and OldKraken.UIStyle.IsFestiveEnabled()
+    local style = OldKraken.UIStyle
+    local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
+    local showHat = holiday ~= nil
     local targets = {
         {frame = button, size = 16},
         {frame = libDBIcon and type(libDBIcon.GetMinimapButton) == 'function' and libDBIcon:GetMinimapButton(LDB_NAME), size = 20},
@@ -454,12 +456,17 @@ local function refreshFestiveHats()
     for _, entry in ipairs(targets) do
         local f = entry.frame
         if f then
-            if enabled and not rawget(f, 'santaHat') and OldKraken.UIStyle and OldKraken.UIStyle.ApplySantaHat then
-                f.santaHat = OldKraken.UIStyle.ApplySantaHat(f, f.icon or f, entry.size, 6, 8)
+            if showHat and not rawget(f, 'santaHat') and style and style.ApplySantaHat then
+                f.santaHat = style.ApplySantaHat(f, f.icon or f, entry.size, 6, 8)
             end
             local hat = rawget(f, 'santaHat')
-            if hat and type(hat.SetShown) == 'function' then
-                hat:SetShown(enabled == true)
+            if hat then
+                if showHat and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
+                    hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
+                end
+                if type(hat.SetShown) == 'function' then
+                    hat:SetShown(showHat)
+                end
             end
         end
     end

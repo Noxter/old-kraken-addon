@@ -478,17 +478,18 @@ local function createWindow()
         local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
         local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
         local showWinter = (enabled == true and holiday == 'winter')
+        local showAccessory = (holiday ~= nil)
         if Hub.brandMark then
             local hat = rawget(Hub.brandMark, 'santaHat')
-            if enabled and not hat and style.ApplySantaHat then
+            if showAccessory and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
             end
             if type(hat) == 'table' then
-                if enabled and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
+                if showAccessory and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
                     hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
                 end
-                if type(hat.SetShown) == 'function' then hat:SetShown(enabled == true) end
+                if type(hat.SetShown) == 'function' then hat:SetShown(showAccessory) end
             end
         end
         for _, list in ipairs({Hub.festiveSnowTiles, Hub.festiveGarlandTiles, Hub.festiveGlowTiles}) do
