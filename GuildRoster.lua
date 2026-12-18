@@ -1617,7 +1617,6 @@ local function renderMassRankPanel(scrollOnly)
     end
 
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
-    local muted = colors.mutedText or {0.63, 0.67, 0.73}
     local gold = colors.brandGold or {0.88, 0.69, 0.32}
     local success = colors.success or {0.41, 0.86, 0.55}
     local warning = colors.warning or {1, 0.76, 0.42}
