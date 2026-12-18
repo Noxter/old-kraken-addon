@@ -3562,17 +3562,17 @@ local function CreateRosterWindow(parent)
         rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, 0)
         rosterSubTab:SetActive(true)
 
+        local statsSubTab = OldKraken.UIStyle.Chip(frame, T("Статистика"), {rounded = true, width = 90, height = 26, center = true})
+        statsSubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
+        statsSubTab:SetActive(false)
+
         local hasHistory = OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function"
         local historySubTab
         if hasHistory then
             historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 98, height = 26, center = true})
-            historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
+            historySubTab:SetPoint("TOPLEFT", statsSubTab, "TOPRIGHT", 8, 0)
             historySubTab:SetActive(false)
         end
-
-        local statsSubTab = OldKraken.UIStyle.Chip(frame, T("Статистика"), {rounded = true, width = 90, height = 26, center = true})
-        statsSubTab:SetPoint("TOPLEFT", historySubTab or rosterSubTab, "TOPRIGHT", 8, 0)
-        statsSubTab:SetActive(false)
 
         local function showRosterTab()
             if CloseMemberProfile then CloseMemberProfile() end
@@ -3629,7 +3629,7 @@ local function CreateRosterWindow(parent)
 
         local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 100, height = 26, center = true})
         if type(massRankSubTab) == 'table' then
-            massRankSubTab:SetPoint("TOPLEFT", statsSubTab, "TOPRIGHT", 8, 0)
+            massRankSubTab:SetPoint("TOPLEFT", historySubTab or statsSubTab, "TOPRIGHT", 8, 0)
             if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(false) end
             local function showMassRankTab()
                 if CloseMemberProfile then CloseMemberProfile() end
