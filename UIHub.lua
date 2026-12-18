@@ -480,24 +480,26 @@ local function createWindow()
         local showWinter = (enabled == true and holiday == 'winter')
         local showAccessory = (holiday ~= nil)
         if Hub.brandMark then
+            if holiday == 'halloween' and type(Hub.brandMark.SetTexture) == 'function' then
+                Hub.brandMark:SetTexture(baseMedia .. 'HalloweenKraken.tga')
+            elseif type(Hub.brandMark.SetTexture) == 'function' then
+                Hub.brandMark:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
+            end
             local hat = rawget(Hub.brandMark, 'santaHat')
-            if showAccessory and not hat and style.ApplySantaHat then
+            local showHatOverlay = (showAccessory and holiday ~= 'halloween')
+            if showHatOverlay and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
             end
             if type(hat) == 'table' then
-                if showAccessory and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
+                if showHatOverlay and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
                     hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
                 end
-                if showAccessory and type(hat.ClearAllPoints) == 'function' and type(hat.SetPoint) == 'function' then
+                if showHatOverlay and type(hat.ClearAllPoints) == 'function' and type(hat.SetPoint) == 'function' then
                     hat:ClearAllPoints()
-                    if holiday == 'halloween' then
-                        hat:SetPoint('CENTER', Hub.brandMark, 'CENTER', 0, 19)
-                    else
-                        hat:SetPoint('CENTER', Hub.brandMark, 'CENTER', 11, 17)
-                    end
+                    hat:SetPoint('CENTER', Hub.brandMark, 'CENTER', 11, 17)
                 end
-                if type(hat.SetShown) == 'function' then hat:SetShown(showAccessory) end
+                if type(hat.SetShown) == 'function' then hat:SetShown(showHatOverlay) end
             end
         end
         for _, list in ipairs({Hub.festiveSnowTiles, Hub.festiveGarlandTiles, Hub.festiveGlowTiles}) do
