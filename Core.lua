@@ -76,13 +76,20 @@ local VALID_HOLIDAYS = {
     anniversary = true,
 }
 
-local ORTHODOX_EASTER = {
-    [2026] = { m = 4, d = 12 },
-    [2027] = { m = 5, d = 2 },
-    [2028] = { m = 4, d = 16 },
-    [2029] = { m = 4, d = 8 },
-    [2030] = { m = 4, d = 28 },
-}
+local function orthodoxEasterTimestamp(year)
+    if type(time) ~= 'function' or type(year) ~= 'number' then return nil end
+    local a = year % 4
+    local b = year % 7
+    local c = year % 19
+    local d = (19 * c + 15) % 30
+    local e = (2 * a + 4 * b - d + 34) % 7
+    local m = math.floor((d + e + 114) / 31)
+    local day = ((d + e + 114) % 31) + 1
+    local delta = math.floor(year / 100) - math.floor(year / 400) - 2
+    local julianTs = time({ year = year, month = m, day = day, hour = 12 })
+    if not julianTs then return nil end
+    return julianTs + delta * 86400
+end
 
 local HOLIDAY_ACCESSORIES = {
     winter = 'SantaHat.tga',
@@ -108,11 +115,10 @@ function OldKraken.UIStyle.GetActiveHoliday()
             return 'independence'
         end
     end
-    local e = ORTHODOX_EASTER[dt.year]
-    if e and type(time) == 'function' then
+    local estTs = orthodoxEasterTimestamp(dt.year)
+    if estTs and type(time) == 'function' then
         local curTs = time({ year = dt.year, month = m, day = d, hour = 12 })
-        local estTs = time({ year = dt.year, month = e.m, day = e.d, hour = 12 })
-        if curTs and estTs and math.abs(curTs - estTs) <= 3 * 86400 then
+        if curTs and math.abs(curTs - estTs) <= 3 * 86400 then
             return 'easter'
         end
     end

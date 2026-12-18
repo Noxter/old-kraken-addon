@@ -484,12 +484,14 @@ local function createWindow()
             if brandTex and type(brandTex.SetTexture) == 'function' then
                 if holiday == 'halloween' then
                     brandTex:SetTexture(baseMedia .. 'HalloweenKraken.tga')
+                elseif holiday == 'easter' then
+                    brandTex:SetTexture(baseMedia .. 'EasterKraken.tga')
                 else
                     brandTex:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
                 end
             end
             local hat = rawget(Hub.brandMark, 'santaHat')
-            local showHatOverlay = (showAccessory and holiday ~= 'halloween')
+            local showHatOverlay = (showAccessory and holiday ~= 'halloween' and holiday ~= 'easter')
             if showHatOverlay and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
