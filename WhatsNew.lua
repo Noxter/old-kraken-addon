@@ -8,22 +8,25 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Резервісти понад 40 учасників',
-        desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
+        title = 'Дошка пошуку груп',
+        desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
         icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'statics',
+        tab = 'groups',
+        showOpenButton = true,
     },
     {
-        title = 'Масова зміна рангів',
-        desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_MobileBanking',
-        tab = 'roster',
+        title = 'Рівень предметів (ilvl)',
+        desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
+        icon = 'Interface\\Icons\\INV_Shoulder_22',
+        tab = 'freeAgents',
+        showOpenButton = true,
     },
     {
-        title = 'Фільтр неактивності в ростері',
-        desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = 'roster',
+        title = 'Посилання на Discord гільдії',
+        desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
+        icon = 'Interface\\AddOns\\OldKraken\\Media\\IconDiscord.tga',
+        tab = 'settings',
+        showOpenButton = true,
     },
 }
 
@@ -40,7 +43,16 @@ function WhatsNew:GetCards()
 end
 
 function WhatsNew:CanOpenTab(tabKey)
-    if tabKey == 'roster' then
+    if tabKey == 'settings' then
+        local comm = OldKraken.Communication
+        return comm and type(comm.CanEditGuildDiscord) == 'function' and comm:CanEditGuildDiscord() == true
+    elseif tabKey == 'freeAgents' then
+        local statics = OldKraken.GuildStatics
+        return statics and type(statics.ShowFreeAgents) == 'function'
+    elseif tabKey == 'groups' then
+        local finder = OldKraken.GroupFinder
+        return finder and type(finder.Show) == 'function'
+    elseif tabKey == 'roster' then
         local roster = OldKraken.GuildRoster
         return roster and type(roster.CanManageRoster) == 'function' and roster:CanManageRoster() == true
     end
@@ -113,6 +125,10 @@ local function openTab(tabKey)
         if history and type(history.Show) == 'function' then history:Show() end
     elseif tabKey == 'roster' and OldKraken.GuildRoster and type(OldKraken.GuildRoster.ShowList) == 'function' then
         OldKraken.GuildRoster:ShowList()
+    elseif tabKey == 'groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
+        OldKraken.GroupFinder:Show('lfg')
+    elseif tabKey == 'freeAgents' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.ShowFreeAgents) == 'function' then
+        OldKraken.GuildStatics:ShowFreeAgents()
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage(tabKey)
     elseif tabKey == 'events' and OldKraken.GuildEvents and type(OldKraken.GuildEvents.Show) == 'function' then
