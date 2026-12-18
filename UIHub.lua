@@ -411,7 +411,7 @@ local function createWindow()
 
     if type(frame.CreateTexture) == 'function' then
         local bannerTex = frame:CreateTexture(nil, 'OVERLAY', nil, 2)
-        bannerTex:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
+        bannerTex:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, 0)
         bannerTex:SetSize(WINDOW_WIDTH - 4, 58)
         bannerTex:Hide()
         Hub.festiveBannerTex = bannerTex
