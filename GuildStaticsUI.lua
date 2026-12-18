@@ -1454,7 +1454,7 @@ local function renderAuthor()
                 local attText = T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')
                 local appIlvl = tonumber(app.ilvl) and math.floor(app.ilvl) or nil
                 if appIlvl and appIlvl > 0 then
-                    attText = attText .. string.format(' · ilvl: %d', appIlvl)
+                    attText = attText .. string.format(' · |cffe6edf7ilvl: %d|r', appIlvl)
                 end
                 info:SetText(attText)
 
