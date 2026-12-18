@@ -27,6 +27,14 @@ local VALID_STYLES = { progress = true, casual = true, hardcore = true }
 local VALID_ROLES = { T = true, H = true, D = true }
 local VALID_ATTENDANCE = { full = true, partial = true, reserve = true }
 
+local function normalizeItemLevel(value)
+    local n = tonumber(value)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    n = math.floor(n + 0.5)
+    if n < 1 or n > 999 then return nil end
+    return n
+end
+
 local CLASS_TO_CODE = {
     WARRIOR = 'WR', PALADIN = 'PL', HUNTER = 'HT', ROGUE = 'RG', PRIEST = 'PR',
     DEATHKNIGHT = 'DK', SHAMAN = 'SH', MAGE = 'MG', WARLOCK = 'WL', DRUID = 'DR',
@@ -756,8 +764,8 @@ end
 
 local function applyIncomingApplication(sender, payload)
     if not ensureStorage() then return end
-    local fields = codec._unpackFields(payload, 9)
-    if not fields or #fields ~= 9 then return end
+    local fields = codec._unpackFields(payload, 10)
+    if not fields or (#fields ~= 9 and #fields ~= 10) then return end
     local appId, staticId, applicant, classFile, level, role, attendance, note, createdAt =
         fields[1], fields[2], fields[3], fields[4], tonumber(fields[5]), fields[6], fields[7], fields[8], tonumber(fields[9])
     if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
@@ -765,6 +773,11 @@ local function applyIncomingApplication(sender, payload)
     if not VALID_ROLES[role] or not VALID_ATTENDANCE[attendance] then return end
     if type(note) ~= 'string' or #note > MAX_NOTE_BYTES or note:find('[%z\1-\31\127]') then return end
     if not createdAt or createdAt < 0 then return end
+    local ilvl = nil
+    if #fields == 10 and fields[10] ~= '' then
+        ilvl = normalizeItemLevel(fields[10])
+        if not ilvl then return end
+    end
 
     local s = storage.items[staticId]
     if not s or s.rl ~= identity then return end
@@ -793,6 +806,7 @@ local function applyIncomingApplication(sender, payload)
         sentBy = sender,
         classFile = classFile,
         level = level,
+        ilvl = ilvl,
         role = role,
         attendance = attendance,
         note = note,
@@ -1198,12 +1212,23 @@ function Statics:RemoveRosterMember(staticId, memberName)
     return true
 end
 
+local function getPlayerEquippedItemLevel(charName)
+    if charName and identity and charName ~= identity then return nil end
+    if type(GetAverageItemLevel) ~= 'function' then return nil end
+    local ok, overall, equipped = pcall(GetAverageItemLevel)
+    if not ok then return nil end
+    return normalizeItemLevel(equipped) or normalizeItemLevel(overall)
+end
+
 local function sendPendingApplication(app)
     if not app or app.status ~= 'pending' or app.origin ~= identity or not comm or not comm.ready then return false end
     local s = storage.items[app.staticId]
     if not s or s.relayed or s.rl ~= app.rl or not isMemberOnline(s.rl) then return false end
-    local payload = codec._pack({app.id, app.staticId, app.applicant, app.classFile,
-        tostring(app.level), app.role, app.attendance, app.note or '', tostring(app.createdAt)})
+    local fields = {app.id, app.staticId, app.applicant, app.classFile,
+        tostring(app.level), app.role, app.attendance, app.note or '', tostring(app.createdAt)}
+    local ilvl = normalizeItemLevel(app.ilvl)
+    if ilvl then fields[10] = tostring(ilvl) end
+    local payload = codec._pack(fields)
     local ok, commId = comm:SendProtocol('STAPP', payload, s.rl)
     if ok then app.commId = commId; app.delivery = 'sent' end
     return ok
@@ -1255,6 +1280,7 @@ function Statics:SubmitApplication(staticId, params)
     local now = nowTime()
     local appId = makeId('ap')
     local isSelf = (s.rl == identity)
+    local ilvl = normalizeItemLevel(params.ilvl) or getPlayerEquippedItemLevel(applicant)
 
     local myApp = {
         id = appId,
@@ -1264,6 +1290,7 @@ function Statics:SubmitApplication(staticId, params)
         applicant = applicant,
         classFile = classFile,
         level = level,
+        ilvl = ilvl,
         role = role,
         attendance = attendance,
         note = note,
@@ -1281,6 +1308,7 @@ function Statics:SubmitApplication(staticId, params)
             sentBy = identity,
             classFile = classFile,
             level = level,
+            ilvl = ilvl,
             role = role,
             attendance = attendance,
             note = note,
@@ -1725,14 +1753,16 @@ local function encodeFreeAgent(fa, activeFlag)
         tostring(fa.updatedAt or 0),
         activeFlag and '1' or '0',
     }
+    local ilvl = activeFlag and normalizeItemLevel(fa.ilvl) or nil
+    if ilvl then fields[14] = tostring(ilvl) end
     local payload = codec._pack(fields)
     if not payload or #payload > 2560 then return nil end
     return payload
 end
 
 local function decodeFreeAgent(payload)
-    local fields = codec._unpackFields(payload, 13)
-    if not fields or #fields ~= 13 then return nil end
+    local fields = codec._unpackFields(payload, 14)
+    if not fields or (#fields ~= 13 and #fields ~= 14) then return nil end
     local name, owner, cls, lvl = fields[1], fields[2], fields[3], tonumber(fields[4])
     local roles = decodeRolesBits(fields[5])
     local days = decodeDaysBits(fields[6])
@@ -1748,11 +1778,17 @@ local function decodeFreeAgent(payload)
     if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
     if not updatedAt or updatedAt < 0 then return nil end
     if activeFlag ~= '0' and activeFlag ~= '1' then return nil end
+    local ilvl = nil
+    if #fields == 14 and fields[14] ~= '' then
+        ilvl = normalizeItemLevel(fields[14])
+        if not ilvl then return nil end
+    end
     return {
         name = name,
         owner = owner,
         classFile = CODE_TO_CLASS[cls] or cls,
         level = lvl,
+        ilvl = ilvl,
         roles = roles,
         days = days,
         timeStart = timeStart,
@@ -2149,11 +2185,13 @@ function Statics:PublishFreeAgent(opts)
     local tomb = storage.freeAgentTombstones[name]
     local rev = math.max(existing and existing.rev or 0, tomb and tomb.rev or 0) + 1
     local now = nowTime()
+    local ilvl = normalizeItemLevel(opts.ilvl) or getPlayerEquippedItemLevel(name)
     local fa = {
         name = name,
         owner = identity,
         classFile = opts.classFile or 'WARRIOR',
         level = tonumber(opts.level) or 60,
+        ilvl = ilvl,
         roles = roles,
         days = days,
         timeStart = timeStart,

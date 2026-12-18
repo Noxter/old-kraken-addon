@@ -1451,7 +1451,12 @@ local function renderAuthor()
 
                 local info = makeLabel(aCard, 11, false, c.mutedText)
                 info:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -28)
-                info:SetText(T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні'))
+                local attText = T(ATTENDANCE_LABELS[app.attendance] or app.attendance or 'Стабільно всі дні')
+                local appIlvl = tonumber(app.ilvl) and math.floor(app.ilvl) or nil
+                if appIlvl and appIlvl > 0 then
+                    attText = attText .. string.format(' · ilvl %d', appIlvl)
+                end
+                info:SetText(attText)
 
                 if hasNote then
                     local quoteBar = aCard:CreateTexture(nil, 'ARTWORK')
@@ -2830,9 +2835,12 @@ local function renderFreeAgents()
         dot:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -14)
         dot:SetTexture(onlineAlias and ONLINE_TEX or OFFLINE_TEX)
 
+        local ilvlVal = tonumber(fa.ilvl) and math.floor(fa.ilvl) or nil
+        local hasIlvl = ilvlVal and ilvlVal > 0
+
         local nameLbl = makeLabel(card, 14, true, c.text)
         nameLbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
-        nameLbl:SetWidth(226)
+        nameLbl:SetWidth(hasIlvl and 168 or 226)
         nameLbl:SetJustifyH('LEFT')
         nameLbl:SetText(coloredName(fa.name, fa.classFile))
 
@@ -2853,6 +2861,16 @@ local function renderFreeAgents()
         armoryBtn:SetScript('OnClick', function()
             showArmoryDialog(fa.name)
         end)
+
+        if hasIlvl then
+            local ilvlBadge = UIStyle.PanelFrame(card, 'panelEdge')
+            ilvlBadge:SetSize(52, 22)
+            ilvlBadge:SetPoint('RIGHT', armoryBtn, 'LEFT', -6, 0)
+            tintBorder(ilvlBadge, c.brandGold, 0.35)
+            local ilvlLbl = makeLabel(ilvlBadge, 11, true, c.brandGold)
+            ilvlLbl:SetPoint('CENTER')
+            ilvlLbl:SetText(string.format('ilvl %d', ilvlVal))
+        end
 
         local roleX = 12
         for _, rKey in ipairs(fa.roles or {}) do

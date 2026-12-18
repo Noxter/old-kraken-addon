@@ -150,6 +150,12 @@ def test_whisper_fail_closed_and_self_app_local():
     lua.execute('''
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
+        local sentProtos = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            sentProtos[#sentProtos + 1] = { kind = kind, payload = payload, target = target }
+            return origSend(self, kind, payload, target)
+        end
 
         -- 1. Self-application must NEVER call SendProtocol / queue addon messages
         local own, err = S:SaveStatic({
@@ -288,6 +294,12 @@ def test_tombstone_and_owner_auth_and_announce():
     lua.execute('''
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
+        local sentProtos = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            sentProtos[#sentProtos + 1] = { kind = kind, payload = payload, target = target }
+            return origSend(self, kind, payload, target)
+        end
         local s = S:SaveStatic({
             name = 'Онікс', size = 20, style = 'casual', loot = 'MS > OS',
             days = { 'Сб' }, timeStart = '19:00', timeEnd = '21:00',
@@ -1532,6 +1544,12 @@ def test_reserve_beyond_40_main_caps_and_transitions():
     rl_lua.execute('''
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
+        local sentProtos = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            sentProtos[#sentProtos + 1] = { kind = kind, payload = payload, target = target }
+            return origSend(self, kind, payload, target)
+        end
 
         -- Check 10, 20, 40 main caps with reserve beyond 40
         for _, cap in ipairs({ 10, 20, 40 }) do
@@ -1610,6 +1628,12 @@ def test_writer_validation_and_precommit_atomicity():
     rl_lua.execute('''
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
+        local sentProtos = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            sentProtos[#sentProtos + 1] = { kind = kind, payload = payload, target = target }
+            return origSend(self, kind, payload, target)
+        end
         local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
 
         -- 1. SaveStatic rejects invalid / sparse / >248 rosters without mutating storage or comm
@@ -1758,6 +1782,127 @@ def test_legacy_rl_40_cap_compatibility():
     ''')
 
 
+def test_item_level_free_agents_and_applications():
+    lua = make_env('Гравець')
+    lua.execute('''
+        function GetAverageItemLevel() return 44.0625, 43.625, 44.0625 end
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local sentProtos = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            sentProtos[#sentProtos + 1] = { kind = kind, payload = payload, target = target }
+            return origSend(self, kind, payload, target)
+        end
+
+        -- Alt group so Гравець can publish for Твінк too
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'Гравець' or name == 'Твінк' then
+                    return { members = { 'Гравець', 'Твінк' } }
+                end
+                return nil
+            end
+        }
+
+        -- 1. PublishFreeAgent for current identity captures equipped ilvl (43.625 -> 44)
+        local faSelf = S:PublishFreeAgent({
+            name = 'Гравець',
+            classFile = 'MAGE',
+            level = 60,
+            roles = { 'D' },
+            days = { 'Пн' },
+            timeStart = '19:00',
+            timeEnd = '23:00',
+            style = 'progress',
+            note = 'LF static',
+        })
+        assert(faSelf and faSelf.ilvl == 44, 'own free agent must round equipped ilvl to 44')
+
+        local lastStfa = nil
+        for _, m in ipairs(sentProtos) do
+            if m.kind == 'STFA' then lastStfa = m.payload end
+        end
+        assert(lastStfa ~= nil, 'STFA payload sent')
+
+        -- 2. PublishFreeAgent for an alt must NOT copy current character ilvl
+        local faAlt = S:PublishFreeAgent({
+            name = 'Твінк',
+            classFile = 'WARRIOR',
+            level = 58,
+            roles = { 'T' },
+            days = { 'Вт' },
+            timeStart = '20:00',
+            timeEnd = '23:00',
+            style = 'casual',
+            note = '',
+        })
+        assert(faAlt and faAlt.ilvl == nil, 'alt free agent must not inherit logged-in char ilvl')
+
+        -- 3. Receiver decodes modern 14-field STFA (with ilvl) and legacy 13-field STFA (without ilvl)
+        local rlLua = OldKraken
+        S._applyIncomingFreeAgent('Гравець', lastStfa, false)
+        local legacyPayload = OldKraken.GroupFinder._pack({
+            'СтарийАгент', 'СтарийАгент', 'PR', '60', '010', '1000000',
+            '19:00', '23:00', 'progress', 'legacy', '1', tostring(GetServerTime()), '1'
+        })
+        S._applyIncomingFreeAgent('СтарийАгент', legacyPayload, false)
+        local list = S:GetFreeAgents({})
+        local gotSelf, gotLegacy
+        for _, item in ipairs(list) do
+            if item.name == 'Гравець' then gotSelf = item end
+            if item.name == 'СтарийАгент' then gotLegacy = item end
+        end
+        assert(gotSelf and gotSelf.ilvl == 44, 'decoded STFA keeps ilvl 44')
+        assert(gotLegacy and gotLegacy.ilvl == nil, 'legacy 13-field STFA decodes cleanly without ilvl')
+
+        -- Invalid 14th field rejected
+        local badPayload = OldKraken.GroupFinder._pack({
+            'ПоганийАгент', 'ПоганийАгент', 'PR', '60', '010', '1000000',
+            '19:00', '23:00', 'progress', 'bad', '1', tostring(GetServerTime()), '1', 'abc'
+        })
+        S._applyIncomingFreeAgent('ПоганийАгент', badPayload, false)
+        for _, item in ipairs(S:GetFreeAgents({})) do
+            assert(item.name ~= 'ПоганийАгент', 'invalid ilvl field must be rejected')
+        end
+
+        -- 4. SubmitApplication captures equipped ilvl for current identity and skips it for alt
+        local st = S:SaveStatic({
+            name = 'Статик ІЛВЛ', size = 20, style = 'progress', loot = 'MS > OS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            needs = { T = 2, H = 4, D = 10 }, open = true,
+        })
+        local okSelf, appIdSelf = S:SubmitApplication(st.id, {
+            applicant = 'Гравець', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'hi',
+        })
+        assert(okSelf, 'self application submitted')
+        local okAlt, appIdAlt = S:SubmitApplication(st.id, {
+            applicant = 'Твінк', classFile = 'WARRIOR', level = 58, role = 'T', attendance = 'full', note = 'alt',
+        })
+        assert(okAlt, 'alt application submitted')
+
+        local inbox = S:GetInboxForStatic(st.id)
+        local inboxByApplicant = {}
+        for _, app in ipairs(inbox) do inboxByApplicant[app.applicant] = app end
+        assert(inboxByApplicant['Гравець'] and inboxByApplicant['Гравець'].ilvl == 44, 'inbox app preserves ilvl 44')
+        assert(inboxByApplicant['Твінк'] and inboxByApplicant['Твінк'].ilvl == nil, 'alt inbox app has nil ilvl')
+
+        -- 5. Incoming STAPP supports both 10-field (with ilvl) and 9-field (legacy) payloads
+        local modernStapp = OldKraken.GroupFinder._pack({
+            'ap_mod_1', st.id, 'Модерн', 'MAGE', '60', 'D', 'full', 'note', tostring(GetServerTime()), '47'
+        })
+        local legacyStapp = OldKraken.GroupFinder._pack({
+            'ap_leg_1', st.id, 'Легасі', 'PRIEST', '60', 'H', 'full', 'note', tostring(GetServerTime())
+        })
+        comm.handlers['STAPP']('Модерн', 'WHISPER', modernStapp)
+        comm.handlers['STAPP']('Легасі', 'WHISPER', legacyStapp)
+        inboxByApplicant = {}
+        for _, app in ipairs(S:GetInboxForStatic(st.id)) do inboxByApplicant[app.applicant] = app end
+        assert(inboxByApplicant['Модерн'] and inboxByApplicant['Модерн'].ilvl == 47, '10-field STAPP decodes ilvl')
+        assert(inboxByApplicant['Легасі'] and inboxByApplicant['Легасі'].ilvl == nil, '9-field STAPP decodes cleanly')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -1783,4 +1928,5 @@ if __name__ == '__main__':
     test_legacy_payload_276_and_decoder_limits()
     test_writer_validation_and_precommit_atomicity()
     test_legacy_rl_40_cap_compatibility()
+    test_item_level_free_agents_and_applications()
     print('Guild Statics checks passed')
