@@ -2155,6 +2155,202 @@ def test_item_level_sidecar_compatibility_and_security():
     ''')
 
 
+def test_free_agent_outbound_relay_ilvl_order_and_fields():
+    lua = make_env(player_name='Ретранслятор')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local comm = OldKraken.Communication
+        local G = OldKraken.GroupFinder
+        local now = GetServerTime()
+
+        comm.rosterPresence['Агент1-Forever'] = true
+        comm.rosterVersions['Агент1-Forever'] = '0.5.18-alpha.1'
+
+        local scheduledRelay = nil
+        C_Timer = {
+            After = function(_, fn)
+                scheduledRelay = fn
+            end
+        }
+
+        -- Seed an authoritative non-relayed Free Agent with ilvl = 52 at rev = 3
+        S._applyIncomingFreeAgent('Агент1', G._pack({
+            'Агент1', 'Агент1', 'MG', '60', '001', '1000000',
+            '19:00', '23:00', 'progress', 'relay_note', '3', tostring(now), '1'
+        }), false)
+        S._applyIncomingFreeAgentIlvl('Агент1', G._pack({ 'Агент1', 'Агент1', '3', '52' }))
+
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        local fa = db.freeAgents['Агент1']
+        assert(fa and not fa.relayed and fa.rev == 3 and fa.ilvl == 52,
+            'precondition: authoritative FA with ilvl=52 stored')
+
+        local sendLog = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            local ok, cid = origSend(self, kind, payload, target)
+            sendLog[#sendLog + 1] = { kind = kind, payload = payload, target = target, ok = ok, cid = cid }
+            return ok, cid
+        end
+
+        S._syncMyFreeAgents(now)
+        assert(scheduledRelay ~= nil, 'relay timer callback must be scheduled')
+        scheduledRelay()
+
+        assert(#sendLog == 2, 'outbound relay must send STFARELAY followed by STFAILVL')
+        assert(sendLog[1].kind == 'STFARELAY', 'first outbound call must be STFARELAY')
+        assert(sendLog[2].kind == 'STFAILVL', 'second outbound call must be STFAILVL')
+        assert(#comm.queue >= 2, 'comm.queue must contain queued frames for both messages')
+        local seenSidecar = false
+        local relayFrames, sidecarFrames = 0, 0
+        for _, qentry in ipairs(comm.queue) do
+            local qkind = qentry.job and qentry.job.kind
+            if qkind == 'STFARELAY' then
+                assert(not seenSidecar, 'STFARELAY frames must precede STFAILVL in comm.queue')
+                relayFrames = relayFrames + 1
+            elseif qkind == 'STFAILVL' then
+                seenSidecar = true
+                sidecarFrames = sidecarFrames + 1
+            end
+        end
+        assert(relayFrames >= 1 and sidecarFrames >= 1,
+            'comm.queue must contain both STFARELAY and STFAILVL frames in order')
+
+        local baseFields = G._unpackFields(sendLog[1].payload, 20)
+        assert(baseFields and #baseFields == 13, 'STFARELAY base payload must remain exactly 13 fields')
+        assert(baseFields[1] == 'Агент1' and baseFields[2] == 'Агент1'
+            and baseFields[11] == '3' and baseFields[13] == '1',
+            'STFARELAY base payload must carry profile identity, rev, and active flag')
+
+        local sideFields = G._unpackFields(sendLog[2].payload, 10)
+        assert(sideFields and #sideFields == 4, 'STFAILVL sidecar must carry 4 fields')
+        assert(sideFields[1] == 'Агент1' and sideFields[2] == 'Агент1'
+            and sideFields[3] == '3' and sideFields[4] == '52',
+            'STFAILVL sidecar must bind to exact name, owner, rev, and ilvl')
+
+        -- If STFARELAY fails to enqueue, STFAILVL must not be sent
+        comm.queue = {}
+        sendLog = {}
+        comm.SendProtocol = function(self, kind, payload, target)
+            sendLog[#sendLog + 1] = { kind = kind }
+            return false, 'queue full'
+        end
+        S._syncMyFreeAgents(now)
+        assert(scheduledRelay ~= nil, 'relay timer callback must be scheduled on retry')
+        scheduledRelay()
+        assert(#sendLog == 1 and sendLog[1].kind == 'STFARELAY',
+            'STFAILVL must not be sent if STFARELAY enqueue fails')
+
+        -- If fa.ilvl is nil, STFARELAY is still sent (13 fields) without STFAILVL
+        comm.SendProtocol = function(self, kind, payload, target)
+            local ok, cid = origSend(self, kind, payload, target)
+            sendLog[#sendLog + 1] = { kind = kind, payload = payload }
+            return ok, cid
+        end
+        sendLog = {}
+        fa.ilvl = nil
+        S._syncMyFreeAgents(now)
+        scheduledRelay()
+        assert(#sendLog == 1 and sendLog[1].kind == 'STFARELAY',
+            'without ilvl, relay sends only 13-field STFARELAY')
+        local noIlvlFields = G._unpackFields(sendLog[1].payload, 20)
+        assert(noIlvlFields and #noIlvlFields == 13, 'STFARELAY without ilvl must still be 13 fields')
+    ''')
+
+
+def test_free_agent_sidecar_before_base_drop_and_sync_recovery():
+    sender_lua = make_env(player_name='Агент1')
+    recv_lua = make_env(player_name='Гравець')
+
+    sender_lua.execute('''
+        function GetAverageItemLevel() return 54.0, 49.0, 54.0 end
+        OldKraken.Communication.rosterPresence['Гравець-Forever'] = true
+        OldKraken.Communication.rosterVersions['Гравець-Forever'] = '0.5.18-alpha.1'
+    ''')
+    recv_lua.execute('''
+        OldKraken.Communication.rosterPresence['Агент1-Forever'] = true
+        OldKraken.Communication.rosterVersions['Агент1-Forever'] = '0.5.18-alpha.1'
+    ''')
+
+    def drain_queue(src_lua):
+        src_lua.execute('''
+            local msgs = {}
+            for _, job in ipairs(OldKraken.Communication.queue) do
+                msgs[#msgs + 1] = { job.job and job.job.kind, job.message, job.channel or 'GUILD' }
+            end
+            OldKraken.Communication.queue = {}
+            _G._DRAINED_MSGS = msgs
+        ''')
+        return list(src_lua.eval('_G._DRAINED_MSGS').values())
+
+    def deliver_msgs(msgs, dst_lua, sender):
+        for item in msgs:
+            dst_lua.globals()._MSG = item[2]
+            dst_lua.globals()._CHAN = item[3]
+            dst_lua.globals()._SENDER = sender
+            dst_lua.execute("OldKraken.Communication:OnAddonMessage('OLDKRKN', _MSG, _CHAN, _SENDER)")
+
+    # Sender publishes Free Agent (queues STFA + STFAILVL)
+    sender_lua.execute('''
+        local fa, err = OldKraken.GuildStatics:PublishFreeAgent({
+            roles = { 'D' },
+            days = { 'Пн' },
+            timeStart = '19:00',
+            timeEnd = '23:00',
+            style = 'progress',
+            note = 'BeforeBase',
+        })
+        assert(fa ~= nil and fa.rev == 1 and fa.ilvl == 49, err or 'publish failed')
+    ''')
+
+    initial_msgs = drain_queue(sender_lua)
+    stfa_msgs = [m for m in initial_msgs if m[1] == 'STFA']
+    stfailvl_msgs = [m for m in initial_msgs if m[1] == 'STFAILVL']
+    assert len(stfa_msgs) >= 1 and len(stfailvl_msgs) >= 1
+
+    # 1. Deliver STFAILVL BEFORE base STFA: orphan sidecar must be safely dropped
+    deliver_msgs(stfailvl_msgs, recv_lua, 'Агент1')
+    recv_lua.execute('''
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        assert(db.freeAgents['Агент1'] == nil,
+            'orphan STFAILVL before base STFA must not create a Free Agent profile')
+    ''')
+
+    # 2. Deliver base STFA afterwards: profile exists with nil ilvl
+    deliver_msgs(stfa_msgs, recv_lua, 'Агент1')
+    recv_lua.execute('''
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        local fa = db.freeAgents['Агент1']
+        assert(fa ~= nil and fa.rev == 1 and fa.note == 'BeforeBase',
+            'base STFA must create Free Agent profile')
+        assert(fa.ilvl == nil,
+            'base STFA without subsequent sidecar leaves ilvl nil')
+    ''')
+
+    # 3. Trigger existing sync mechanism (RequestSync -> STQ -> _syncMyFreeAgents -> STFA + STFAILVL)
+    recv_lua.execute('''
+        local ok = OldKraken.GuildStatics:RequestSync(true)
+        assert(ok == true, 'RequestSync must queue STQ')
+    ''')
+    sync_query_msgs = drain_queue(recv_lua)
+    assert len(sync_query_msgs) >= 1 and sync_query_msgs[0][1] == 'STQ'
+    deliver_msgs(sync_query_msgs, sender_lua, 'Гравець')
+
+    sync_reply_msgs = drain_queue(sender_lua)
+    assert any(m[1] == 'STFA' for m in sync_reply_msgs) and any(m[1] == 'STFAILVL' for m in sync_reply_msgs), \
+        'sender sync reply must re-emit STFA and STFAILVL'
+    deliver_msgs(sync_reply_msgs, recv_lua, 'Агент1')
+
+    recv_lua.execute('''
+        local db = OldKraken.DB.statics.guilds['Forever\001Old Kraken']
+        local fa = db.freeAgents['Агент1']
+        assert(fa ~= nil and fa.rev == 1 and fa.note == 'BeforeBase',
+            'sync recovery must preserve exact Free Agent profile without duplication')
+        assert(fa.ilvl == 49,
+            'existing sync mechanism must recover ilvl=49 after sidecar-before-base drop')
+    ''')
+
+
 if __name__ == '__main__':
     test_armory_slug_and_utf8_lower()
     test_worst_case_40_member_serialization()
@@ -2182,4 +2378,6 @@ if __name__ == '__main__':
     test_legacy_rl_40_cap_compatibility()
     test_item_level_free_agents_and_applications()
     test_item_level_sidecar_compatibility_and_security()
+    test_free_agent_outbound_relay_ilvl_order_and_fields()
+    test_free_agent_sidecar_before_base_drop_and_sync_recovery()
     print('Guild Statics checks passed')
