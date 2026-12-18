@@ -11,7 +11,7 @@ LOCALE = (ROOT / "Locale.lua").read_text(encoding="utf-8")
 
 # Execute production holiday-selection/accessory functions in Lua 5.1.
 start = CORE.index("local VALID_HOLIDAYS =")
-end = CORE.index("\\nlocal function addOutline", start)
+end = CORE.index("\nlocal function addOutline", start)
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.execute("""
 OldKraken = {
