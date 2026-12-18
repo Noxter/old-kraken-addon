@@ -470,7 +470,6 @@ local function createWindow()
         halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 58 },
         independence = { tex = 'IndependenceRibbon.tga', h = 58 },
         easter = { tex = 'SpringBlossom.tga', h = 58 },
-        anniversary = { glow = 'AnniversarySparks.tga', h = 58 },
     }
 
     function Hub.RefreshFestiveDecor()

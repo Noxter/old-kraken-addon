@@ -73,7 +73,6 @@ local VALID_HOLIDAYS = {
     halloween = true,
     independence = true,
     easter = true,
-    anniversary = true,
 }
 
 local function orthodoxEasterTimestamp(year)
@@ -96,7 +95,6 @@ local HOLIDAY_ACCESSORIES = {
     halloween = 'WitchHat.tga',
     independence = 'TridentBadge.tga',
     easter = 'EasterEgg.tga',
-    anniversary = 'GoldCrown.tga',
 }
 
 function OldKraken.UIStyle.GetActiveHoliday()
@@ -1612,7 +1610,7 @@ function OldKraken:HandleHolidayCommand(command)
     sub = (sub:gsub("^%s+", ""):gsub("%s+$", ""))
     if sub == "" or sub == "status" then
         local active = self.UIStyle.GetActiveHoliday() or "none"
-        self:Print("Свято: " .. active .. " | Використання: /okr holiday [winter|halloween|independence|easter|anniversary|off|auto]")
+        self:Print("Свято: " .. active .. " | Використання: /okr holiday [winter|halloween|independence|easter|off|auto]")
         return true
     elseif sub == "auto" or sub == "reset" then
         self.UIStyle._holidayOverride = nil
@@ -1624,7 +1622,7 @@ function OldKraken:HandleHolidayCommand(command)
         self.UIStyle._holidayOverride = sub
         self:Print("Демо-свято: " .. sub)
     else
-        self:Print("Використання: /okr holiday [winter|halloween|independence|easter|anniversary|off|auto]")
+        self:Print("Використання: /okr holiday [winter|halloween|independence|easter|off|auto]")
         return true
     end
     if type(self.Fire) == "function" then self:Fire("FESTIVE_DECOR_SETTING") end
