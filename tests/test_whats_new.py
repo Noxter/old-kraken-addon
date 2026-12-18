@@ -159,9 +159,11 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 3)
+    assert(#wn:GetCards() == 6)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
+    assert(wn:CanOpenTab('groups') == true)
+    assert(wn:CanOpenTab('settings') == true)
     canManageRoster = false
     assert(wn:CanOpenTab('roster') == false, 'roster shortcut must be hidden without rank permission')
     canManageRoster = true
@@ -224,9 +226,33 @@ lua.execute('''
             enDesc = 'Filter and sort the roster by last login time to quickly find inactive members.',
             tab = 'roster',
         },
+        {
+            title = 'Дошка пошуку груп',
+            desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
+            enTitle = 'Guild Group Finder Board',
+            enDesc = 'Post your own listings and find guild groups by activity, role, and category.',
+            tab = 'groups',
+            showOpenButton = true,
+        },
+        {
+            title = 'Рівень предметів у заявках',
+            desc = 'Рівень предметів передається окремими сумісними повідомленнями для заявок до статиків і карток вільних агентів.',
+            enTitle = 'Item Level in Applications',
+            enDesc = 'Item level is sent in separate compatible messages for static applications and Free Agent cards.',
+            tab = 'statics',
+            showOpenButton = true,
+        },
+        {
+            title = 'Посилання Discord гільдії',
+            desc = 'ГМ може налаштувати посилання Discord у налаштуваннях, щоб учасники бачили кнопку переходу.',
+            enTitle = 'Guild Discord Link',
+            enDesc = 'The Guild Master can configure a Discord link in Settings so members can see a link button.',
+            tab = 'settings',
+            showOpenButton = true,
+        },
     }
     local cards = wn:GetCards()
-    assert(#cards == 3 and #expected == 3, 'release must show exactly three 0.5.17 cards')
+    assert(#cards == 6 and #expected == 6, '0.5.18 must retain three 0.5.17 cards and add three new cards')
     local stale = {
         'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
@@ -242,18 +268,29 @@ lua.execute('''
     end
 
     -- Three cards must fit the existing 3-column grid with dynamic single-row height.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 310, 'unexpected WhatsNew window size')
+    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size')
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
     end
-    assert(#panels == 3, 'all three cards must be created at 270x152')
+    assert(#panels == 6, 'all six cards must be created at 270x152')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 0, '0.5.17 cards should not render Open buttons')
+    assert(#openButtons == 3, 'only the three new 0.5.18 cards should render Open buttons')
+    for i, card in ipairs(cards) do
+        if card.showOpenButton then
+            assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
+        end
+    end
+    openButtons[1].scripts.OnClick()
+    assert(shownPages[#shownPages] == 'groups', 'LFG card must open Groups')
+    openButtons[2].scripts.OnClick()
+    assert(shownPages[#shownPages] == 'statics', 'item-level card must open Statics')
+    openButtons[3].scripts.OnClick()
+    assert(shownPages[#shownPages] == 'settings', 'Discord card must open Settings')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
