@@ -1785,9 +1785,11 @@ def test_legacy_rl_40_cap_compatibility():
 def test_item_level_free_agents_and_applications():
     lua = make_env('Гравець')
     lua.execute('''
-        function GetAverageItemLevel() return 44.0625, 43.625, 44.0625 end
+        -- Distinct overall (52.4 -> 52) vs equipped (43.625 -> 44) to prove equipped is chosen
+        function GetAverageItemLevel() return 52.4, 43.625, 52.4 end
         local S = OldKraken.GuildStatics
         local comm = OldKraken.Communication
+        comm.rosterVersions['Лидер'] = '0.5.18-alpha.1'
         local sentProtos = {}
         local origSend = comm.SendProtocol
         comm.SendProtocol = function(self, kind, payload, target)
@@ -1805,7 +1807,8 @@ def test_item_level_free_agents_and_applications():
             end
         }
 
-        -- 1. PublishFreeAgent for current identity captures equipped ilvl (43.625 -> 44)
+        -- 1. PublishFreeAgent for current identity captures equipped ilvl (44, not overall 52)
+        --    and sends 13-field STFA + 4-field STFAILVL
         local faSelf = S:PublishFreeAgent({
             name = 'Гравець',
             classFile = 'MAGE',
@@ -1817,15 +1820,20 @@ def test_item_level_free_agents_and_applications():
             style = 'progress',
             note = 'LF static',
         })
-        assert(faSelf and faSelf.ilvl == 44, 'own free agent must round equipped ilvl to 44')
+        assert(faSelf and faSelf.ilvl == 44, 'own free agent must pick equipped ilvl (44), not overall (52)')
 
-        local lastStfa = nil
+        local lastStfa, lastStfaIlvl = nil, nil
         for _, m in ipairs(sentProtos) do
             if m.kind == 'STFA' then lastStfa = m.payload end
+            if m.kind == 'STFAILVL' then lastStfaIlvl = m.payload end
         end
         assert(lastStfa ~= nil, 'STFA payload sent')
+        assert(#OldKraken.GroupFinder._unpackFields(lastStfa, 20) == 13, 'STFA base payload must remain 13 fields')
+        assert(lastStfaIlvl ~= nil, 'STFAILVL sidecar sent')
+        assert(#OldKraken.GroupFinder._unpackFields(lastStfaIlvl, 10) == 4, 'STFAILVL sidecar must have 4 fields')
 
-        -- 2. PublishFreeAgent for an alt must NOT copy current character ilvl
+        -- 2. PublishFreeAgent for an alt must NOT copy current character ilvl and must NOT send STFAILVL
+        sentProtos = {}
         local faAlt = S:PublishFreeAgent({
             name = 'Твінк',
             classFile = 'WARRIOR',
@@ -1838,68 +1846,312 @@ def test_item_level_free_agents_and_applications():
             note = '',
         })
         assert(faAlt and faAlt.ilvl == nil, 'alt free agent must not inherit logged-in char ilvl')
+        local altStfa, altStfaIlvl = nil, nil
+        for _, m in ipairs(sentProtos) do
+            if m.kind == 'STFA' then altStfa = m.payload end
+            if m.kind == 'STFAILVL' then altStfaIlvl = m.payload end
+        end
+        assert(altStfa ~= nil and #OldKraken.GroupFinder._unpackFields(altStfa, 20) == 13, 'alt STFA sent with 13 fields')
+        assert(altStfaIlvl == nil, 'STFAILVL must not be sent when ilvl is nil')
 
-        -- 3. Receiver decodes modern 14-field STFA (with ilvl) and legacy 13-field STFA (without ilvl)
-        local rlLua = OldKraken
-        S._applyIncomingFreeAgent('Гравець', lastStfa, false)
+        -- RemoveFreeAgent tombstone must NOT send STFAILVL
+        sentProtos = {}
+        assert(S:RemoveFreeAgent('Гравець') == true, 'RemoveFreeAgent succeeds')
+        local tombStfa, tombIlvl = nil, nil
+        for _, m in ipairs(sentProtos) do
+            if m.kind == 'STFA' then tombStfa = m.payload end
+            if m.kind == 'STFAILVL' then tombIlvl = m.payload end
+        end
+        assert(tombStfa ~= nil and #OldKraken.GroupFinder._unpackFields(tombStfa, 20) == 13, 'tombstone STFA has 13 fields')
+        assert(tombIlvl == nil, 'tombstone must not send STFAILVL')
+
+        -- 3. Receiver decodes 13-field STFA (without ilvl) and applies valid STFAILVL sidecar
+        local otherFaPayload = OldKraken.GroupFinder._pack({
+            'ІншийАгент', 'ІншийАгент', 'PR', '60', '010', '1000000',
+            '19:00', '23:00', 'progress', 'hi', '1', tostring(GetServerTime()), '1'
+        })
+        S._applyIncomingFreeAgent('ІншийАгент', otherFaPayload, false)
+        local otherIlvlPayload = OldKraken.GroupFinder._pack({ 'ІншийАгент', 'ІншийАгент', '1', '46' })
+        S._applyIncomingFreeAgentIlvl('ІншийАгент', otherIlvlPayload)
+
         local legacyPayload = OldKraken.GroupFinder._pack({
             'СтарийАгент', 'СтарийАгент', 'PR', '60', '010', '1000000',
             '19:00', '23:00', 'progress', 'legacy', '1', tostring(GetServerTime()), '1'
         })
         S._applyIncomingFreeAgent('СтарийАгент', legacyPayload, false)
         local list = S:GetFreeAgents({})
-        local gotSelf, gotLegacy
+        local gotOther, gotLegacy
         for _, item in ipairs(list) do
-            if item.name == 'Гравець' then gotSelf = item end
+            if item.name == 'ІншийАгент' then gotOther = item end
             if item.name == 'СтарийАгент' then gotLegacy = item end
         end
-        assert(gotSelf and gotSelf.ilvl == 44, 'decoded STFA keeps ilvl 44')
-        assert(gotLegacy and gotLegacy.ilvl == nil, 'legacy 13-field STFA decodes cleanly without ilvl')
+        assert(gotOther and gotOther.ilvl == 46, 'STFAILVL updates matching FA profile')
+        assert(gotLegacy and gotLegacy.ilvl == nil, '13-field STFA without sidecar decodes cleanly without ilvl')
 
-        -- Invalid 14th field rejected
-        local badPayload = OldKraken.GroupFinder._pack({
+        -- Reject 14-field STFA (strict 13-field decoder)
+        local bad14Payload = OldKraken.GroupFinder._pack({
             'ПоганийАгент', 'ПоганийАгент', 'PR', '60', '010', '1000000',
-            '19:00', '23:00', 'progress', 'bad', '1', tostring(GetServerTime()), '1', 'abc'
+            '19:00', '23:00', 'progress', 'bad', '1', tostring(GetServerTime()), '1', '44'
         })
-        S._applyIncomingFreeAgent('ПоганийАгент', badPayload, false)
+        S._applyIncomingFreeAgent('ПоганийАгент', bad14Payload, false)
         for _, item in ipairs(S:GetFreeAgents({})) do
-            assert(item.name ~= 'ПоганийАгент', 'invalid ilvl field must be rejected')
+            assert(item.name ~= 'ПоганийАгент', '14-field STFA must be rejected by strict 13-field decoder')
         end
 
-        -- 4. SubmitApplication captures equipped ilvl for current identity and skips it for alt
+        -- 4. SubmitApplication to remote RL sends 9-field STAPP + 4-field STAPPILVL for self,
+        --    and only 9-field STAPP (no STAPPILVL) for alt
+        local remoteStaticPayload = S._encodeStatic({
+            id = 'st_rem_1', name = 'Віддалений', rl = 'Лидер', size = 20,
+            style = 'progress', loot = 'MS > OS', days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 2, H = 4, D = 10 }, desc = '', roster = {}, rev = 1, updatedAt = GetServerTime(),
+        })
+        comm.handlers['STNEW']('Лидер', 'GUILD', remoteStaticPayload)
+
+        sentProtos = {}
+        local okRemSelf, appIdRemSelf = S:SubmitApplication('st_rem_1', {
+            applicant = 'Гравець', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'hi',
+        })
+        assert(okRemSelf, 'remote self application submitted')
+        local stappMsg, stappIlvlMsg
+        for _, m in ipairs(sentProtos) do
+            if m.kind == 'STAPP' then stappMsg = m end
+            if m.kind == 'STAPPILVL' then stappIlvlMsg = m end
+        end
+        assert(stappMsg and stappMsg.target == 'Лидер', 'STAPP sent to RL')
+        assert(#OldKraken.GroupFinder._unpackFields(stappMsg.payload, 20) == 9, 'STAPP base payload must remain 9 fields')
+        assert(stappIlvlMsg and stappIlvlMsg.target == 'Лидер', 'STAPPILVL sent to same RL')
+        local appIlvlFields = OldKraken.GroupFinder._unpackFields(stappIlvlMsg.payload, 10)
+        assert(#appIlvlFields == 4 and appIlvlFields[1] == appIdRemSelf and appIlvlFields[2] == 'st_rem_1' and appIlvlFields[3] == 'Гравець' and appIlvlFields[4] == '44',
+            'STAPPILVL must carry {appId, staticId, applicant, ilvl}')
+
+        sentProtos = {}
+        local okRemAlt, appIdRemAlt = S:SubmitApplication('st_rem_1', {
+            applicant = 'Твінк', classFile = 'WARRIOR', level = 58, role = 'T', attendance = 'full', note = 'alt',
+        })
+        assert(okRemAlt, 'remote alt application submitted')
+        local altStappMsg, altStappIlvlMsg
+        for _, m in ipairs(sentProtos) do
+            if m.kind == 'STAPP' then altStappMsg = m end
+            if m.kind == 'STAPPILVL' then altStappIlvlMsg = m end
+        end
+        assert(altStappMsg and #OldKraken.GroupFinder._unpackFields(altStappMsg.payload, 20) == 9, 'alt STAPP sent with 9 fields')
+        assert(altStappIlvlMsg == nil, 'STAPPILVL must not be sent when ilvl is nil')
+
+        -- 5. Own static SubmitApplication + incoming 9-field STAPP + STAPPILVL sidecar
         local st = S:SaveStatic({
             name = 'Статик ІЛВЛ', size = 20, style = 'progress', loot = 'MS > OS',
             days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
             needs = { T = 2, H = 4, D = 10 }, open = true,
         })
-        local okSelf, appIdSelf = S:SubmitApplication(st.id, {
+        local okSelf = S:SubmitApplication(st.id, {
             applicant = 'Гравець', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'hi',
         })
         assert(okSelf, 'self application submitted')
-        local okAlt, appIdAlt = S:SubmitApplication(st.id, {
+        local okAlt = S:SubmitApplication(st.id, {
             applicant = 'Твінк', classFile = 'WARRIOR', level = 58, role = 'T', attendance = 'full', note = 'alt',
         })
         assert(okAlt, 'alt application submitted')
 
-        local inbox = S:GetInboxForStatic(st.id)
-        local inboxByApplicant = {}
-        for _, app in ipairs(inbox) do inboxByApplicant[app.applicant] = app end
-        assert(inboxByApplicant['Гравець'] and inboxByApplicant['Гравець'].ilvl == 44, 'inbox app preserves ilvl 44')
-        assert(inboxByApplicant['Твінк'] and inboxByApplicant['Твінк'].ilvl == nil, 'alt inbox app has nil ilvl')
-
-        -- 5. Incoming STAPP supports both 10-field (with ilvl) and 9-field (legacy) payloads
-        local modernStapp = OldKraken.GroupFinder._pack({
-            'ap_mod_1', st.id, 'Модерн', 'MAGE', '60', 'D', 'full', 'note', tostring(GetServerTime()), '47'
+        local baseStapp = OldKraken.GroupFinder._pack({
+            'ap_mod_1', st.id, 'Модерн', 'MAGE', '60', 'D', 'full', 'note', tostring(GetServerTime())
         })
-        local legacyStapp = OldKraken.GroupFinder._pack({
+        local legStapp = OldKraken.GroupFinder._pack({
             'ap_leg_1', st.id, 'Легасі', 'PRIEST', '60', 'H', 'full', 'note', tostring(GetServerTime())
         })
-        comm.handlers['STAPP']('Модерн', 'WHISPER', modernStapp)
-        comm.handlers['STAPP']('Легасі', 'WHISPER', legacyStapp)
-        inboxByApplicant = {}
+        comm.handlers['STAPP']('Модерн', 'WHISPER', baseStapp)
+        comm.handlers['STAPPILVL']('Модерн', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_mod_1', st.id, 'Модерн', '47' }))
+        comm.handlers['STAPP']('Легасі', 'WHISPER', legStapp)
+
+        local inboxByApplicant = {}
         for _, app in ipairs(S:GetInboxForStatic(st.id)) do inboxByApplicant[app.applicant] = app end
-        assert(inboxByApplicant['Модерн'] and inboxByApplicant['Модерн'].ilvl == 47, '10-field STAPP decodes ilvl')
-        assert(inboxByApplicant['Легасі'] and inboxByApplicant['Легасі'].ilvl == nil, '9-field STAPP decodes cleanly')
+        assert(inboxByApplicant['Гравець'] and inboxByApplicant['Гравець'].ilvl == 44, 'inbox app preserves ilvl 44')
+        assert(inboxByApplicant['Твінк'] and inboxByApplicant['Твінк'].ilvl == nil, 'alt inbox app has nil ilvl')
+        assert(inboxByApplicant['Модерн'] and inboxByApplicant['Модерн'].ilvl == 47, '9-field STAPP + STAPPILVL sets ilvl 47')
+        assert(inboxByApplicant['Легасі'] and inboxByApplicant['Легасі'].ilvl == nil, '9-field STAPP without sidecar decodes cleanly')
+    ''')
+
+
+def test_item_level_sidecar_compatibility_and_security():
+    # 1. Verify Communication routing, priority, and WHISPER_ONLY_KINDS
+    lua = make_env('Гравець')
+    lua.execute('''
+        local comm = OldKraken.Communication
+        function GetAverageItemLevel() return 50.0, 45.0, 50.0 end
+        local S = OldKraken.GuildStatics
+        comm.rosterVersions['Лидер'] = '0.5.18-alpha.1'
+        comm.rosterPresence['Лидер'] = GetTime()
+        comm.rosterPresence['Зловмисник'] = GetTime()
+
+        -- STAPPILVL on GUILD must be rejected by OnAddonMessage (WHISPER_ONLY_KINDS)
+        local st = S:SaveStatic({
+            name = 'Секюр Статик', size = 20, style = 'progress', loot = 'MS > OS',
+            days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            needs = { T = 2, H = 4, D = 10 }, open = true,
+        })
+        comm.handlers['STAPP']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({
+            'ap_sec_1', st.id, 'Заявник', 'MAGE', '60', 'D', 'full', 'hi', tostring(GetServerTime())
+        }))
+
+        -- Simulate GUILD-channel GF2^STAPPILVL delivery: must be ignored
+        local hex = ''
+        local raw = OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Заявник', '99' })
+        for i = 1, #raw do hex = hex .. string.format('%02X', raw:byte(i)) end
+        comm:OnAddonMessage('OLDKRKN', 'GF2^STAPPILVL^id1^1^1^' .. hex, 'GUILD', 'Заявник')
+        local inbox = S:GetInboxForStatic(st.id)
+        assert(inbox[1] and inbox[1].ilvl == nil, 'STAPPILVL via GUILD must be rejected')
+
+        -- Spoofed sender on STAPPILVL (not app.sentBy) must not update ilvl
+        comm.handlers['STAPPILVL']('Зловмисник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Заявник', '99' }))
+        assert(inbox[1].ilvl == nil, 'STAPPILVL from wrong sender must not update ilvl')
+
+        -- Mismatched appId / staticId / applicant must not update ilvl
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_wrong', st.id, 'Заявник', '48' }))
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', 'st_wrong', 'Заявник', '48' }))
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Інший', '48' }))
+        assert(inbox[1].ilvl == nil, 'mismatched STAPPILVL correlation must not update ilvl')
+
+        -- Invalid ilvl values must not update ilvl
+        for _, bad in ipairs({ '', '0', '-5', '1000', 'abc' }) do
+            comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Заявник', bad }))
+        end
+        assert(inbox[1].ilvl == nil, 'invalid ilvl in STAPPILVL must not update ilvl')
+
+        -- Non-existent app must not be created by STAPPILVL
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_ghost', st.id, 'Привид', '48' }))
+        assert(#S:GetInboxForStatic(st.id) == 1, 'STAPPILVL must not create application')
+
+        -- Valid STAPPILVL updates ilvl, and duplicate STAPPILVL does not duplicate app
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Заявник', '48' }))
+        comm.handlers['STAPPILVL']('Заявник', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_sec_1', st.id, 'Заявник', '48' }))
+        assert(#S:GetInboxForStatic(st.id) == 1 and inbox[1].ilvl == 48, 'valid STAPPILVL updates exact app without duplication')
+
+        -- Accept/reject still works even if sidecar was never received
+        comm.handlers['STAPP']('БезСайдкара', 'WHISPER', OldKraken.GroupFinder._pack({
+            'ap_no_ilvl', st.id, 'БезСайдкара', 'PRIEST', '60', 'H', 'full', 'hi', tostring(GetServerTime())
+        }))
+        local okDec = S:DecideApplication('ap_no_ilvl', 'accepted')
+        assert(okDec == true, 'RL can accept application without STAPPILVL sidecar')
+
+        -- 2. Drop of STAPPILVL must NOT reset app.commId / app.delivery or schedule retry
+        local remStatic = S._encodeStatic({
+            id = 'st_drop_1', name = 'РЛСтатик', rl = 'Лидер', size = 20,
+            style = 'progress', loot = 'MS > OS', days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 2, H = 4, D = 10 }, desc = '', roster = {}, rev = 1, updatedAt = GetServerTime(),
+        })
+        comm.handlers['STNEW']('Лидер', 'GUILD', remStatic)
+        local sentIds = {}
+        local origSend = comm.SendProtocol
+        comm.SendProtocol = function(self, kind, payload, target)
+            local ok, cid = origSend(self, kind, payload, target)
+            sentIds[kind] = cid
+            return ok, cid
+        end
+        local okApp, appId = S:SubmitApplication('st_drop_1', {
+            applicant = 'Гравець', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'test',
+        })
+        assert(okApp and sentIds['STAPP'] and sentIds['STAPPILVL'], 'both STAPP and STAPPILVL queued')
+        local myApp = S:GetMyAppFor('st_drop_1', 'Гравець')
+        assert(myApp.commId == sentIds['STAPP'], 'app.commId must track STAPP, not STAPPILVL')
+        assert(myApp.delivery == 'sent', 'app.delivery is sent')
+
+        OldKraken:Fire('COMM_WHISPER_DROPPED', 'STAPPILVL', 'Лидер', 'whisper_dropped', sentIds['STAPPILVL'])
+        assert(myApp.commId == sentIds['STAPP'] and myApp.delivery == 'sent',
+            'dropping STAPPILVL must not alter STAPP commId or delivery state')
+
+        -- When SendProtocol for STAPP fails (RL offline), STAPPILVL must NOT be sent
+        comm.SendProtocol = origSend
+        local calledKinds = {}
+        comm.SendProtocol = function(self, kind, payload, target)
+            calledKinds[kind] = (calledKinds[kind] or 0) + 1
+            return false, 'whisper unavailable'
+        end
+        local remStatic2 = S._encodeStatic({
+            id = 'st_off_1', name = 'ОфлайнСтатик', rl = 'Офлайн', size = 20,
+            style = 'progress', loot = 'MS > OS', days = { 'Пн' }, timeStart = '20:00', timeEnd = '23:00',
+            open = true, needs = { T = 2, H = 4, D = 10 }, desc = '', roster = {}, rev = 1, updatedAt = GetServerTime(),
+        })
+        comm.handlers['STNEW']('Офлайн', 'GUILD', remStatic2)
+        S:SubmitApplication('st_off_1', {
+            applicant = 'Гравець', classFile = 'MAGE', level = 60, role = 'D', attendance = 'full', note = 'off',
+        })
+        assert(not calledKinds['STAPPILVL'], 'STAPPILVL must not be sent when STAPP fails or RL is offline')
+        comm.SendProtocol = origSend
+
+        -- 3. STFAILVL authority, correlation, and relay rules
+        -- Non-existent FA must not be created by STFAILVL
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '1', '45' }))
+        assert(not OldKraken.DB.statics.guilds['Forever\001Old Kraken'].freeAgents['Агент1'],
+            'STFAILVL must not create non-existent FA')
+
+        -- Authoritative FA: only owner/name/alt-group can update, exact rev+owner required
+        S._applyIncomingFreeAgent('Агент1', OldKraken.GroupFinder._pack({
+            'Агент1', 'Агент1', 'MG', '60', '001', '1000000',
+            '19:00', '23:00', 'progress', 'note', '2', tostring(GetServerTime()), '1'
+        }), false)
+        -- Wrong rev / wrong owner / unauthorized sender / invalid ilvl
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '1', '45' }))
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '3', '45' }))
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Чужий', '2', '45' }))
+        S._applyIncomingFreeAgentIlvl('Чужий', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '2', '45' }))
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '2', '0' }))
+        local fa1 = OldKraken.DB.statics.guilds['Forever\001Old Kraken'].freeAgents['Агент1']
+        assert(fa1 and fa1.ilvl == nil, 'invalid/mismatched/unauthorized STFAILVL must not update authoritative FA')
+
+        -- Valid STFAILVL updates authoritative FA; duplicate does not duplicate
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '2', '45' }))
+        S._applyIncomingFreeAgentIlvl('Агент1', OldKraken.GroupFinder._pack({ 'Агент1', 'Агент1', '2', '45' }))
+        assert(fa1.ilvl == 45, 'valid STFAILVL updates authoritative FA')
+
+        -- Relayed FA: accepts STFAILVL from valid non-owner/non-alt relayer, rejects from owner/alt
+        S._applyIncomingFreeAgent('Ретранслятор', OldKraken.GroupFinder._pack({
+            'РелейАгент', 'РелейАгент', 'WR', '60', '100', '1000000',
+            '19:00', '23:00', 'casual', 'rel', '1', tostring(GetServerTime()), '1'
+        }), true)
+        local faRel = OldKraken.DB.statics.guilds['Forever\001Old Kraken'].freeAgents['РелейАгент']
+        assert(faRel and faRel.relayed == true and faRel.ilvl == nil, 'relayed FA starts with nil ilvl')
+        S._applyIncomingFreeAgentIlvl('РелейАгент', OldKraken.GroupFinder._pack({ 'РелейАгент', 'РелейАгент', '1', '51' }))
+        assert(faRel.ilvl == nil, 'relayed FA must reject STFAILVL from owner when fa.relayed is true')
+        S._applyIncomingFreeAgentIlvl('Ретранслятор', OldKraken.GroupFinder._pack({ 'РелейАгент', 'РелейАгент', '1', '51' }))
+        assert(faRel.ilvl == 51, 'relayed FA accepts STFAILVL from valid non-owner guild relayer')
+
+        -- 4. 0.5.17 compatibility simulation: 0.5.17 drops STFAILVL on GUILD and ignores STAPPILVL on WHISPER
+        --    while accepting 13-field STFA and 9-field STAPP
+        local legacyAccepted = { stfa = nil, stapp = nil, droppedGuild = 0, ignoredWhisper = 0 }
+        local legacyValidTypes = { STFA = true, STFARELAY = true, STAPP = true }
+        local legacyUnicast = { STAPP = true }
+        local function simulate0517Receive(kind, channel, payload)
+            if channel == 'GUILD' then
+                if not legacyValidTypes[kind] then
+                    legacyAccepted.droppedGuild = legacyAccepted.droppedGuild + 1
+                    return
+                end
+                if kind == 'STFA' then
+                    local f = OldKraken.GroupFinder._unpackFields(payload, 13)
+                    if f and #f == 13 then legacyAccepted.stfa = f end
+                end
+            elseif channel == 'WHISPER' then
+                if not legacyUnicast[kind] then
+                    legacyAccepted.ignoredWhisper = legacyAccepted.ignoredWhisper + 1
+                    return
+                end
+                if kind == 'STAPP' then
+                    local f = OldKraken.GroupFinder._unpackFields(payload, 9)
+                    if f and #f == 9 then legacyAccepted.stapp = f end
+                end
+            end
+        end
+        simulate0517Receive('STFA', 'GUILD', OldKraken.GroupFinder._pack({
+            'Гравець', 'Гравець', 'MG', '60', '001', '1000000', '19:00', '23:00', 'progress', 'hi', '1', tostring(GetServerTime()), '1'
+        }))
+        simulate0517Receive('STFAILVL', 'GUILD', OldKraken.GroupFinder._pack({ 'Гравець', 'Гравець', '1', '45' }))
+        simulate0517Receive('STAPP', 'WHISPER', OldKraken.GroupFinder._pack({
+            'ap_1', 'st_1', 'Гравець', 'MAGE', '60', 'D', 'full', 'hi', tostring(GetServerTime())
+        }))
+        simulate0517Receive('STAPPILVL', 'WHISPER', OldKraken.GroupFinder._pack({ 'ap_1', 'st_1', 'Гравець', '45' }))
+        assert(legacyAccepted.stfa ~= nil and #legacyAccepted.stfa == 13, '0.5.17 accepts 13-field STFA')
+        assert(legacyAccepted.stapp ~= nil and #legacyAccepted.stapp == 9, '0.5.17 accepts 9-field STAPP')
+        assert(legacyAccepted.droppedGuild == 1 and legacyAccepted.ignoredWhisper == 1,
+            '0.5.17 drops STFAILVL and ignores STAPPILVL without blocking base data')
     ''')
 
 
@@ -1929,4 +2181,5 @@ if __name__ == '__main__':
     test_writer_validation_and_precommit_atomicity()
     test_legacy_rl_40_cap_compatibility()
     test_item_level_free_agents_and_applications()
+    test_item_level_sidecar_compatibility_and_security()
     print('Guild Statics checks passed')

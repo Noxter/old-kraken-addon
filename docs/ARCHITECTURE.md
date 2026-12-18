@@ -10,7 +10,7 @@
 
 ## 6. Транспорт: `Communication.lua`
 
-Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STRESP`, `STFAINV`, `STFAINVR`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STRESP`/`STFAINV`/`STFAINVR` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
+Уся широкомовна комунікація йде через гільдійний канал (`'GUILD'`). Для адресних типів `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STAPPILVL`, `STRESP`, `STFAINV`, `STFAINVR`) використовується `'WHISPER'`: `WRGET`/`WRPAGE` мають фолбек у `'GUILD'` для старих/невідомих версій або `self`, адресований `GRALT` без сумісного `'WHISPER'` відкидається без фолбеку, а `STAPP`/`STAPPILVL`/`STRESP`/`STFAINV`/`STFAINVR` є `WHISPER`-only. На прийомі `'WHISPER'` приймаються лише дозволені `GF2^`-типи від відправників із підтвердженою `GUILD`-присутністю; `GRALT` додатково вимагає версію `>= 0.5.8-alpha.2` (`WHISPER_MIN_VERSION`). Невідомі/некоректні `GF2`-типи відхиляються до реєстрації presence. Детальну матрицю сумісності між версіями див. у `docs/PROTOCOL_COMPATIBILITY.md`. Жодних `PARTY`/`RAID`/`CHANNEL`.
 
 ### Кадр
 
@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.
@@ -58,7 +58,7 @@
 
 ### Типи повідомлень: закритий whitelist
 
-`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **54 типи.**
+`VALID_TYPES` — **закритий перелік**; `RegisterHandler` відхиляє невідомий kind, нефункцію і дублікат. **56 типів.**
 
 Додаєш новий тип — обов'язково:
 1. дописати в `VALID_TYPES`;
@@ -76,7 +76,7 @@
 - **Workshop (замовлення)**: `WORDER`/`WORELAY` → `encode(o)` (maxFields 80); `WOREQ` → `{owner,id,action,version,assignment}`; `WOPAY` → `{owner,id,assignment,amount}`; `WOERROR` → 5 полів; `WOQUERY` → `""`; `WORESULT`/`WORESR` → 8 полів. **`WOACT` і `WOPAYR` — свідомо порожні заглушки** (релейник не може довести особу актора).
 
 - **Guild Roster (альти, `GuildRosterAlts`):** `GRALT` → `{main,epoch,seq,n,name1..nameK}` (maxFields 24, `GUILD` broadcast або адресна відповідь `WHISPER`); `GRALTQ` → `""` (`GUILD` запит синхрону).
-- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER`, `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан; `STFA`/`STFARELAY`/`STFAINV`/`STFAINVR` — анкети вільних агентів, їхня ретрансляція (із відновленням власної анкети для групи альтів автора) та приватні `WHISPER`-only запрошення й відповіді. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
+- **Guild Statics:** `STNEW`/`STUPD`/`STSYNC` передають знімок статика; `STDEL` — tombstone видалення; `STQ` — запит синхронізації; `STAPP` — приватна заявка учасника через `WHISPER` (з необов'язковим sidecar `STAPPILVL`), `STRESP` — приватне рішення РЛ через `WHISPER`; `STRELAY` — неперевірена кешована копія статика, яка не ретранслюється й не перезаписує авторитетний стан; `STFA`/`STFARELAY`/`STFAINV`/`STFAINVR` — анкети вільних агентів (з необов'язковим sidecar `STFAILVL`), їхня ретрансляція (із відновленням власної анкети для групи альтів автора) та приватні `WHISPER`-only запрошення й відповіді. Модуль також надає `InviteAll` для послідовного запрошення доступних онлайн-персонажів лише з основного `s.roster` (резервні заявки не включаються); перевіряються поточна група/рейд, права лідера/помічника, бойовий стан і ліміти API. Деталі payload формуються та перевіряються в `GuildStatics.lua`.
 
 ### Кодек
 

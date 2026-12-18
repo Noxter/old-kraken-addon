@@ -764,8 +764,8 @@ end
 
 local function applyIncomingApplication(sender, payload)
     if not ensureStorage() then return end
-    local fields = codec._unpackFields(payload, 10)
-    if not fields or (#fields ~= 9 and #fields ~= 10) then return end
+    local fields = codec._unpackFields(payload, 9)
+    if not fields or #fields ~= 9 then return end
     local appId, staticId, applicant, classFile, level, role, attendance, note, createdAt =
         fields[1], fields[2], fields[3], fields[4], tonumber(fields[5]), fields[6], fields[7], fields[8], tonumber(fields[9])
     if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) then return end
@@ -773,11 +773,6 @@ local function applyIncomingApplication(sender, payload)
     if not VALID_ROLES[role] or not VALID_ATTENDANCE[attendance] then return end
     if type(note) ~= 'string' or #note > MAX_NOTE_BYTES or note:find('[%z\1-\31\127]') then return end
     if not createdAt or createdAt < 0 then return end
-    local ilvl = nil
-    if #fields == 10 and fields[10] ~= '' then
-        ilvl = normalizeItemLevel(fields[10])
-        if not ilvl then return end
-    end
 
     local s = storage.items[staticId]
     if not s or s.rl ~= identity then return end
@@ -806,7 +801,6 @@ local function applyIncomingApplication(sender, payload)
         sentBy = sender,
         classFile = classFile,
         level = level,
-        ilvl = ilvl,
         role = role,
         attendance = attendance,
         note = note,
@@ -816,6 +810,25 @@ local function applyIncomingApplication(sender, payload)
     }
     chatInfo(string.format(T('Нова заявка у статик «%s» від %s.'), s.name, applicant))
     fireChanged('GUILD_STATICS_NEW_APP', appId)
+end
+
+local function applyIncomingApplicationIlvl(sender, payload)
+    if not ensureStorage() then return end
+    local fields = codec._unpackFields(payload, 4)
+    if not fields or #fields ~= 4 then return end
+    local appId, staticId, applicant, ilvl = fields[1], fields[2], fields[3], normalizeItemLevel(fields[4])
+    if not validText(appId, 1, 32) or not validText(staticId, 1, 32) or not validText(applicant, 1, 64) or not ilvl then return end
+
+    local s = storage.items[staticId]
+    if not s or s.rl ~= identity then return end
+
+    local app = storage.inboxApps[appId]
+    if type(app) ~= 'table' or app.status ~= 'pending' then return end
+    if app.staticId ~= staticId or app.applicant ~= applicant or app.sentBy ~= sender then return end
+
+    if app.ilvl == ilvl then return end
+    app.ilvl = ilvl
+    fireChanged()
 end
 
 local function applyIncomingResponse(sender, payload)
@@ -853,9 +866,11 @@ if comm and type(comm.RegisterHandler) == 'function' then
     comm:RegisterHandler('STDEL', function(sender, _, payload) applyIncomingDelete(sender, payload) end)
     comm:RegisterHandler('STQ', function() applyIncomingQuery() end)
     comm:RegisterHandler('STAPP', function(sender, _, payload) applyIncomingApplication(sender, payload) end)
+    comm:RegisterHandler('STAPPILVL', function(sender, _, payload) applyIncomingApplicationIlvl(sender, payload) end)
     comm:RegisterHandler('STRESP', function(sender, _, payload) applyIncomingResponse(sender, payload) end)
     comm:RegisterHandler('STFA', function(sender, _, payload) if Statics._applyIncomingFreeAgent then Statics._applyIncomingFreeAgent(sender, payload, false) end end)
     comm:RegisterHandler('STFARELAY', function(sender, _, payload) if Statics._applyIncomingFreeAgent then Statics._applyIncomingFreeAgent(sender, payload, true) end end)
+    comm:RegisterHandler('STFAILVL', function(sender, _, payload) if Statics._applyIncomingFreeAgentIlvl then Statics._applyIncomingFreeAgentIlvl(sender, payload) end end)
     comm:RegisterHandler('STFAINV', function(sender, _, payload) if Statics._applyIncomingFaInvite then Statics._applyIncomingFaInvite(sender, payload) end end)
     comm:RegisterHandler('STFAINVR', function(sender, _, payload) if Statics._applyIncomingFaInviteResponse then Statics._applyIncomingFaInviteResponse(sender, payload) end end)
 end
@@ -1224,13 +1239,17 @@ local function sendPendingApplication(app)
     if not app or app.status ~= 'pending' or app.origin ~= identity or not comm or not comm.ready then return false end
     local s = storage.items[app.staticId]
     if not s or s.relayed or s.rl ~= app.rl or not isMemberOnline(s.rl) then return false end
-    local fields = {app.id, app.staticId, app.applicant, app.classFile,
-        tostring(app.level), app.role, app.attendance, app.note or '', tostring(app.createdAt)}
-    local ilvl = normalizeItemLevel(app.ilvl)
-    if ilvl then fields[10] = tostring(ilvl) end
-    local payload = codec._pack(fields)
+    local payload = codec._pack({app.id, app.staticId, app.applicant, app.classFile,
+        tostring(app.level), app.role, app.attendance, app.note or '', tostring(app.createdAt)})
     local ok, commId = comm:SendProtocol('STAPP', payload, s.rl)
-    if ok then app.commId = commId; app.delivery = 'sent' end
+    if ok then
+        app.commId = commId
+        app.delivery = 'sent'
+        local ilvl = normalizeItemLevel(app.ilvl)
+        if ilvl then
+            comm:SendProtocol('STAPPILVL', codec._pack({app.id, app.staticId, app.applicant, tostring(ilvl)}), s.rl)
+        end
+    end
     return ok
 end
 
@@ -1753,16 +1772,14 @@ local function encodeFreeAgent(fa, activeFlag)
         tostring(fa.updatedAt or 0),
         activeFlag and '1' or '0',
     }
-    local ilvl = activeFlag and normalizeItemLevel(fa.ilvl) or nil
-    if ilvl then fields[14] = tostring(ilvl) end
     local payload = codec._pack(fields)
     if not payload or #payload > 2560 then return nil end
     return payload
 end
 
 local function decodeFreeAgent(payload)
-    local fields = codec._unpackFields(payload, 14)
-    if not fields or (#fields ~= 13 and #fields ~= 14) then return nil end
+    local fields = codec._unpackFields(payload, 13)
+    if not fields or #fields ~= 13 then return nil end
     local name, owner, cls, lvl = fields[1], fields[2], fields[3], tonumber(fields[4])
     local roles = decodeRolesBits(fields[5])
     local days = decodeDaysBits(fields[6])
@@ -1778,17 +1795,11 @@ local function decodeFreeAgent(payload)
     if not rev or rev < 1 or math.floor(rev) ~= rev then return nil end
     if not updatedAt or updatedAt < 0 then return nil end
     if activeFlag ~= '0' and activeFlag ~= '1' then return nil end
-    local ilvl = nil
-    if #fields == 14 and fields[14] ~= '' then
-        ilvl = normalizeItemLevel(fields[14])
-        if not ilvl then return nil end
-    end
     return {
         name = name,
         owner = owner,
         classFile = CODE_TO_CLASS[cls] or cls,
         level = lvl,
-        ilvl = ilvl,
         roles = roles,
         days = days,
         timeStart = timeStart,
@@ -1798,6 +1809,19 @@ local function decodeFreeAgent(payload)
         rev = rev,
         updatedAt = updatedAt,
     }, (activeFlag == '1')
+end
+
+local function sendFreeAgentIlvl(fa)
+    if not comm or not comm.ready or type(fa) ~= 'table' then return end
+    local ilvl = normalizeItemLevel(fa.ilvl)
+    if not ilvl then return end
+    if not validText(fa.name, 1, 64) or not validText(fa.owner, 1, 64) then return end
+    local rev = tonumber(fa.rev)
+    if not rev or rev < 1 or math.floor(rev) ~= rev then return end
+    local payload = codec._pack({ fa.name, fa.owner, tostring(rev), tostring(ilvl) })
+    if payload and #payload <= 2560 then
+        comm:SendProtocol('STFAILVL', payload)
+    end
 end
 
 local function pruneFreeAgents(now)
@@ -1835,7 +1859,9 @@ function Statics._syncMyFreeAgents(now)
     for _, fa in pairs(storage.freeAgents) do
         if isOwnFreeAgent(fa) and not fa.relayed then
             local p = encodeFreeAgent(fa, true)
-            if p then comm:SendProtocol('STFA', p) end
+            if p and comm:SendProtocol('STFA', p) then
+                sendFreeAgentIlvl(fa)
+            end
         elseif not fa.relayed and not isOwnFreeAgent(fa) and C_Timer and type(C_Timer.After) == 'function' and not pendingFaRelays[fa.name] then
             local faName, rev, currentScope = fa.name, fa.rev, scopeKey
             pendingFaRelays[faName] = rev
@@ -1847,7 +1873,9 @@ function Statics._syncMyFreeAgents(now)
                 if not cur or cur.relayed or cur.rev ~= rev or storage.freeAgentTombstones[faName] then return end
                 local p = encodeFreeAgent(cur, true)
                 if p and #(comm.queue or {}) <= 8 then
-                    comm:SendProtocol('STFARELAY', p)
+                    if comm:SendProtocol('STFARELAY', p) then
+                        sendFreeAgentIlvl(cur)
+                    end
                 end
             end)
         end
@@ -2007,6 +2035,41 @@ function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
         storage.freeAgents[fa.name] = nil
         storage.freeAgentTombstones[fa.name] = { rev = fa.rev, deletedAt = fa.updatedAt, owner = fa.owner }
     end
+    fireChanged()
+end
+
+function Statics._applyIncomingFreeAgentIlvl(sender, payload)
+    if not ensureStorage() then return end
+    if not isStaticIngressAllowed(sender) then return end
+    local fields = codec._unpackFields(payload, 4)
+    if not fields or #fields ~= 4 then return end
+    local name, owner, rev, ilvl = fields[1], fields[2], tonumber(fields[3]), normalizeItemLevel(fields[4])
+    if not validText(name, 1, 64) or not validText(owner, 1, 64) then return end
+    if not rev or rev < 1 or math.floor(rev) ~= rev or not ilvl then return end
+    if not Statics:IsSameAltGroup(owner, name) then return end
+
+    local tomb = storage.freeAgentTombstones[name]
+    if tomb and (tomb.rev or 0) >= rev then return end
+
+    local fa = storage.freeAgents[name]
+    if type(fa) ~= 'table' then return end
+    if fa.owner ~= owner or fa.rev ~= rev then return end
+
+    if fa.relayed then
+        if type(sender) ~= 'string' or sender == '' or sender == fa.owner or sender == fa.name
+            or Statics:IsSameAltGroup(sender, fa.owner) or Statics:IsSameAltGroup(sender, fa.name) then
+            return
+        end
+    else
+        if sender ~= fa.owner and sender ~= fa.name
+            and not Statics:IsSameAltGroup(sender, fa.owner)
+            and not Statics:IsSameAltGroup(sender, fa.name) then
+            return
+        end
+    end
+
+    if fa.ilvl == ilvl then return end
+    fa.ilvl = ilvl
     fireChanged()
 end
 
@@ -2205,7 +2268,9 @@ function Statics:PublishFreeAgent(opts)
     storage.freeAgents[name] = fa
     local p = encodeFreeAgent(fa, true)
     if p and comm and comm.ready then
-        comm:SendProtocol('STFA', p)
+        if comm:SendProtocol('STFA', p) then
+            sendFreeAgentIlvl(fa)
+        end
     end
     fireChanged()
     return fa

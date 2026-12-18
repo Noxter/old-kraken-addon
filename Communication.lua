@@ -29,12 +29,12 @@ Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
 local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,LFGCAN=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    STAPP=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
+    STAPP=0,STAPPILVL=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
     ANNOUNCE=1,UPDATE=1,BUMP=1,LFGPUB=1,LFGSYNC=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
-    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1}
+    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
-local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STRESP = true, STFAINV = true, STFAINVR = true }
-local WHISPER_ONLY_KINDS = { STAPP = true, STRESP = true, STFAINV = true, STFAINVR = true }
+local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
+local WHISPER_ONLY_KINDS = { STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
 local PART_BYTES = 80
 local MAX_PARTS = 32
 local MAX_ASSEMBLIES = 1024
@@ -123,8 +123,8 @@ local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true,
     WORDER = true, WORELAY = true, WOREQ = true, WOPAY = true, WOERROR = true, WOQUERY = true,
     WOACT = true, WOPAYR = true, WORESULT = true, WORESR = true,
     GRALT = true, GRALTQ = true,
-    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STRESP = true,
-    STFA = true, STFARELAY = true, STFAINV = true, STFAINVR = true,
+    STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STAPPILVL = true, STRESP = true,
+    STFA = true, STFARELAY = true, STFAILVL = true, STFAINV = true, STFAINVR = true,
     GCFG = true, GCFGQ = true }
 
 local function messageTrafficKind(message)
