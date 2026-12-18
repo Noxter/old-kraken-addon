@@ -3002,6 +3002,14 @@ refreshUI = function()
     end
 end
 
+function Statics:ShowFreeAgents()
+    currentView = 'freeAgents'
+    if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+        OldKraken.UIHub:ShowPage('statics')
+    end
+    if pageFrame then refreshUI() end
+end
+
 function Statics:OpenStaticDetails(staticId)
     if type(staticId) ~= 'string' or staticId == '' then return end
     if not pageFrame then
