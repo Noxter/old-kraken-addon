@@ -468,7 +468,7 @@ local function createWindow()
 
     local HOLIDAY_BANNERS = {
         halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 58 },
-        independence = { tex = 'IndependenceRibbon.tga', h = 28 },
+        independence = { tex = 'IndependenceRibbon.tga', h = 58 },
         easter = { tex = 'SpringBlossom.tga', h = 58 },
         anniversary = { glow = 'AnniversarySparks.tga', h = 58 },
     }
@@ -486,12 +486,14 @@ local function createWindow()
                     brandTex:SetTexture(baseMedia .. 'HalloweenKraken.tga')
                 elseif holiday == 'easter' then
                     brandTex:SetTexture(baseMedia .. 'EasterKraken.tga')
+                elseif holiday == 'independence' then
+                    brandTex:SetTexture(baseMedia .. 'TridentBadge.tga')
                 else
                     brandTex:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
                 end
             end
             local hat = rawget(Hub.brandMark, 'santaHat')
-            local showHatOverlay = (showAccessory and holiday ~= 'halloween' and holiday ~= 'easter')
+            local showHatOverlay = (showAccessory and holiday ~= 'halloween' and holiday ~= 'easter' and holiday ~= 'independence')
             if showHatOverlay and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
