@@ -930,7 +930,7 @@ local function createSettings(parent)
         if GameTooltip then
             GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
             GameTooltip:SetText(T('Святкове оформлення'))
-            GameTooltip:AddLine(T('Показувати зимову шапку, сніг та гірлянду під час свят (15.12 – 15.01).'), 1, 1, 1, true)
+            GameTooltip:AddLine(T('Показувати сезонні емблеми та оформлення взимку, на Геловін, Великдень і до Дня Незалежності України.'), 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
