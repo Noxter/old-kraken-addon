@@ -145,6 +145,10 @@ lua.execute('''
             end,
         },
     }
+    OldKraken.GroupFinder = { Show = function(self, requestedTab) groupFinderRequestedTab = requestedTab end }
+    OldKraken.GuildStatics = { ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end }
+    discordCanEdit = false
+    OldKraken.Communication = { CanEditGuildDiscord = function() return discordCanEdit end }
     OldKraken.GuildRosterHistory:CreateEmbedded(nil, activateHistoryTab)
     _G.createdFrames = createdFrames
 ''')
@@ -162,6 +166,12 @@ lua.execute('''
     assert(#wn:GetCards() == 3)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
+    assert(wn:CanOpenTab('groups') == true)
+    assert(wn:CanOpenTab('settings') == false, 'Discord settings shortcut must be hidden from non-GM members')
+    discordCanEdit = true
+    assert(wn:CanOpenTab('settings') == true)
+    discordCanEdit = false
+    assert(wn:CanOpenTab('freeAgents') == true)
     canManageRoster = false
     assert(wn:CanOpenTab('roster') == false, 'roster shortcut must be hidden without rank permission')
     canManageRoster = true
@@ -204,30 +214,34 @@ lua.execute('''
     -- 5. Card content, 3x1 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Резервісти понад 40 учасників',
-            desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
-            enTitle = 'Reserves beyond 40 members',
-            enDesc = 'Statics can now hold reserve members beyond the old 40-entry cap, including for 40-player raids.',
-            tab = 'statics',
+            title = 'Дошка пошуку груп',
+            desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
+            enTitle = 'Guild Group Finder Board',
+            enDesc = 'Post your own listings and find guild groups by activity, role, and category.',
+            tab = 'groups',
+            showOpenButton = true,
         },
         {
-            title = 'Масова зміна рангів',
-            desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
-            enTitle = 'Bulk Rank Changes',
-            enDesc = 'GM and officer tool: change ranks for a group of characters at once, filtering by mains, alts, and current rank.',
-            tab = 'roster',
+            title = 'Рівень предметів (ilvl)',
+            desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
+            enTitle = 'Item Level (ilvl)',
+            enDesc = 'Player item level is now shown in static applications and Free Agent cards.',
+            tab = 'freeAgents',
+            showOpenButton = true,
         },
         {
-            title = 'Фільтр неактивності в ростері',
-            desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
-            enTitle = 'Roster Inactivity Filter',
-            enDesc = 'Filter and sort the roster by last login time to quickly find inactive members.',
-            tab = 'roster',
+            title = 'Посилання на Discord гільдії',
+            desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
+            enTitle = 'Guild Discord Link',
+            enDesc = 'The Guild Master can add an invite link in Settings so members see a quick link button.',
+            tab = 'settings',
+            showOpenButton = true,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 3 and #expected == 3, 'release must show exactly three 0.5.17 cards')
+    assert(#cards == 3 and #expected == 3, '0.5.18 must show the three 0.5.18 cards')
     local stale = {
+        'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
         'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
         'Чат гільдії та посилання', 'Переклад посилань у чаті', 'Швидкодія й стабільність UI',
@@ -253,7 +267,20 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 0, '0.5.17 cards should not render Open buttons')
+    assert(#openButtons == 2, 'non-GM members must not see the GM-only Discord settings shortcut')
+    for i, card in ipairs(cards) do
+        if card.showOpenButton then
+            assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
+        end
+    end
+    openButtons[1].scripts.OnClick()
+    assert(groupFinderRequestedTab == 'lfg', 'LFG card must open the Looking for Group screen')
+    openButtons[2].scripts.OnClick()
+    assert(freeAgentsShowCalls == 1, 'item-level card must open the Free Agents showcase')
+
+    -- GM-only Discord shortcut appears only for the Guild Master.
+    discordCanEdit = true
+    assert(wn:CanOpenTab('settings') == true, 'GM must be allowed to open the Discord settings shortcut')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
