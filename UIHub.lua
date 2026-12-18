@@ -446,22 +446,22 @@ local function createWindow()
         local style = OldKraken.UIStyle
         local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
         local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
-        local showAccessory = (holiday ~= nil)
+        local showAccessory = (enabled == true and holiday ~= nil)
         if Hub.brandMark then
             local brandTex = Hub.brandMark.texture
             if brandTex and type(brandTex.SetTexture) == 'function' then
-                if holiday == 'halloween' then
+                if enabled == true and holiday == 'halloween' then
                     brandTex:SetTexture(baseMedia .. 'HalloweenKraken.tga')
-                elseif holiday == 'easter' then
+                elseif enabled == true and holiday == 'easter' then
                     brandTex:SetTexture(baseMedia .. 'EasterKraken.tga')
-                elseif holiday == 'independence' then
+                elseif enabled == true and holiday == 'independence' then
                     brandTex:SetTexture(baseMedia .. 'TridentBadge.tga')
                 else
                     brandTex:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
                 end
             end
             local hat = rawget(Hub.brandMark, 'santaHat')
-            local showHatOverlay = (showAccessory and holiday ~= 'halloween' and holiday ~= 'easter' and holiday ~= 'independence')
+            local showHatOverlay = (showAccessory and holiday == 'winter')
             if showHatOverlay and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
