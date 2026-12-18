@@ -92,7 +92,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
   - `UIStyle.Dropdown` вимагає **іменованого** фрейму (він реєструє його у `UIDropDownMenu_*`). Безымянний фрейм зламає дропдаун.
   - Палітра: фон `0.025,0.035,0.055`, панель `0.055,0.07,0.095`, золото `0.88,0.69,0.32`, primary button `0.20,0.31,0.56`, `selEdge` `0.478,0.541,0.980` (див. `UIStyle.Colors` у `Core.lua`).
 - **Чат:** префікс інформації — `|cff2ec4b6Old Kraken|r:`, помилки — `|cffff5555`.
-- **Медіа:** шляхи **жорстко** вигляду `Interface\AddOns\OldKraken\Media\...` — прив'язані до **назви теки `OldKraken`**, а не до `OldKraken.name`. `UIStyle.EmblemPath()` використовує `OldKraken.name` (правильно), але в `ActivityCatalog.SetArtwork` шлях складено через `OldKraken.name` — якщо перейменуєш теку аддона, зламається все. Файли в `Media/`: `OldKrakenKraken.tga`, `OldKrakenEmblem.tga`, `RoleSlot.tga`, `RoleIcons.tga`, `StatusOnline.tga`, `StatusOffline.tga`, `PillFill.tga`, `PillRing.tga`, `IconTrash.tga`, `IconGear.tga`, `Font.ttf`, `Media/Fonts/*.ttf`, `Media/Raids/*.tga` та `Media/Raids/CREDITS.txt`.
+- **Медіа:** шляхи **жорстко** вигляду `Interface\AddOns\OldKraken\Media\...` — прив'язані до **назви теки `OldKraken`**, а не до `OldKraken.name`. `UIStyle.EmblemPath()` використовує `OldKraken.name` (правильно), але в `ActivityCatalog.SetArtwork` шлях складено через `OldKraken.name` — якщо перейменуєш теку аддона, зламається все. Файли в `Media/`: `OldKrakenKraken.tga`, `OldKrakenEmblem.tga`, `IconDiscord.tga`, `SantaHat.tga`, `WinterSnow.tga`, `HalloweenKraken.tga`, `HalloweenWebs.tga`, `HalloweenGlow.tga`, `EasterKraken.tga`, `SpringBlossom.tga`, `TridentBadge.tga`, `IndependenceRibbon.tga`, `RoleSlot.tga`, `RoleIcons.tga`, `StatusOnline.tga`, `StatusOffline.tga`, `PillFill.tga`, `PillRing.tga`, `IconTrash.tga`, `IconGear.tga`, `Font.ttf`, `Media/Fonts/*.ttf`, `Media/Raids/*.tga`, `Media/Raids/CREDITS.txt` та `Media/PvP/*.tga`.
 - **Стиль:** густий, компактний Lua — багато однорядкових `if ... then return end`. Тримайся наявного стилю файлу, який редагуєш, не «покращуй» форматування сусідніх рядків.
 - **Помилки:** модулі здебільшого повертають `nil`/`false` **без повідомлення користувачу** (тиха відмова валідації). Діагностика — через `/okr comm status` і `/run`-хелпери, а не через UI-помилки.
 
@@ -137,7 +137,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `compatibilityGates`, `_perfBootOnce`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `festiveDecor`, `guildDiscord`, `compatibilityGates`, `_perfBootOnce`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 
@@ -165,7 +165,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
   створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв
   і арту, `validActivity` виводиться з каталогу.
 - **§11 Команди `/okr`** — диспетчеризація: `Communication` → `GroupFinderAPI`
-  → `HandlePerfCommand` → локальні (`new`/`whatsnew`, `chat`, `chat clear`,
+  → `HandlePerfCommand` → `HandleHolidayCommand` → локальні (`new`/`whatsnew`, `chat`, `chat clear`,
   `roster history`, `workshop …`, `statics`, `group status/sync`, `craft`, `group api`) → фолбек
   (невідома команда відкриває ростер).
 - **§12 Шина подій** — `OldKraken:On` / `Fire`; подію, що змінює БД, стріляй

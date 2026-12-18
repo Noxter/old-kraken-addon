@@ -46,6 +46,10 @@ jobs:
           mkdir -p package/OldKraken/Media
           cp Media/OldKrakenKraken.tga Media/OldKrakenEmblem.tga package/OldKraken/Media/
           cp Media/IconDiscord.tga Media/SantaHat.tga Media/RoleSlot.tga Media/StatusOnline.tga Media/StatusOffline.tga Media/PillFill.tga Media/PillRing.tga Media/RoleIcons.tga Media/IconTrash.tga Media/IconGear.tga Media/Font.ttf package/OldKraken/Media/
+          for holiday_art in WinterSnow.tga HalloweenKraken.tga HalloweenWebs.tga HalloweenGlow.tga EasterKraken.tga SpringBlossom.tga TridentBadge.tga IndependenceRibbon.tga; do
+            test -f "Media/$holiday_art" || { echo "Missing holiday asset: $holiday_art"; exit 1; }
+            cp "Media/$holiday_art" package/OldKraken/Media/
+          done
           mkdir -p package/OldKraken/Media/Fonts
           cp Media/Fonts/*.ttf package/OldKraken/Media/Fonts/
           mkdir -p package/OldKraken/Media/Raids
