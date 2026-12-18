@@ -112,7 +112,7 @@ local function reportStaticError(err)
     if err == 'too_large' then
         OldKraken:PrintError(T('Розмір даних статика перевищує ліміт мережевого пакета (2560 B).'))
     elseif err == 'main_full' then
-        OldKraken:PrintError(T('Основний склад статика вже заповнений.'))
+        OldKraken:PrintError(T('Основний склад статика вже заповнений — спочатку переведіть когось у резерв або звільніть місце.'))
     elseif err then
         OldKraken:PrintError(T('Не вдалося виконати дію: ') .. tostring(err))
     end
@@ -1655,22 +1655,23 @@ local function renderAuthor()
                     if UIStyle.Font then UIStyle.Font(resFs, 12, true) end
                     if resFs.ClearAllPoints then resFs:ClearAllPoints(); resFs:SetPoint('CENTER', resBtn, 'CENTER', 1, 0) end
                 end
+                local mainCount = getRosterCounts(draft)
+                local mainFull = m.reserve == true and mainCount >= (tonumber(draft.size) or 20)
                 resBtn:SetScript('OnEnter', function(self)
                     if GameTooltip then
                         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                         GameTooltip:SetText(m.reserve == true and T('Повернути в основу') or T('Перевести в резерв'))
+                        if mainFull then
+                            GameTooltip:AddLine(T('Основний склад статика вже заповнений — спочатку переведіть когось у резерв або звільніть місце.'), 1, 0.48, 0.43, true)
+                        end
                         GameTooltip:Show()
                     end
                 end)
                 resBtn:SetScript('OnLeave', function()
                     if GameTooltip then GameTooltip:Hide() end
                 end)
-                if m.reserve == true and not editing then
-                    local mainCount = getRosterCounts(draft)
-                    setBtnEnabled(resBtn, mainCount < (tonumber(draft.size) or 20))
-                elseif m.reserve == true and editing then
-                    local mainCount = getRosterCounts(draft)
-                    setBtnEnabled(resBtn, mainCount < (tonumber(draft.size) or 20))
+                if mainFull and resBtn.SetAlpha then
+                    resBtn:SetAlpha(0.45)
                 end
                 resBtn:SetScript('OnClick', function()
                     if editing then
@@ -1682,8 +1683,11 @@ local function renderAuthor()
                         end
                     else
                         if m.reserve == true then
-                            local mainCount = getRosterCounts(draft)
-                            if mainCount >= (tonumber(draft.size) or 20) then return end
+                            local currentMain = getRosterCounts(draft)
+                            if currentMain >= (tonumber(draft.size) or 20) then
+                                reportStaticError('main_full')
+                                return
+                            end
                             m.reserve = nil
                             if m.role and draft.needs[m.role] ~= nil then
                                 draft.needs[m.role] = math.max(0, (tonumber(draft.needs[m.role]) or 0) - 1)

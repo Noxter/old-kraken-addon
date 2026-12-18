@@ -50,6 +50,7 @@ def test_uihub_settings_gear_icon():
         function UIDropDownMenu_SetText() end
         function UIDropDownMenu_Initialize() end
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h) self.width, self.height = w, h end
         function methods:SetPoint(...) self.point = {...} end
         function methods:SetWidth(v) self.width = v end
@@ -139,6 +140,7 @@ def test_guild_statics_ui_fixes():
         end
 
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h)
             assert(type(w) == 'number' and type(h) == 'number', 'SetSize requires numbers')
             self.width, self.height = w, h
@@ -357,6 +359,7 @@ def test_guild_statics_ui_followups():
         function UIDropDownMenu_AddButton() end
 
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h) self.width, self.height = w, h end
         function methods:SetWidth(w) self.width = w end
         function methods:SetHeight(h) self.height = h end
@@ -675,6 +678,7 @@ def test_roster_search_clear_button():
         function SetFireOnTextChanged(v) fireOnTextChangedInSetText = v end
 
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h) self.width, self.height = w, h end
         function methods:SetWidth(w) self.width = w end
         function methods:SetHeight(h) self.height = h end
@@ -810,6 +814,7 @@ def test_statics_reserve_role_needs_ui_r3():
         function UIDropDownMenu_AddButton() end
 
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h) self.width, self.height = w, h end
         function methods:SetWidth(w) self.width = w end
         function methods:SetHeight(h) self.height = h end
@@ -1102,12 +1107,17 @@ def test_statics_rl_roster_polish():
             owner = nil,
             anchor = nil,
             text = nil,
+            lines = {},
             SetOwner = function(self, owner, anchor)
                 self.owner = owner
                 self.anchor = anchor
+                self.lines = {}
             end,
             SetText = function(self, text)
                 self.text = text
+            end,
+            AddLine = function(self, text)
+                table.insert(self.lines, text)
             end,
             Show = function(self)
                 self.shown = true
@@ -1118,6 +1128,7 @@ def test_statics_rl_roster_polish():
         }
 
         local methods = {}
+        function methods:SetAlpha(v) self._alpha = v end
         function methods:SetSize(w, h)
             assert(type(w) == 'number' and type(h) == 'number', 'SetSize requires numbers')
             self.width, self.height = w, h
@@ -1435,6 +1446,49 @@ def test_statics_rl_roster_polish():
         assert(GameTooltip.shown and GameTooltip.text == 'Повернути в основу',
             'Expected reserve->main tooltip when member is in reserve')
         healerResBtnAfter.scripts.OnLeave(healerResBtnAfter)
+
+        -- 5b. Full main roster keeps Р clickable/hoverable with clear feedback
+        local st = OldKraken.GuildStatics:GetStatic('s1')
+        local origSize = st.size
+        local origSetReserve = OldKraken.GuildStatics.SetRosterMemberReserve
+        local printedErrors = {}
+        OldKraken.PrintError = function(_, msg) table.insert(printedErrors, msg) end
+        st.size = 2
+        OldKraken.GuildStatics.SetRosterMemberReserve = function(_, _, _, inReserve)
+            if inReserve == false then return false, 'main_full' end
+            return true
+        end
+        local backBtn = findButtonByText(pageFrame, '< До вітрини')
+        assert(backBtn, 'Expected < До вітрини button')
+        backBtn.scripts.OnClick(backBtn)
+        local editBtnFull = walk(OldKrakenStaticsScroll.scrollChild, function(n)
+            return n._kind == 'Button' and type(n.text) == 'string' and n.text:find('Керувати', 1, true) ~= nil
+        end)
+        assert(editBtnFull, 'Expected Керувати button')
+        editBtnFull.scripts.OnClick(editBtnFull)
+        local xBtnsFull = findAll(OldKrakenStaticsScroll.scrollChild, function(n) return n._kind == 'Button' and n.text == '×' end)
+        local fullResBtn = findButtonByText(xBtnsFull[2].parent, 'Р')
+        assert(fullResBtn and fullResBtn.enabled ~= false, 'Reserve Р button must remain clickable for main_full feedback')
+        assert(type(fullResBtn._alpha) == 'number' and math.abs(fullResBtn._alpha - 0.45) < 0.01,
+            'Reserve Р button must stay visually dimmed when main is full')
+        fullResBtn.scripts.OnEnter(fullResBtn)
+        assert(GameTooltip.shown and GameTooltip.text == 'Повернути в основу',
+            'Expected base tooltip title when main is full')
+        assert(GameTooltip.lines and GameTooltip.lines[1] == 'Основний склад статика вже заповнений — спочатку переведіть когось у резерв або звільніть місце.',
+            'Expected main_full explanation line in tooltip')
+        fullResBtn.scripts.OnLeave(fullResBtn)
+        fullResBtn.scripts.OnClick(fullResBtn)
+        assert(#printedErrors == 1 and printedErrors[1] == 'Основний склад статика вже заповнений — спочатку переведіть когось у резерв або звільніть місце.',
+            'Expected PrintError main_full feedback on clicking dimmed Р button')
+        st.size = origSize
+        OldKraken.GuildStatics.SetRosterMemberReserve = origSetReserve
+        OldKraken.PrintError = nil
+        local backBtn2 = findButtonByText(pageFrame, '< До вітрини')
+        backBtn2.scripts.OnClick(backBtn2)
+        local editBtnRestore = walk(OldKrakenStaticsScroll.scrollChild, function(n)
+            return n._kind == 'Button' and type(n.text) == 'string' and n.text:find('Керувати', 1, true) ~= nil
+        end)
+        editBtnRestore.scripts.OnClick(editBtnRestore)
 
         -- Free agent modal noteBox must preserve trailing spaces while typing
         UISpecialFrames = UISpecialFrames or {}
