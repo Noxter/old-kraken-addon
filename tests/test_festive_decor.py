@@ -1,13 +1,66 @@
 from pathlib import Path
 
+from lupa.lua51 import LuaRuntime
+
+
 ROOT = Path(__file__).resolve().parents[1]
 CORE = (ROOT / "Core.lua").read_text(encoding="utf-8")
 HUB = (ROOT / "UIHub.lua").read_text(encoding="utf-8")
 MINIMAP = (ROOT / "Minimap.lua").read_text(encoding="utf-8")
 LOCALE = (ROOT / "Locale.lua").read_text(encoding="utf-8")
 
-# Disabling festive decor must remove only the seasonal treatment, never the base entry points.
-assert "if holiday ~= 'winter' or not OldKraken.UIStyle.IsFestiveEnabled()" in CORE
+# Execute the production holiday-selection/accessory functions in an isolated Lua 5.1 runtime.
+start = CORE.index("local VALID_HOLIDAYS =")
+end = CORE.index("\nlocal function addOutline", start)
+holiday_api = CORE[start:end]
+lua = LuaRuntime(unpack_returned_tuples=True)
+lua.execute("""
+OldKraken = {
+    name = 'OldKraken',
+    UIStyle = {},
+    DB = {settings = {language = 'ukUA', festiveDecor = true}},
+}
+holidayDate = {year = 2026, month = 12, day = 20}
+function date() return holidayDate end
+function time(value) return os.time(value) end
+""")
+lua.execute(holiday_api)
+lua.execute("""
+local style = OldKraken.UIStyle
+assert(style.GetActiveHoliday() == 'winter')
+assert(style.IsFestiveEnabled() == true)
+
+local parent = {}
+function parent:CreateTexture()
+    return {
+        SetSize = function(self, w, h) self.width, self.height = w, h end,
+        SetPoint = function(self, ...) self.point = {...} end,
+        SetTexture = function(self, path) self.texture = path end,
+    }
+end
+local hat = style.ApplySantaHat(parent, parent, 16, 6, 8)
+assert(hat and hat.texture == 'Interface\\AddOns\\OldKraken\\Media\\SantaHat.tga')
+
+OldKraken.DB.settings.festiveDecor = false
+assert(style.IsFestiveEnabled() == false)
+assert(style.ApplySantaHat(parent, parent, 16, 6, 8) == nil,
+    'disabled festive decor must not create a seasonal accessory')
+
+OldKraken.DB.settings.festiveDecor = true
+holidayDate = {year = 2026, month = 10, day = 31}
+assert(style.GetActiveHoliday() == 'halloween')
+holidayDate = {year = 2026, month = 8, day = 24}
+assert(style.GetActiveHoliday() == 'independence')
+OldKraken.DB.settings.language = 'enUS'
+assert(style.GetActiveHoliday() == nil, 'Independence Day theme is suppressed for enUS')
+OldKraken.DB.settings.language = 'ukUA'
+holidayDate = {year = 2026, month = 4, day = 12}
+assert(style.GetActiveHoliday() == 'easter', 'Orthodox Easter date must be recognized')
+holidayDate = {year = 2026, month = 4, day = 16}
+assert(style.GetActiveHoliday() == nil, 'Easter theme must end outside its three-day window')
+""")
+
+# The setting controls seasonal treatments only; base UI entry points remain present.
 assert "local showAccessory = (enabled == true and holiday ~= nil)" in HUB
 assert "local showHatOverlay = (showAccessory and holiday == 'winter')" in HUB
 assert "style.EmblemPath()" in HUB
