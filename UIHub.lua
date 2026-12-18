@@ -438,7 +438,7 @@ local function createWindow()
     local HOLIDAY_BANNERS = {
         winter = { tex = 'WinterSnow.tga', h = 58 },
         halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 58 },
-        independence = { tex = 'IndependenceRibbon.tga', h = 58 },
+        independence = { tex = 'IndependenceRibbon.tga', h = 42 },
         easter = { tex = 'SpringBlossom.tga', h = 58 },
     }
 
