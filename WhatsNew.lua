@@ -8,41 +8,23 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Резервісти понад 40 учасників',
-        desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'statics',
-    },
-    {
-        title = 'Масова зміна рангів',
-        desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_MobileBanking',
-        tab = 'roster',
-    },
-    {
-        title = 'Фільтр неактивності в ростері',
-        desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
-        icon = 'Interface\\Icons\\INV_Misc_PocketWatch_01',
-        tab = 'roster',
-    },
-    {
         title = 'Дошка пошуку груп',
         desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_MobileBanking',
+        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
         tab = 'groups',
         showOpenButton = true,
     },
     {
-        title = 'Рівень предметів у заявках',
-        desc = 'Рівень предметів тепер видно у вітрині вільних агентів; дані передаються окремо, зі збереженням сумісності старих клієнтів.',
+        title = 'Рівень предметів (ilvl)',
+        desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
         icon = 'Interface\\Icons\\INV_Shoulder_22',
         tab = 'freeAgents',
         showOpenButton = true,
     },
     {
-        title = 'Посилання Discord гільдії',
-        desc = 'ГМ може налаштувати посилання Discord у налаштуваннях, щоб учасники бачили кнопку переходу.',
-        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        title = 'Посилання на Discord гільдії',
+        desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
+        icon = 'Interface\\AddOns\\OldKraken\\Media\\IconDiscord.tga',
         tab = 'settings',
         showOpenButton = true,
     },

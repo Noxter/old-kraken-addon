@@ -3002,12 +3002,15 @@ refreshUI = function()
     end
 end
 
+local refreshedInOnShow = false
+
 function Statics:ShowFreeAgents()
     currentView = 'freeAgents'
+    refreshedInOnShow = false
     if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage('statics')
     end
-    if pageFrame then refreshUI() end
+    if pageFrame and not refreshedInOnShow then refreshUI() end
 end
 
 function Statics:OpenStaticDetails(staticId)
@@ -3082,6 +3085,7 @@ local function createPage(parent)
             currentView = 'details'
             pendingDeepLinkId = nil
         end
+        refreshedInOnShow = true
         refreshUI()
     end)
 

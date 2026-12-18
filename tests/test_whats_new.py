@@ -163,7 +163,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 6)
+    assert(#wn:GetCards() == 3)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     assert(wn:CanOpenTab('groups') == true)
@@ -214,27 +214,6 @@ lua.execute('''
     -- 5. Card content, 3x1 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Резервісти понад 40 учасників',
-            desc = 'Тепер у статик можна додавати резервістів понад старий ліміт у 40 записів — зокрема й для рейдів на 40 місць.',
-            enTitle = 'Reserves beyond 40 members',
-            enDesc = 'Statics can now hold reserve members beyond the old 40-entry cap, including for 40-player raids.',
-            tab = 'statics',
-        },
-        {
-            title = 'Масова зміна рангів',
-            desc = 'Інструмент для ГМа й офіцерів: змінюйте ранги одразу для групи персонажів із фільтрами за мейнами, твінками та поточним рангом.',
-            enTitle = 'Bulk Rank Changes',
-            enDesc = 'GM and officer tool: change ranks for a group of characters at once, filtering by mains, alts, and current rank.',
-            tab = 'roster',
-        },
-        {
-            title = 'Фільтр неактивності в ростері',
-            desc = 'Фільтруйте та сортуйте ростер за часом останнього входу, щоб швидко знаходити неактивних учасників.',
-            enTitle = 'Roster Inactivity Filter',
-            enDesc = 'Filter and sort the roster by last login time to quickly find inactive members.',
-            tab = 'roster',
-        },
-        {
             title = 'Дошка пошуку груп',
             desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
             enTitle = 'Guild Group Finder Board',
@@ -243,25 +222,26 @@ lua.execute('''
             showOpenButton = true,
         },
         {
-            title = 'Рівень предметів у заявках',
-            desc = 'Рівень предметів тепер видно у вітрині вільних агентів; дані передаються окремо, зі збереженням сумісності старих клієнтів.',
-            enTitle = 'Item Level in Applications',
-            enDesc = 'Item level is now visible in the Free Agents showcase; data is sent separately to preserve compatibility with older clients.',
+            title = 'Рівень предметів (ilvl)',
+            desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
+            enTitle = 'Item Level (ilvl)',
+            enDesc = 'Player item level is now shown in static applications and Free Agent cards.',
             tab = 'freeAgents',
             showOpenButton = true,
         },
         {
-            title = 'Посилання Discord гільдії',
-            desc = 'ГМ може налаштувати посилання Discord у налаштуваннях, щоб учасники бачили кнопку переходу.',
+            title = 'Посилання на Discord гільдії',
+            desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
             enTitle = 'Guild Discord Link',
-            enDesc = 'The Guild Master can configure a Discord link in Settings so members can see a link button.',
+            enDesc = 'The Guild Master can add an invite link in Settings so members see a quick link button.',
             tab = 'settings',
             showOpenButton = true,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, '0.5.18 must retain three 0.5.17 cards and add three new cards')
+    assert(#cards == 3 and #expected == 3, '0.5.18 must show the three 0.5.18 cards')
     local stale = {
+        'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
         'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
         'Чат гільдії та посилання', 'Переклад посилань у чаті', 'Швидкодія й стабільність UI',
@@ -276,12 +256,12 @@ lua.execute('''
     end
 
     -- Three cards must fit the existing 3-column grid with dynamic single-row height.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size')
+    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 310, 'unexpected WhatsNew window size')
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
     end
-    assert(#panels == 6, 'all six cards must be created at 270x152')
+    assert(#panels == 3, 'all three cards must be created at 270x152')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
