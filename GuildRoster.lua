@@ -5738,6 +5738,10 @@ SlashCmdList["OLDKRAKEN"] = function(message)
         return
     end
 
+    if OldKraken.HandleHolidayCommand and OldKraken:HandleHolidayCommand(command) then
+        return
+    end
+
     if command == 'recipes' then
         if OldKraken.WorkshopRecipes then OldKraken.WorkshopRecipes:Show() end
         return

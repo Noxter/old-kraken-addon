@@ -438,6 +438,18 @@ local function createWindow()
         Hub.festiveGarlandTiles = garlandTiles
         Hub.festiveGlowTiles = glowTiles
 
+        local bannerTex = frame:CreateTexture(nil, 'OVERLAY', nil, 2)
+        bannerTex:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
+        bannerTex:SetSize(WINDOW_WIDTH - 4, 34)
+        bannerTex:Hide()
+        Hub.festiveBannerTex = bannerTex
+
+        local bannerGlow = frame:CreateTexture(nil, 'OVERLAY', nil, 1)
+        bannerGlow:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
+        bannerGlow:SetSize(WINDOW_WIDTH - 4, 34)
+        bannerGlow:Hide()
+        Hub.festiveBannerGlow = bannerGlow
+
         local glowFrame = CreateFrame('Frame', nil, frame)
         local glowElapsed = 0
         glowFrame:SetScript('OnUpdate', function(_, elapsed)
@@ -447,31 +459,66 @@ local function createWindow()
             for _, g in ipairs(glowTiles) do
                 if type(g.SetAlpha) == 'function' then g:SetAlpha(alpha) end
             end
+            if type(bannerGlow.SetAlpha) == 'function' and bannerGlow:IsShown() then
+                bannerGlow:SetAlpha(alpha)
+            end
         end)
         Hub.festiveGlowFrame = glowFrame
     end
 
+    local HOLIDAY_BANNERS = {
+        halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 36 },
+        independence = { tex = 'IndependenceRibbon.tga', h = 16 },
+        easter = { tex = 'SpringBlossom.tga', h = 34 },
+        anniversary = { glow = 'AnniversarySparks.tga', h = 32 },
+    }
+
     function Hub.RefreshFestiveDecor()
-        local enabled = OldKraken.UIStyle and type(OldKraken.UIStyle.IsFestiveEnabled) == 'function' and OldKraken.UIStyle.IsFestiveEnabled()
+        local style = OldKraken.UIStyle
+        local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
+        local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
+        local showWinter = (enabled == true and holiday == 'winter')
         if Hub.brandMark then
             local hat = rawget(Hub.brandMark, 'santaHat')
-            if enabled and not hat and OldKraken.UIStyle.ApplySantaHat then
-                hat = OldKraken.UIStyle.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
+            if enabled and not hat and style.ApplySantaHat then
+                hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
             end
-            if type(hat) == 'table' and type(hat.SetShown) == 'function' then
-                hat:SetShown(enabled == true)
+            if type(hat) == 'table' then
+                if enabled and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
+                    hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
+                end
+                if type(hat.SetShown) == 'function' then hat:SetShown(enabled == true) end
             end
         end
         for _, list in ipairs({Hub.festiveSnowTiles, Hub.festiveGarlandTiles, Hub.festiveGlowTiles}) do
             if type(list) == 'table' then
                 for _, tex in ipairs(list) do
-                    if type(tex.SetShown) == 'function' then tex:SetShown(enabled == true) end
+                    if type(tex.SetShown) == 'function' then tex:SetShown(showWinter) end
                 end
             end
         end
+        local cfg = enabled and holiday and HOLIDAY_BANNERS[holiday] or nil
+        if Hub.festiveBannerTex then
+            if cfg and cfg.tex then
+                Hub.festiveBannerTex:SetSize(WINDOW_WIDTH - 4, cfg.h or 34)
+                Hub.festiveBannerTex:SetTexture(baseMedia .. cfg.tex)
+                Hub.festiveBannerTex:Show()
+            else
+                Hub.festiveBannerTex:Hide()
+            end
+        end
+        if Hub.festiveBannerGlow then
+            if cfg and cfg.glow then
+                Hub.festiveBannerGlow:SetSize(WINDOW_WIDTH - 4, cfg.h or 34)
+                Hub.festiveBannerGlow:SetTexture(baseMedia .. cfg.glow)
+                Hub.festiveBannerGlow:Show()
+            else
+                Hub.festiveBannerGlow:Hide()
+            end
+        end
         if Hub.festiveGlowFrame and type(Hub.festiveGlowFrame.SetShown) == 'function' then
-            Hub.festiveGlowFrame:SetShown(enabled == true)
+            Hub.festiveGlowFrame:SetShown(showWinter or (cfg ~= nil and cfg.glow ~= nil))
         end
     end
     Hub.RefreshFestiveDecor()
