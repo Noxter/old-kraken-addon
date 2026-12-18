@@ -3093,6 +3093,7 @@ end
 local function createStatsPanel(hostFrame)
     if statsPanel then return statsPanel end
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local muted = colors.mutedText or {0.63, 0.67, 0.73}
     local p = CreateFrame('Frame', 'OldKrakenRosterStatsEmbedded', hostFrame)
     p:SetPoint('TOPLEFT', hostFrame, 'TOPLEFT', 0, -46)
     p:SetSize(900, 561)
