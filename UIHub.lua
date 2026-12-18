@@ -480,10 +480,13 @@ local function createWindow()
         local showWinter = (enabled == true and holiday == 'winter')
         local showAccessory = (holiday ~= nil)
         if Hub.brandMark then
-            if holiday == 'halloween' and type(Hub.brandMark.SetTexture) == 'function' then
-                Hub.brandMark:SetTexture(baseMedia .. 'HalloweenKraken.tga')
-            elseif type(Hub.brandMark.SetTexture) == 'function' then
-                Hub.brandMark:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
+            local brandTex = Hub.brandMark.texture
+            if brandTex and type(brandTex.SetTexture) == 'function' then
+                if holiday == 'halloween' then
+                    brandTex:SetTexture(baseMedia .. 'HalloweenKraken.tga')
+                else
+                    brandTex:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
+                end
             end
             local hat = rawget(Hub.brandMark, 'santaHat')
             local showHatOverlay = (showAccessory and holiday ~= 'halloween')
