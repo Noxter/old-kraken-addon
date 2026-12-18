@@ -4,6 +4,21 @@
 
 Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версії `0.5.18` та `0.5.19-alpha.1` використовують схему SavedVariables `v7`. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
 
+## Alpha 0.5.19-alpha.1 — поточні додаткові перевірки
+
+### §46 — Статистика ростера
+
+- Автоматизована перевірка: `python3 tests/test_roster_statistics.py`.
+- Перевірити картки класів, діапазонів рівнів і рангів для scope «Увесь ростер» та «Тільки онлайн».
+- Перевірити перехід із рядка статистики до ростера з тимчасовим фільтром і повернення до статистики.
+- За повного скану індикатор і попередження приховані; за неповного — показуються статус і попередження, доступна кнопка оновлення.
+
+### Святкове оформлення
+
+- Автоматизована перевірка контракту перемикача: `python3 tests/test_festive_decor.py`.
+- Для ручного прев'ю використати `/okr holiday winter`, `/okr holiday halloween`, `/okr holiday independence` та `/okr holiday easter`; `/okr holiday auto` повертає визначення за реальною датою.
+- Перевірити, що перемикач «Святкове оформлення» прибирає лише сезонний декор: UIHub, базова емблема й кнопка мінімапи залишаються видимими; зимова шапка та святковий банер/емблема зникають. Повторне ввімкнення повертає декор.
+
 ## Реліз 0.5.18 (раніше 0.5.18-alpha.1) — функції §57–59
 
 Наведені нижче ручні пункти є сценаріями перевірки, а не твердженням, що Live QA вже виконано. Результати автоматизованих тестів, однокористувацької UI-перевірки та двоклієнтної мережевої перевірки фіксуються окремо.
@@ -238,7 +253,7 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 98 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 100 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
 
 | Область | Що перевіряється автоматично |
 |---|---|
@@ -248,7 +263,7 @@ live-тест маршрутизації не є перевіркою цього
 | Group Finder UI/API | Основні UI-сценарії, живе оновлення складу в банері, блокування зайнятих слотів, життєвий цикл дошки LFG (`test_lfg_board.py` на Lua 5.1 `lupa.lua51.LuaRuntime`) і read-only діагностика нативного LFG API |
 | Guild roster | Рендеринг ростера й доступні дії запрошення |
 | Guild Events | Відображення календаря, сторінки, деталі, підтвердження видалення, ізоляція прямого/ретрансльованого стану, блокування дій і сповіщень із relay |
-| UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі та ізоляція `DropDownList1`/`DropDownList2` |
+| UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі, ізоляція `DropDownList1`/`DropDownList2` та контракт сезонного декору |
 | Smart Notifications | Налаштування за замовчуванням і перемикач у UIHub, інстанс/бойова фільтрація, відкладення `request` під час бою, агрегація після `PLAYER_REGEN_ENABLED`, `PreviewAlert` і навігація |
 | Workshop recipes | Фільтрація рецептів за типом і слотами броні, інтерактивний вибір майстра, підрахунок реагентів у сумках/банку, Shift-клік посилань і необов'язкові оцінки цін через TSM/Auctionator |
 | Workshop orders | Життєвий цикл замовлення, призначення майстра, передача стану через посередника, авторитет замовника, відновлення стану |
