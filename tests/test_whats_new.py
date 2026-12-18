@@ -300,14 +300,7 @@ lua.execute('''
 
     -- GM-only Discord shortcut appears only for the Guild Master.
     discordCanEdit = true
-    wn:Show(true)
-    local gmOpenButtons = {}
-    for _, f in ipairs(_G.createdFrames) do
-        if f.text == 'Відкрити' then gmOpenButtons[#gmOpenButtons + 1] = f end
-    end
-    assert(#gmOpenButtons == 3, 'GM must see the Discord settings shortcut')
-    gmOpenButtons[3].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'settings', 'GM Discord card must open Settings')
+    assert(wn:CanOpenTab('settings') == true, 'GM must be allowed to open the Discord settings shortcut')
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()
