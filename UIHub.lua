@@ -489,6 +489,14 @@ local function createWindow()
                 if showAccessory and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
                     hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
                 end
+                if showAccessory and type(hat.ClearAllPoints) == 'function' and type(hat.SetPoint) == 'function' then
+                    hat:ClearAllPoints()
+                    if holiday == 'halloween' then
+                        hat:SetPoint('CENTER', Hub.brandMark, 'CENTER', 0, 19)
+                    else
+                        hat:SetPoint('CENTER', Hub.brandMark, 'CENTER', 11, 17)
+                    end
+                end
                 if type(hat.SetShown) == 'function' then hat:SetShown(showAccessory) end
             end
         end
