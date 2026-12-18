@@ -446,22 +446,22 @@ local function createWindow()
         local style = OldKraken.UIStyle
         local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
         local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
-        local showAccessory = (enabled == true and holiday ~= nil)
+        local showAccessory = (holiday ~= nil)
         if Hub.brandMark then
             local brandTex = Hub.brandMark.texture
             if brandTex and type(brandTex.SetTexture) == 'function' then
-                if enabled == true and holiday == 'halloween' then
+                if holiday == 'halloween' then
                     brandTex:SetTexture(baseMedia .. 'HalloweenKraken.tga')
-                elseif enabled == true and holiday == 'easter' then
+                elseif holiday == 'easter' then
                     brandTex:SetTexture(baseMedia .. 'EasterKraken.tga')
-                elseif enabled == true and holiday == 'independence' then
+                elseif holiday == 'independence' then
                     brandTex:SetTexture(baseMedia .. 'TridentBadge.tga')
                 else
                     brandTex:SetTexture(style.EmblemPath and style.EmblemPath() or (baseMedia .. 'OldKrakenKraken.tga'))
                 end
             end
             local hat = rawget(Hub.brandMark, 'santaHat')
-            local showHatOverlay = (showAccessory and holiday == 'winter')
+            local showHatOverlay = (holiday == 'winter')
             if showHatOverlay and not hat and style.ApplySantaHat then
                 hat = style.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
                 Hub.brandMark.santaHat = hat
@@ -930,7 +930,7 @@ local function createSettings(parent)
         if GameTooltip then
             GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
             GameTooltip:SetText(T('Святкове оформлення'))
-            GameTooltip:AddLine(T('Показувати сезонні емблеми та оформлення взимку, на Геловін, Великдень і до Дня Незалежності України.'), 1, 1, 1, true)
+            GameTooltip:AddLine(T('Показувати верхнє святкове оформлення: сніг, павутиння, гілки та стрічки.'), 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
