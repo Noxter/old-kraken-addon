@@ -194,4 +194,11 @@ for name in ['StatusOnline','StatusOffline']:
     assert len(data)==18+16*16*4 and data[2]==2 and data[16]==32
     for workflow in ['package-alpha.yml','package-release.yml']:
         assert f'Media/{name}.tga' in (ROOT/'.github/workflows'/workflow).read_text()
-print('PASS: 500-member bounded row pool, scrolling, filters, menu identity, batched events, chunked native professions and packaged status textures')
+
+# Discord and Santa hat icons are referenced by the UI and must be present in both installable packages.
+for icon_name in ['IconDiscord.tga', 'SantaHat.tga']:
+    icon_asset=ROOT/'Media'/icon_name
+    assert icon_asset.is_file(), f'{icon_name} source asset must exist'
+    for workflow in ['package-alpha.yml','package-release.yml']:
+        assert f'Media/{icon_name}' in (ROOT/'.github/workflows'/workflow).read_text(), f'{workflow} must package {icon_name}'
+print('PASS: 500-member bounded row pool, scrolling, filters, menu identity, batched events, chunked native professions and packaged UI textures')
