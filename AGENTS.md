@@ -160,7 +160,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
   `WorkshopDeliveries` — пасивний хук.
 - **§10 Ростер / Minimap / UIHub / ActivityCatalog** — підвкладка статистики ростера (класи/рівні/ранги, scope all/online, drilldown у список); сезонний декор керується `DB.settings.festiveDecor` і не ховає UIHub, базову емблему чи кнопку мінімапи. Фільтр останнього входу (понад 30/60/90/180 днів) і сортування lastOnline; сортування за локацією регістронезалежне, кнопки оновлення в основному списку немає (`/okr refresh`); сторінки UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `statics`, `settings`, `help`) створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв і арту, `validActivity` виводиться з каталогу.
   (понад 30/60/90/180 днів) і сортування lastOnline; сортування за локацією
-  регістронезалежне, кнопки «Оновити» немає (`/okr refresh`), сторінки
+  регістронезалежне; у головному списку кнопки «Оновити» немає (`/okr refresh`), а підвкладка статистики показує оновлення лише за неповного скану; сторінки
   UIHub (`roster`, `chat`, `groups`, `events`, `workshop`, `statics`, `settings`, `help`)
   створюються ліниво, `WhatsNew` — окреме вікно, catalog — єдине джерело назв
   і арту, `validActivity` виводиться з каталогу.
