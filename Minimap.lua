@@ -449,7 +449,7 @@ local function refreshFestiveHats()
     local style = OldKraken.UIStyle
     local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
     local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
-    local showHat = enabled == true and holiday == 'winter'
+    local showHat = holiday == 'winter'
     local targets = {
         {frame = button, size = 16},
         {frame = libDBIcon and type(libDBIcon.GetMinimapButton) == 'function' and libDBIcon:GetMinimapButton(LDB_NAME), size = 20},
