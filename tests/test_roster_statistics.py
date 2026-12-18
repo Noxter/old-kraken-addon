@@ -75,6 +75,7 @@ def test_1_unloaded_partial_and_full_scan():
         local sPart = R:GetScanStatus()
         assert(not sPart.complete and sPart.loaded == 8 and sPart.total == 10, 'partial scan must report 8/10 incomplete')
         assert(sp.warningBanner:IsShown(), 'warning banner must be shown on partial scan')
+        assert(sp.scanIndicator:IsShown(), 'scanIndicator must be shown on partial scan')
         assert(string.find(sp.scanIndicator:GetText(), 'неповний %(8/10%)'), 'scanIndicator must show incomplete 8/10')
 
         -- Refresh action in warning banner requests guild roster update
@@ -88,7 +89,7 @@ def test_1_unloaded_partial_and_full_scan():
         local sFull = R:GetScanStatus()
         assert(sFull.complete and sFull.loaded == 8 and sFull.total == 8, 'full scan must report 8/8 complete')
         assert(not sp.warningBanner:IsShown(), 'warning banner must hide on full scan')
-        assert(string.find(sp.scanIndicator:GetText(), 'повний %(8/8%)'), 'scanIndicator must show complete 8/8')
+        assert(not sp.scanIndicator:IsShown(), 'scanIndicator must hide on full scan')
     ''')
 
 
@@ -240,8 +241,8 @@ def test_5_english_locale():
         local rf = OldKrakenRosterFrame
         rf.statsSubTab.scripts.OnClick(rf.statsSubTab)
         local sp = OldKrakenRosterStatsEmbedded
-        assert(sp.liveCaption:GetText() == 'Live aggregation · 0 network traffic')
-        assert(string.find(sp.scanIndicator:GetText(), 'Scan: complete %(8/8%)'))
+        assert(sp.liveCaption == nil, 'technical live aggregation caption must not exist')
+        assert(not sp.scanIndicator:IsShown(), 'complete scan indicator must be hidden')
     ''')
 
 
