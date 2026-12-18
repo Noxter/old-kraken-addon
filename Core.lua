@@ -75,8 +75,14 @@ function OldKraken.UIStyle.IsWinterSeason()
     return (dt.month == 12 and dt.day >= 15) or (dt.month == 1 and dt.day <= 15)
 end
 
+function OldKraken.UIStyle.IsFestiveEnabled()
+    if not OldKraken.UIStyle.IsWinterSeason() then return false end
+    local settings = OldKraken.DB and OldKraken.DB.settings
+    return type(settings) ~= 'table' or settings.festiveDecor ~= false
+end
+
 function OldKraken.UIStyle.ApplySantaHat(parent, anchor, size, offsetX, offsetY)
-    if not OldKraken.UIStyle.IsWinterSeason() or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
+    if not OldKraken.UIStyle.IsFestiveEnabled() or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
     local hat = parent:CreateTexture(nil, 'OVERLAY', nil, 4)
     if not hat then return nil end
     local s = size or 40

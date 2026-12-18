@@ -379,6 +379,9 @@ local function createWindow()
         OldKraken:On('VERSION_STATUS_CHANGED', Hub.RefreshVersionIndicator)
         OldKraken:On('VERSION_SETTING_CHANGED', Hub.RefreshVersionIndicator)
         OldKraken:On('GUILD_DISCORD_CHANGED', Hub.RefreshDiscordButton)
+        OldKraken:On('FESTIVE_DECOR_SETTING', function()
+            if type(Hub.RefreshFestiveDecor) == 'function' then Hub.RefreshFestiveDecor() end
+        end)
         OldKraken:On('COMPATIBILITY_GATE_CHANGED', function()
             if Hub.frame and Hub.frame:IsShown() and Hub.currentPage then
                 Hub:ShowPage(Hub.currentPage)
@@ -405,6 +408,73 @@ local function createWindow()
     if OldKraken.UIStyle.ApplySantaHat then
         Hub.brandMark.santaHat = OldKraken.UIStyle.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
     end
+
+    if type(frame.CreateTexture) == 'function' then
+        local snowTiles, garlandTiles, glowTiles = {}, {}, {}
+        local snow = frame:CreateTexture(nil, 'ARTWORK', nil, 1)
+        snow:SetTexture(baseMedia .. 'WinterSnow.tga')
+        snow:SetPoint('TOPLEFT', frame, 'TOPLEFT', 2, -1)
+        snow:SetSize(WINDOW_WIDTH - 4, 26)
+        snowTiles[1] = snow
+
+        local segCount = 3
+        local segWidth = (WINDOW_WIDTH - 4) / segCount
+        for i = 1, segCount do
+            local leftOffset = 2 + (i - 1) * segWidth
+
+            local glow = frame:CreateTexture(nil, 'OVERLAY', nil, 1)
+            glow:SetTexture(baseMedia .. 'WinterGarlandGlow.tga')
+            glow:SetPoint('TOPLEFT', frame, 'TOPLEFT', leftOffset, -24)
+            glow:SetSize(segWidth, 28)
+            glowTiles[i] = glow
+
+            local garland = frame:CreateTexture(nil, 'OVERLAY', nil, 2)
+            garland:SetTexture(baseMedia .. 'WinterGarland.tga')
+            garland:SetPoint('TOPLEFT', frame, 'TOPLEFT', leftOffset, -24)
+            garland:SetSize(segWidth, 28)
+            garlandTiles[i] = garland
+        end
+        Hub.festiveSnowTiles = snowTiles
+        Hub.festiveGarlandTiles = garlandTiles
+        Hub.festiveGlowTiles = glowTiles
+
+        local glowFrame = CreateFrame('Frame', nil, frame)
+        local glowElapsed = 0
+        glowFrame:SetScript('OnUpdate', function(_, elapsed)
+            if not frame:IsShown() then return end
+            glowElapsed = glowElapsed + (elapsed or 0)
+            local alpha = 0.55 + 0.35 * math.sin(glowElapsed * 2.2)
+            for _, g in ipairs(glowTiles) do
+                if type(g.SetAlpha) == 'function' then g:SetAlpha(alpha) end
+            end
+        end)
+        Hub.festiveGlowFrame = glowFrame
+    end
+
+    function Hub.RefreshFestiveDecor()
+        local enabled = OldKraken.UIStyle and type(OldKraken.UIStyle.IsFestiveEnabled) == 'function' and OldKraken.UIStyle.IsFestiveEnabled()
+        if Hub.brandMark then
+            local hat = rawget(Hub.brandMark, 'santaHat')
+            if enabled and not hat and OldKraken.UIStyle.ApplySantaHat then
+                hat = OldKraken.UIStyle.ApplySantaHat(Hub.brandMark, Hub.brandMark, 42, 11, 17)
+                Hub.brandMark.santaHat = hat
+            end
+            if type(hat) == 'table' and type(hat.SetShown) == 'function' then
+                hat:SetShown(enabled == true)
+            end
+        end
+        for _, list in ipairs({Hub.festiveSnowTiles, Hub.festiveGarlandTiles, Hub.festiveGlowTiles}) do
+            if type(list) == 'table' then
+                for _, tex in ipairs(list) do
+                    if type(tex.SetShown) == 'function' then tex:SetShown(enabled == true) end
+                end
+            end
+        end
+        if Hub.festiveGlowFrame and type(Hub.festiveGlowFrame.SetShown) == 'function' then
+            Hub.festiveGlowFrame:SetShown(enabled == true)
+        end
+    end
+    Hub.RefreshFestiveDecor()
 
     local brand = frame:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(brand, 15, true) end
@@ -630,7 +700,7 @@ local function createSettings(parent)
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors
     if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
         OldKraken.UIStyle.Panel(page, 0, -48, 560, 166)
-        OldKraken.UIStyle.Panel(page, 0, -230, 560, 316)
+        OldKraken.UIStyle.Panel(page, 0, -230, 560, 330)
         OldKraken.UIStyle.Panel(page, 576, -48, 324, 316)
     end
 
@@ -700,11 +770,12 @@ local function createSettings(parent)
     local minimapButton = toggle(T('Кнопка на мінімапі'), 286, -396, 256)
     local itemLinksButton = toggle(T('Назви посилань у чаті'), 18, -438, 256)
     local gameMenuButton = toggle(T('Кнопка в ігровому меню'), 286, -438, 256)
-    local previewButton = button('', 18, -490, 256)
-    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -490, 256)
+    local festiveButton = toggle(T('Святкове оформлення'), 18, -478, 256)
+    local previewButton = button('', 18, -518, 256)
+    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -518, 256)
 
     local versionLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -562)
+    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -570)
     versionLabel:SetWidth(524)
     versionLabel:SetJustifyH('LEFT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(versionLabel, 13) end
@@ -758,6 +829,7 @@ local function createSettings(parent)
         setToggle(minimapButton, T('Кнопка на мінімапі'), type(settings) ~= 'table' or settings.showMinimapButton ~= false)
         setToggle(itemLinksButton, T('Назви посилань у чаті'), type(settings) == 'table' and settings.localizeItemLinks == true)
         setToggle(gameMenuButton, T('Кнопка в ігровому меню'), type(settings) ~= 'table' or settings.showGameMenuButton ~= false)
+        setToggle(festiveButton, T('Святкове оформлення'), type(settings) ~= 'table' or settings.festiveDecor ~= false)
         previewButton:SetText(T('Тест банера: ') .. T(previewLabels[previewIndex]))
         local comm = OldKraken.Communication
         local newest, localVersion = comm and type(comm.GetNewestKnownVersion) == 'function' and comm:GetNewestKnownVersion()
@@ -821,6 +893,22 @@ local function createSettings(parent)
         if type(OldKraken.Fire) == 'function' then OldKraken:Fire('GAME_MENU_BUTTON_SETTING') end
         refreshAlertButtons()
     end)
+    festiveButton:SetScript('OnClick', function()
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' then return end
+        settings.festiveDecor = settings.festiveDecor == false
+        if type(OldKraken.Fire) == 'function' then OldKraken:Fire('FESTIVE_DECOR_SETTING') end
+        refreshAlertButtons()
+    end)
+    festiveButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Святкове оформлення'))
+            GameTooltip:AddLine(T('Показувати зимову шапку, сніг та гірлянду під час свят (15.12 – 15.01).'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    festiveButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     previewButton:SetScript('OnClick', function()
         local kind = previewKinds[previewIndex]
         previewIndex = previewIndex % #previewKinds + 1

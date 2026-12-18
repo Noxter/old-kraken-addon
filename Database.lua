@@ -38,6 +38,7 @@ local DEFAULTS = {
         minimap = {},
         versionIndicator = true,
         versionChatNotifications = true,
+        festiveDecor = true,
         guildDiscord = {},
         roster = {
             status = "all",

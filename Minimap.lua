@@ -445,8 +445,29 @@ local function updateGameMenuVisibility()
     end
 end
 
+local function refreshFestiveHats()
+    local enabled = OldKraken.UIStyle and type(OldKraken.UIStyle.IsFestiveEnabled) == 'function' and OldKraken.UIStyle.IsFestiveEnabled()
+    local targets = {
+        {frame = button, size = 16},
+        {frame = libDBIcon and type(libDBIcon.GetMinimapButton) == 'function' and libDBIcon:GetMinimapButton(LDB_NAME), size = 20},
+    }
+    for _, entry in ipairs(targets) do
+        local f = entry.frame
+        if f then
+            if enabled and not rawget(f, 'santaHat') and OldKraken.UIStyle and OldKraken.UIStyle.ApplySantaHat then
+                f.santaHat = OldKraken.UIStyle.ApplySantaHat(f, f.icon or f, entry.size, 6, 8)
+            end
+            local hat = rawget(f, 'santaHat')
+            if hat and type(hat.SetShown) == 'function' then
+                hat:SetShown(enabled == true)
+            end
+        end
+    end
+end
+
 OldKraken:On('MINIMAP_BUTTON_SETTING', updateMinimapVisibility)
 OldKraken:On('GAME_MENU_BUTTON_SETTING', updateGameMenuVisibility)
+OldKraken:On('FESTIVE_DECOR_SETTING', refreshFestiveHats)
 OldKraken:On('GROUP_FINDER_CHANGED', updateGroupIndicator)
 OldKraken:On('GROUP_FINDER_OFFLINE_CHANGED', updateGroupIndicator)
 local indicatorEvents = CreateFrame('Frame')
