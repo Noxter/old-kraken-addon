@@ -34,9 +34,9 @@ local CARDS = {
     },
     {
         title = 'Рівень предметів у заявках',
-        desc = 'Рівень предметів передається окремими сумісними повідомленнями для заявок до статиків і карток вільних агентів.',
+        desc = 'Рівень предметів тепер видно у вітрині вільних агентів; дані передаються окремо, зі збереженням сумісності старих клієнтів.',
         icon = 'Interface\\Icons\\INV_Shoulder_22',
-        tab = 'statics',
+        tab = 'freeAgents',
         showOpenButton = true,
     },
     {
@@ -61,7 +61,16 @@ function WhatsNew:GetCards()
 end
 
 function WhatsNew:CanOpenTab(tabKey)
-    if tabKey == 'roster' then
+    if tabKey == 'settings' then
+        local comm = OldKraken.Communication
+        return comm and type(comm.CanEditGuildDiscord) == 'function' and comm:CanEditGuildDiscord() == true
+    elseif tabKey == 'freeAgents' then
+        local statics = OldKraken.GuildStatics
+        return statics and type(statics.ShowFreeAgents) == 'function'
+    elseif tabKey == 'groups' then
+        local finder = OldKraken.GroupFinder
+        return finder and type(finder.Show) == 'function'
+    elseif tabKey == 'roster' then
         local roster = OldKraken.GuildRoster
         return roster and type(roster.CanManageRoster) == 'function' and roster:CanManageRoster() == true
     end
@@ -134,6 +143,10 @@ local function openTab(tabKey)
         if history and type(history.Show) == 'function' then history:Show() end
     elseif tabKey == 'roster' and OldKraken.GuildRoster and type(OldKraken.GuildRoster.ShowList) == 'function' then
         OldKraken.GuildRoster:ShowList()
+    elseif tabKey == 'groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
+        OldKraken.GroupFinder:Show('lfg')
+    elseif tabKey == 'freeAgents' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.ShowFreeAgents) == 'function' then
+        OldKraken.GuildStatics:ShowFreeAgents()
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage(tabKey)
     elseif tabKey == 'events' and OldKraken.GuildEvents and type(OldKraken.GuildEvents.Show) == 'function' then
