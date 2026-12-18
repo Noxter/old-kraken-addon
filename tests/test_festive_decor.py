@@ -60,6 +60,23 @@ holidayDate = {year = 2026, month = 4, day = 16}
 assert(style.GetActiveHoliday() == nil, 'Easter theme must end outside its three-day window')
 """)
 
+# Every seasonal texture must exist and be included in both installable ZIP workflows.
+holiday_assets = (
+    "WinterSnow.tga",
+    "HalloweenKraken.tga",
+    "HalloweenWebs.tga",
+    "HalloweenGlow.tga",
+    "EasterKraken.tga",
+    "SpringBlossom.tga",
+    "TridentBadge.tga",
+    "IndependenceRibbon.tga",
+)
+for asset in holiday_assets:
+    assert (ROOT / "Media" / asset).is_file(), f"missing holiday texture: {asset}"
+    for workflow in ("package-alpha.yml", "package-release.yml"):
+        package_script = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        assert asset in package_script, f"{workflow} must package {asset}"
+
 # The setting controls seasonal treatments only; base UI entry points remain present.
 assert "local showAccessory = (enabled == true and holiday ~= nil)" in HUB
 assert "local showHatOverlay = (showAccessory and holiday == 'winter')" in HUB
