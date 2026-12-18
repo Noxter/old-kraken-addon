@@ -467,10 +467,10 @@ local function createWindow()
     end
 
     local HOLIDAY_BANNERS = {
-        halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 36 },
-        independence = { tex = 'IndependenceRibbon.tga', h = 16 },
-        easter = { tex = 'SpringBlossom.tga', h = 34 },
-        anniversary = { glow = 'AnniversarySparks.tga', h = 32 },
+        halloween = { tex = 'HalloweenWebs.tga', glow = 'HalloweenGlow.tga', h = 58 },
+        independence = { tex = 'IndependenceRibbon.tga', h = 28 },
+        easter = { tex = 'SpringBlossom.tga', h = 58 },
+        anniversary = { glow = 'AnniversarySparks.tga', h = 58 },
     }
 
     function Hub.RefreshFestiveDecor()
