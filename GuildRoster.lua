@@ -1120,6 +1120,8 @@ local massRankState = {
     fromRank = 'all',
     roleFilter = 'all',
     search = '',
+    sortKey = 'name',
+    sortAscending = true,
     waveCap = 99,
     selected = {},
     snapshot = nil,
@@ -1251,11 +1253,20 @@ local function readLiveRosterSnapshot()
     return { byName = byName, myRank = myRank, total = total }, nil
 end
 
+local function parseMassRankLevel(level)
+    local n = tonumber(level)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    local floored = math.floor(n)
+    if floored <= 0 then return nil end
+    return floored
+end
+
 local function getMassRankVisibleMembers(altLookup)
     local result = {}
     local q = string.lower((massRankState.search or ''):gsub('^%s+', ''):gsub('%s+$', ''))
     local fromRank = massRankState.fromRank
     local roleFilter = massRankState.roleFilter
+    local sortByLevel = massRankState.sortKey == 'level'
     local needAltMeta = (q ~= '') or (roleFilter ~= 'all')
     if needAltMeta and not altLookup then
         altLookup = buildRosterLookup()
@@ -1307,6 +1318,7 @@ local function getMassRankVisibleMembers(altLookup)
                 groupMembers = groupMembers,
                 altMetaResolved = altResolved,
                 isPinned = isPinned or st == 'confirmed',
+                sortLevel = sortByLevel and parseMassRankLevel(member.level) or nil,
             }
         end
     end
@@ -1324,10 +1336,25 @@ local function getMassRankVisibleMembers(altLookup)
             end
         end
     end
-    table.sort(result, function(a, b)
-        if a.isPinned ~= b.isPinned then return a.isPinned == true end
-        return (a.member.name or '') < (b.member.name or '')
-    end)
+    if sortByLevel then
+        local asc = massRankState.sortAscending == true
+        table.sort(result, function(a, b)
+            local al, bl = a.sortLevel, b.sortLevel
+            if (al ~= nil) ~= (bl ~= nil) then
+                return al ~= nil
+            end
+            if al ~= nil and al ~= bl then
+                if asc then return al < bl end
+                return al > bl
+            end
+            return (a.member.name or '') < (b.member.name or '')
+        end)
+    else
+        table.sort(result, function(a, b)
+            if a.isPinned ~= b.isPinned then return a.isPinned == true end
+            return (a.member.name or '') < (b.member.name or '')
+        end)
+    end
     return result
 end
 
@@ -1550,6 +1577,31 @@ local function renderMassRankPanel(scrollOnly)
             end
         end
 
+        if massRankPanel.levelHeaderButton then
+            local btn = massRankPanel.levelHeaderButton
+            local active = massRankState.sortKey == 'level'
+            local c = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+            local mutedH = c.mutedText or {0.63, 0.67, 0.73}
+            local goldH = c.brandGold or {0.88, 0.69, 0.32}
+            if btn.label then
+                local col = active and goldH or mutedH
+                btn.label:SetTextColor(col[1], col[2], col[3])
+            end
+            if type(btn.sortArrow) == 'table' then
+                btn.sortArrow:SetShown(active)
+                if active then
+                    local widths = massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}
+                    local offsets = {2, 0, -2}
+                    for idx = 1, 3 do
+                        local bar = btn.sortArrow.bars[idx]
+                        bar:SetSize(widths[idx], 1)
+                        bar:ClearAllPoints()
+                        bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
+                    end
+                end
+            end
+        end
+
         massRankPanel.visibleCache = getMassRankVisibleMembers(massRankPanel.altLookupCache)
         local myRankArg = myRank ~= nil and myRank or false
         local selectedCount = 0
@@ -1683,8 +1735,8 @@ local function renderMassRankPanel(scrollOnly)
                 row.nameText:SetTextColor(0.93, 0.94, 0.96)
             end
             row.nameText:SetText(m.name or '—')
-            local memberLevel = tonumber(m.level)
-            row.levelText:SetText(memberLevel and memberLevel > 0 and tostring(math.floor(memberLevel)) or '—')
+            local memberLevel = parseMassRankLevel(m.level)
+            row.levelText:SetText(memberLevel and tostring(memberLevel) or '—')
             row.curRankText:SetText(m.rank or (isValidRankIndex(m.rankIndex) and formatRankName(names, m.rankIndex) or '—'))
 
             if isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
@@ -2152,7 +2204,39 @@ local function createMassRankPanel(hostFrame)
         fs:SetText(txt)
     end
     hdr(T("ІМ'Я · М/Т"), 42, 200)
-    hdr(T('РІВ.'), 250, 36)
+    local levelHeaderBtn = CreateFrame('Button', nil, p)
+    levelHeaderBtn:SetSize(36, 18)
+    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 250, -96)
+    local levelHeaderText = levelHeaderBtn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    levelHeaderText:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelHeaderText:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(levelHeaderText, 11, true) end
+    levelHeaderText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+    levelHeaderText:SetText(T('РІВ.'))
+    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
+    levelArrow:SetSize(6, 6)
+    levelArrow:SetPoint('LEFT', levelHeaderText, 'RIGHT', 3, 0)
+    levelArrow.bars = {}
+    for idx = 1, 3 do
+        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
+        bar:SetColorTexture(goldCol[1], goldCol[2], goldCol[3], 1)
+        levelArrow.bars[idx] = bar
+    end
+    levelArrow:Hide()
+    levelHeaderBtn.label = levelHeaderText
+    levelHeaderBtn.sortKey = 'level'
+    levelHeaderBtn.sortArrow = levelArrow
+    levelHeaderBtn:SetScript('OnClick', function()
+        if massRankState.sortKey == 'level' then
+            massRankState.sortAscending = not massRankState.sortAscending
+        else
+            massRankState.sortKey = 'level'
+            massRankState.sortAscending = true
+        end
+        renderMassRankPanel()
+    end)
+    p.levelHeaderButton = levelHeaderBtn
     hdr(T('ПОТОЧНИЙ'), 294, 106)
     hdr(T("ПРЕВ'Ю"), 408, 166)
     hdr(T('КРОКИ'), 582, 42)
