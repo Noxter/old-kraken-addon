@@ -845,15 +845,31 @@ local function ensureGroupCard(f, index)
     end
     f.rows[index] = card
     local remove = CreateFrame('Button', nil, card)
-    OldKraken.UIStyle.Button(remove)
-    remove:SetSize(26, 26)
-    remove:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -94, 10)
-    remove:SetHitRectInsets(-2, -2, -2, -2)
+    remove:SetSize(19, 19)
+    remove:SetPoint('RIGHT', card.statusPill or card.statusBackground, 'LEFT', -5, 0)
+    remove:SetHitRectInsets(-3, -3, -3, -3)
+    local trashMedia = 'Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\'
+    remove.fill = remove:CreateTexture(nil, 'BACKGROUND')
+    remove.fill:SetAllPoints(remove)
+    remove.fill:SetTexture(trashMedia .. 'PillFill.tga')
+    remove.fill:SetVertexColor(0.16, 0.05, 0.05, 0.92)
+    remove.border = remove:CreateTexture(nil, 'BORDER')
+    remove.border:SetAllPoints(remove)
+    remove.border:SetTexture(trashMedia .. 'PillRing.tga')
+    remove.border:SetVertexColor(0.75, 0.28, 0.26, 0.68)
     remove.glyph = remove:CreateTexture(nil, 'ARTWORK')
-    remove.glyph:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\IconTrash.tga')
-    remove.glyph:SetSize(16, 16)
+    remove.glyph:SetTexture(trashMedia .. 'IconTrash.tga')
+    remove.glyph:SetSize(12, 12)
     remove.glyph:SetPoint('CENTER', remove, 'CENTER', 0, 0)
-    remove.glyph:SetVertexColor(0.9, 0.32, 0.3, 1)
+    remove.glyph:SetVertexColor(0.92, 0.34, 0.32, 1)
+    remove:HookScript('OnEnter', function(self)
+        if self.fill then self.fill:SetVertexColor(0.28, 0.08, 0.08, 0.98) end
+        if self.border then self.border:SetVertexColor(0.95, 0.36, 0.34, 0.95) end
+    end)
+    remove:HookScript('OnLeave', function(self)
+        if self.fill then self.fill:SetVertexColor(0.16, 0.05, 0.05, 0.92) end
+        if self.border then self.border:SetVertexColor(0.75, 0.28, 0.26, 0.68) end
+    end)
     remove:SetScript('OnClick', function()
         local entry = card.entry or (f.visible and f.visible[index])
         local group = entry and Finder.groups[entry.key]
@@ -1106,17 +1122,18 @@ refresh=function()
                     local mutedEdge = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.buttonEdge) or {0.20, 0.23, 0.29, 0.85}
                     local fillColor, edgeColor = roleSlotColor(nil, false), mutedEdge
                     if member then
-                        fillColor = roleIconIndex[memberRole] and roleSlotColor(memberRole, true) or SLOT_NEUTRAL
-                        edgeColor = fillColor
+                        local baseCol = roleIconIndex[memberRole] and roleSlotColor(memberRole, true) or SLOT_NEUTRAL
+                        fillColor = {baseCol[1] * 0.22, baseCol[2] * 0.22, baseCol[3] * 0.22, 0.96}
+                        edgeColor = {baseCol[1], baseCol[2], baseCol[3], 0.88}
                     end
-                    if slot.fill then slot.fill:SetVertexColor(fillColor[1], fillColor[2], fillColor[3], 1) end
-                    if slot.border then slot.border:SetVertexColor(edgeColor[1], edgeColor[2], edgeColor[3], 1) end
+                    if slot.fill then slot.fill:SetVertexColor(fillColor[1], fillColor[2], fillColor[3], fillColor[4] or 1) end
+                    if slot.border then slot.border:SetVertexColor(edgeColor[1], edgeColor[2], edgeColor[3], edgeColor[4] or 1) end
                     slot.ring:Hide()
                     if member then
                         local isReserved = member ~= g.owner and g.partyObserved and not g.partyObserved[member]
                         slot.text:Hide()
                         if roleIconIndex[memberRole] then
-                            setRoleIcon(slot.icon, memberRole); slot.icon:SetVertexColor(ROLE_ICON_DARK[1], ROLE_ICON_DARK[2], ROLE_ICON_DARK[3], 1)
+                            setRoleIcon(slot.icon, memberRole); slot.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
                             slot.icon:SetAlpha(isReserved and 0.45 or 1); slot.icon:Show()
                         else
                             slot.icon:Hide(); slot.text:SetText('?'); slot.text:Show()
@@ -1643,7 +1660,7 @@ local function createLfgView(f)
     local roleChoices = {
         {value = '', label = T('Роль: усі')},
         {value = 'tank', label = T('Танк')},
-        {value = 'healer', label = T('Хілер')},
+        {value = 'healer', label = T('Лікар')},
         {value = 'dps', label = T('Боєць (DPS)')},
     }
     local roleDrop = CreateFrame('Frame', 'OldKrakenLfgRoleFilter', filterPanel, 'UIDropDownMenuTemplate')
@@ -1814,7 +1831,7 @@ local function createLfgView(f)
 
     local rolePillDefs = {
         { key = 'tank', label = T('Танк'), width = 48, color = {0.40, 0.70, 1.0} },
-        { key = 'healer', label = T('Хілер'), width = 50, color = {0.41, 0.86, 0.55} },
+        { key = 'healer', label = T('Лікар'), width = 52, color = {0.41, 0.86, 0.55} },
         { key = 'dps', label = 'DPS', width = 40, color = {1.0, 0.48, 0.43} },
     }
 
@@ -1967,7 +1984,7 @@ local function createLfgView(f)
     local roleX = 16
     for _, item in ipairs({
         {key = 'tank', label = T('Танк'), color = {0.40, 0.70, 1.0}},
-        {key = 'healer', label = T('Хілер'), color = {0.41, 0.86, 0.55}},
+        {key = 'healer', label = T('Лікар'), color = {0.41, 0.86, 0.55}},
         {key = 'dps', label = T('Боєць (DPS)'), color = {1.0, 0.48, 0.43}},
     }) do
         local rKey = item.key

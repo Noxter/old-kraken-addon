@@ -16,7 +16,7 @@ local STYLE_COLORS = {
     casual = { 0.41, 0.86, 0.55 },
     hardcore = { 0.96, 0.46, 0.38 },
 }
-local ROLE_LABELS = { T = 'Танк', H = 'Хіл', D = 'ДД' }
+local ROLE_LABELS = { T = 'Танк', H = 'Лікар', D = 'DPS' }
 local ROLE_COLORS = {
     T = { 0.42, 0.72, 0.96 },
     H = { 0.41, 0.86, 0.55 },
@@ -505,14 +505,33 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     local rx = 12
     for _, roleKey in ipairs({ 'T', 'H', 'D' }) do
         local cnt = tonumber(needs[roleKey]) or 0
-        local pill = UIStyle.PanelFrame(card, 'panelEdge')
-        pill:SetSize(78, 22)
-        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -138)
         local rc = cnt > 0 and (ROLE_COLORS[roleKey] or c.text) or c.mutedText
-        tintBorder(pill, rc, cnt > 0 and 0.35 or 0.18)
-        local pText = makeLabel(pill, 11, cnt > 0, rc)
-        pText:SetPoint('CENTER')
-        pText:SetText(T(ROLE_LABELS[roleKey]) .. ': ' .. cnt)
+        local pill
+        if UIStyle.Chip then
+            pill = UIStyle.Chip(card, '', { width = 78, height = 22, center = true, rounded = true })
+            pill:EnableMouse(false)
+            if type(pill.bg) == 'table' and pill.bg.SetVertexColor then
+                if cnt > 0 then
+                    pill.bg:SetVertexColor(rc[1] * 0.24, rc[2] * 0.24, rc[3] * 0.24, 0.96)
+                else
+                    pill.bg:SetVertexColor(0.06, 0.08, 0.11, 0.85)
+                end
+            end
+            if type(pill.edge) == 'table' and pill.edge.SetVertexColor then
+                pill.edge:SetVertexColor(rc[1], rc[2], rc[3], cnt > 0 and 0.78 or 0.30)
+            end
+            local rHex = string.format('%02x%02x%02x', math.floor(rc[1] * 255), math.floor(rc[2] * 255), math.floor(rc[3] * 255))
+            local numPart = cnt > 0 and ('|cffffffff' .. cnt .. '|r') or tostring(cnt)
+            pill:SetText(string.format('|cff%s%s:|r %s', rHex, T(ROLE_LABELS[roleKey]), numPart))
+        else
+            pill = UIStyle.PanelFrame(card, 'panelEdge')
+            pill:SetSize(78, 22)
+            tintBorder(pill, rc, cnt > 0 and 0.35 or 0.18)
+            local pText = makeLabel(pill, 11, cnt > 0, rc)
+            pText:SetPoint('CENTER')
+            pText:SetText(T(ROLE_LABELS[roleKey]) .. ': ' .. cnt)
+        end
+        pill:SetPoint('TOPLEFT', card, 'TOPLEFT', rx, -138)
         rx = rx + 84
     end
 
@@ -688,7 +707,7 @@ local function renderBrowse()
 
                 local charLbl = makeLabel(appsPanel, 12, false, c.text)
                 charLbl:SetPoint('LEFT', linkBtn, 'RIGHT', 10, 0)
-                charLbl:SetText(string.format('%s (%s)', coloredName(app.applicant, app.classFile), T(ROLE_LABELS[app.role] or 'ДД')))
+                charLbl:SetText(string.format('%s (%s)', coloredName(app.applicant, app.classFile), T(ROLE_LABELS[app.role] or 'DPS')))
 
                 local stColor = statusColor(app.status, c)
                 local stLbl = makeLabel(appsPanel, 12, true, stColor)
@@ -1432,7 +1451,7 @@ local function renderAuthor()
                 curCardY = curCardY - (cardH + 8)
 
                 local levelPart = app.level and (' (' .. tostring(app.level) .. ')') or ''
-                local roleColored = colorWrap(T(ROLE_LABELS[app.role] or 'ДД'), ROLE_COLORS[app.role] or c.text)
+                local roleColored = colorWrap(T(ROLE_LABELS[app.role] or 'DPS'), ROLE_COLORS[app.role] or c.text)
                 local aName = makeLabel(aCard, 13, true, c.text)
                 aName:SetPoint('TOPLEFT', aCard, 'TOPLEFT', 10, -8)
                 aName:SetText(string.format('%s%s · %s', coloredName(app.applicant, app.classFile), levelPart, roleColored))
@@ -1741,14 +1760,14 @@ local function renderAuthor()
                 end
 
                 local dot = attachOnlineDot(mCard, m.name, 10)
-                local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'ДД'), ROLE_COLORS[m.role] or c.text)
+                local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'DPS'), ROLE_COLORS[m.role] or c.text)
                 local resTag = m.reserve == true and (' · ' .. colorWrap(T('Резерв'), c.brandGold)) or ''
                 local lineText = string.format('%s · %s%s', coloredName(m.name, m.classFile), roleColored, resTag)
                 if m.name == me then
                     local roleBtn = CreateFrame('Button', nil, mCard)
                     roleBtn:SetPoint('TOPLEFT', dot, 'RIGHT', 6, 10)
                     roleBtn:SetPoint('BOTTOMRIGHT', rightAnchor, 'BOTTOMLEFT', -6, 4)
-                    roleBtn:SetText(T(ROLE_LABELS[m.role] or 'ДД'))
+                    roleBtn:SetText(T(ROLE_LABELS[m.role] or 'DPS'))
                     local mLbl = makeLabel(roleBtn, 12, true, c.text)
                     mLbl:SetAllPoints(roleBtn)
                     mLbl:SetJustifyH('LEFT')
@@ -1836,7 +1855,7 @@ local function renderDetails()
             local lbl = makeLabel(row, 12, true, c.text)
             lbl:SetPoint('LEFT', dot, 'RIGHT', 6, 0)
             local resSuffix = m.reserve == true and (' · ' .. colorWrap(T('Резерв'), c.brandGold)) or ''
-            lbl:SetText(string.format('%s · %s%s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'ДД'), resSuffix))
+            lbl:SetText(string.format('%s · %s%s', coloredName(m.name, m.classFile), T(ROLE_LABELS[m.role] or 'DPS'), resSuffix))
 
             local armBtn = makeArmoryButton(row, m.name)
             armBtn:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
@@ -2768,7 +2787,7 @@ local function renderFreeAgents()
                 if lbl.SetJustifyH then lbl:SetJustifyH('LEFT') end
                 if lbl.SetWordWrap then lbl:SetWordWrap(false) end
                 local slotTxt = inv.reserve and T('Резерв') or T('Основа')
-                lbl:SetText(string.format('%s · РЛ: %s · %s (%s)', inv.staticName or inv.staticId, inv.rl or '', T(ROLE_LABELS[inv.role] or 'ДД'), slotTxt))
+                lbl:SetText(string.format('%s · РЛ: %s · %s (%s)', inv.staticName or inv.staticId, inv.rl or '', T(ROLE_LABELS[inv.role] or 'DPS'), slotTxt))
 
                 if inv.status == 'pending' then
                     local accBtn = makeButton(invPanel, 'primary', { rounded = true })
