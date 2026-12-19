@@ -617,8 +617,9 @@ def test_13_level_sort_indicator_missing_last_and_preserves_state():
         local p = openMassRankPanel()
         local btn = p.levelHeaderButton
         assert(btn and btn.label and btn.label.text == 'РІВ.', 'interactive level header button must exist')
-        assert(not btn.sortArrow:IsShown(), 'level sort arrow must be hidden before first click')
-        assert(btn.w == 36, 'level column width must remain 36, got ' .. tostring(btn.w))
+        -- Before the first click a neutral (muted) sortable indicator is shown on the left of the label
+        assert(btn.sortArrow:IsShown(), 'neutral level sort indicator must be visible before first click')
+        assert(btn.w == 45, 'level header button width must be 45, got ' .. tostring(btn.w))
 
         -- Apply active filters: fromRank=7, roleFilter='alt', targetRank=6
         selectTargetRank(p, 6)
@@ -658,6 +659,8 @@ def test_13_level_sort_indicator_missing_last_and_preserves_state():
             table.sort(out)
             return table.concat(out, ',')
         end
+
+        assert(barWidths() == '1,3,1', 'expected neutral indicator widths 1,3,1, got ' .. barWidths())
 
         -- 1st click: sort ascending by level; missing level (even though checked!) must stay at the end
         btn.scripts.OnClick(btn)
