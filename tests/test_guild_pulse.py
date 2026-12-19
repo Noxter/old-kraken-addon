@@ -254,8 +254,10 @@ def test_registration_modes_events_geometry_and_navigation():
                 end
                 return { groupsCount = state.groupsCount, lfgCount = state.lfgCount, groups = groups, lfg = lfg }
             end,
-            Show = function(_, tab) table.insert(calls.groupShow, tab) end,
-            OpenLfgSignup = function() calls.lfgSignup = calls.lfgSignup + 1 end,
+            Show = function() error('Pulse must not call Finder:Show (side effects)') end,
+            ShowReadOnly = function(_, tab) table.insert(calls.groupShow, tab) end,
+            OpenLfgSignup = function() error('Pulse must not call Finder:OpenLfgSignup') end,
+            OpenLfgSignupReadOnly = function() calls.lfgSignup = calls.lfgSignup + 1 end,
         }
         OldKraken.GuildEvents = {
             GetUpcomingCached = function()

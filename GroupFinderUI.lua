@@ -3301,6 +3301,31 @@ function Finder:OpenLfgSignup()
     end
 end
 
+-- Navigation used by the read-only overview page: switches tab and shows the
+-- page from cached state only (no Connect, no people refresh, no network).
+function Finder:ShowReadOnly(requestedTab)
+    if self.active and (requestedTab == 'lfg' or requestedTab == 'all' or requestedTab == 'mine' or requestedTab == 'applications' or requestedTab == 'create') then
+        tab = requestedTab
+        selected = nil
+        offset = 0
+        requestOffset = 0
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage('groups')
+    elseif self.active then
+        if not window then window = createWindow() end
+        window:Show()
+    end
+    if self.active then refresh() end
+end
+
+function Finder:OpenLfgSignupReadOnly()
+    self:ShowReadOnly('lfg')
+    if self.active and window and type(window.openLfgModal) == 'function' then
+        window.openLfgModal()
+    end
+end
+
 function Finder:Toggle()
     if OldKraken.UIHub and OldKraken.UIHub.frame and OldKraken.UIHub.frame:IsShown()
         and OldKraken.UIHub.currentPage == 'groups' then

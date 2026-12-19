@@ -255,8 +255,8 @@ end
 -- Safe navigation helpers (never trigger RequestLog or RequestUpdate).
 local function openGroups(tab)
     local finder = OldKraken.GroupFinder
-    if finder and type(finder.Show) == 'function' then
-        finder:Show(tab or 'all')
+    if finder and type(finder.ShowReadOnly) == 'function' then
+        finder:ShowReadOnly(tab or 'all')
     elseif OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage('groups')
     end
@@ -264,8 +264,8 @@ end
 
 local function openLfgSignup()
     local finder = OldKraken.GroupFinder
-    if finder and type(finder.OpenLfgSignup) == 'function' then
-        finder:OpenLfgSignup()
+    if finder and type(finder.OpenLfgSignupReadOnly) == 'function' then
+        finder:OpenLfgSignupReadOnly()
     else
         openGroups('lfg')
     end

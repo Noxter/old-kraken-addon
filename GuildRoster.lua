@@ -5791,9 +5791,7 @@ function Roster:ShowListReadOnly()
     if rosterFrame and type(rosterFrame.showRosterTab) == "function" then
         rosterFrame.showRosterTab()
     end
-    if #rosterData == 0 and type(GetNumGuildMembers) == "function" then
-        self:Load()
-    elseif rosterFrame and type(self.Render) == "function" then
+    if #rosterData > 0 and rosterFrame and type(self.Render) == "function" then
         self:Render()
     end
 end
@@ -5808,9 +5806,6 @@ function Roster:ShowStats()
     else
         local frame = CreateRosterWindow()
         frame:Show()
-    end
-    if #rosterData == 0 and type(GetNumGuildMembers) == "function" then
-        self:Load()
     end
     if rosterFrame and type(rosterFrame.showStatsTab) == "function" then
         rosterFrame.showStatsTab()
