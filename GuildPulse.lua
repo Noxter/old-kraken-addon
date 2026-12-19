@@ -871,7 +871,7 @@ function Pulse:HandleCommand(command)
         if OldKraken.Print then OldKraken:Print('Демо-режим Pulse: auto') end
     else
         local mode = self._demoMode or 'auto'
-        if OldKraken.Print then OldKraken:Print('Pulse: ' .. mode .. ' | Використання: /okr pulse [quiet||auto]') end
+        if OldKraken.Print then OldKraken:Print('Pulse: ' .. mode .. ' | Використання: /okr pulse [quiet|auto]') end
         return true
     end
     self:Refresh()
