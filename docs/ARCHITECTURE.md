@@ -205,6 +205,15 @@
 - **Discord гільдії (§59):** кнопка в нижній частині сайдбара показується лише за наявності ввімкненої конфігурації з непорожнім URL; клік відкриває діалог копіювання. Панель налаштувань у Settings видима лише ГМу. Конфігурація синхронізується через `GCFG`/`GCFGQ` у `Communication.lua` і зберігається в `DB.settings.guildDiscord[realm\\001guild]`; редагування та приймання конфігурації обмежені ГМом.
 - **Святкове оформлення:** `Core.lua` визначає зимовий сезон (15.12–15.01), Геловін (18.10–02.11), День Незалежності України (22–26.08, крім `enUS`) та православний Великдень (±3 дні). `DB.settings.festiveDecor` керує **лише верхніми банерами UIHub**: `WinterSnow.tga`, `HalloweenWebs.tga` + `HalloweenGlow.tga`, `SpringBlossom.tga`, `IndependenceRibbon.tga`. Сезонні емблеми (`HalloweenKraken.tga`, `EasterKraken.tga`, `TridentBadge.tga`) та зимова шапка на емблемі (`SantaHat.tga`) завжди активні у відповідне свято незалежно від перемикача. Шапка на кнопці мінімапи показується лише під час `winter` і також не залежить від перемикача; в інші свята мінімапа не змінюється. UIHub, базова емблема поза сезонною заміною та кнопка мінімапи не зникають. Цей контракт не змінювати без прямого запиту власника. Для прев'ю доступна `/okr holiday [winter|halloween|independence|easter|off|auto]`.
 
+### Guild Pulse (`GuildPulse.lua`, §60)
+
+- Файл вантажиться відразу після `UIHub.lua` у `OldKraken.toc` і реєструє першу сторінку `pulse` з shortcut `00`.
+- Модуль є read-only оглядом. Для даних використовує cached API `GroupFinder:GetPulseSummaryCached`, `GuildEvents:GetUpcomingCached`, `WorkshopOrders:GetOpenCountsCached`, `GuildStatics:ListStaticsCached`, `GuildRoster:GetOnlineMembersCached` / `GetStatistics` та `GuildRosterHistory:GetEntriesCached`.
+- Перебудова виконується на `OnShow` і за внутрішніми подіями `GROUP_FINDER_CHANGED`, `GROUP_FINDER_OFFLINE_CHANGED`, `GUILD_EVENTS_CHANGED`, `GUILD_STATICS_CHANGED`, `ROSTER_ADDON_CHANGED`, `GUILD_ROSTER_ALTS_UPDATED`, `WORKSHOP_ORDERS_CHANGED`, лише коли сторінка видима.
+- Не додає протокольних типів, addon-message викликів, таймерів, polling або SavedVariables.
+- Тихий режим вмикається, коли немає груп/LFG, майбутніх подій і відкритих замовлень. У його онлайн-картці наразі створюються 4 class chips і 8 рядків учасників; це UI-ліміт, а не повний перелік класів.
+- Локальне прев'ю: `/okr pulse quiet` та `/okr pulse auto` (обробник команди в `GuildPulse:HandleCommand`, виклик маршрутизується через slash handler у `Core.lua`).
+
 ### Ростер (`GuildRoster.lua`)
 
 - Фільтри: статус, клас, ранг, мін/макс рівень, наявність аддона (`addonFilter`), давність останнього входу (усі / понад 30 / 60 / 90 / 180 днів), пошук (ім'я, зона, ранг, нотатка), плюс експорт `BuildExportTSV` (`Експорт TSV`). Сортування: `name|level|class|rank|zone|lastOnline`; для `lastOnline` онлайн-персонажі першими, offline з даними за тривалістю, nil — унизу. Пороги фільтра приблизні, бо `GetGuildRosterLastOnline` повертає компоненти тривалості, а не абсолютну дату.
