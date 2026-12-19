@@ -961,14 +961,14 @@ local function buildActiveView(parent)
         row.dot:SetPoint('LEFT', row, 'LEFT', 8, 0)
         row.item = makeLabel(row, 12, false, text)
         row.item:SetPoint('TOPLEFT', row, 'TOPLEFT', 20, -4)
-        row.item:SetWidth(COL_W - 16 - 20 - 132 - 12)
+        row.item:SetWidth(COL_W - 16 - 20 - 112 - 12)
         row.item:SetJustifyH('LEFT')
         row.prof = makeLabel(row, 10, false, muted)
         row.prof:SetPoint('TOPLEFT', row, 'TOPLEFT', 20, -19)
-        row.prof:SetWidth(COL_W - 16 - 20 - 132 - 12)
+        row.prof:SetWidth(COL_W - 16 - 20 - 112 - 12)
         row.prof:SetJustifyH('LEFT')
         if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
-            local rewardChip = OldKraken.UIStyle.Chip(row, '', {width = 128, height = 22, center = true, rounded = true})
+            local rewardChip = OldKraken.UIStyle.Chip(row, '', {width = 108, height = 22, center = true, rounded = true})
             rewardChip:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
             rewardChip:EnableMouse(false)
             if type(rewardChip.edge) == 'table' and rewardChip.edge.SetAlpha then rewardChip.edge:SetAlpha(0.35) end
@@ -976,16 +976,16 @@ local function buildActiveView(parent)
             if not rLabel then
                 rLabel = makeLabel(rewardChip, 11, false, gold)
                 rLabel:SetPoint('CENTER', rewardChip, 'CENTER', 0, 0)
-                rLabel:SetWidth(122)
+                rLabel:SetWidth(102)
                 rLabel:SetJustifyH('CENTER')
             end
             row.reward = rLabel
         else
-            local rewardPill = makePillBadge(row, 126, 22)
+            local rewardPill = makePillBadge(row, 106, 22)
             rewardPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
             row.reward = makeLabel(rewardPill, 11, false, gold)
             row.reward:SetPoint('CENTER', rewardPill, 'CENTER', 0, 0)
-            row.reward:SetWidth(120)
+            row.reward:SetWidth(100)
             row.reward:SetJustifyH('CENTER')
         end
         row:SetScript('OnClick', openWorkshopOrders)
@@ -1051,7 +1051,7 @@ local function buildActiveView(parent)
         row.count:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -6)
         row.count:SetJustifyH('RIGHT')
         if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
-            local badgeChip = OldKraken.UIStyle.Chip(row, '', {width = 74, height = 20, center = true, rounded = true})
+            local badgeChip = OldKraken.UIStyle.Chip(row, '', {width = 68, height = 20, center = true, rounded = true})
             badgeChip:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
             badgeChip:EnableMouse(false)
             if type(badgeChip.bg) == 'table' and badgeChip.bg.SetVertexColor then badgeChip.bg:SetVertexColor(0.06, 0.14, 0.10, 0.90) end
