@@ -1,8 +1,8 @@
 # Матриця сумісності протоколів Old Kraken
 
-Цей документ фіксує історичний зріз сумісності поколінь аддона (`v0.3.3`–`0.5.8-alpha.2`) за результатами аудиту коду та автоматизованих Lua 5.1 тестів (`tests/test_protocol_compat_matrix.py`, `tests/test_workshop_orders_compat.py`, `tests/test_two_clients.py`). Це **не повна матриця сумісності стабільного `0.5.18`**. Поточна production-конфігурація Gate/Protocol Policy описана в розділі 6; старі рядки `alpha` у таблицях не є доказом сумісності з актуальним протоколом.
+Цей документ фіксує історичний зріз сумісності поколінь аддона (`v0.3.3`–`0.5.8-alpha.2`) за результатами аудиту коду та автоматизованих Lua 5.1 тестів (`tests/test_protocol_compat_matrix.py`, `tests/test_workshop_orders_compat.py`, `tests/test_two_clients.py`). Це **не повна матриця сумісності поточного stable-релізу**. Поточна production-конфігурація Gate/Protocol Policy описана в розділі 6; старі рядки `alpha` у таблицях не є доказом сумісності з актуальним протоколом.
 
-Історичні пороги в таблицях — довідкові. Для stable `0.5.18` активний мінімум підтримуваної версії — `0.5.16`; його межі визначені в розділі 6.
+Історичні пороги в таблицях — довідкові. Для stable-релізу, описаного в розділі 6, активний мінімум підтримуваної версії — `0.5.16`; його межі визначені в розділі 6.
 
 ---
 
@@ -76,15 +76,15 @@
   - При оновленні клієнта до `localVersion >= minVersion` збережена політика очищується автоматично.
 
 
-## 6. Стан Guild Statics і production policy у 0.5.18
+## 6. Стан Guild Statics і production policy у stable 0.5.18
 
 Цей розділ доповнює історичну матрицю вище; він **не є повною матрицею сумісності старих клієнтів**.
 
-### Production-конфігурація стабільного релізу `0.5.18`
+### Production-конфігурація stable-релізу 0.5.18
 
 - UI Compatibility Gate: `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`.
 - Static protocol ingress: `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true`, `MIN_PROTOCOL_VERSION = nil`. Ефективний floor успадковується з Gate і дорівнює `0.5.16`; це перевіряється окремим Lua 5.1 тестом на релізній конфігурації (`tests/test_statics_reserve_and_compat.py`).
-- На `alpha/prerelease` (`0.5.18-alpha.1`) усі enforcement/publisher прапорці залишаються вимкненими (`COMPATIBILITY_GATE_ENABLED = false`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`); пасивний `GATE_RECEIVER_ENABLED = true` не активує блокування.
+- На `alpha/prerelease` усі enforcement/publisher прапорці залишаються вимкненими (`COMPATIBILITY_GATE_ENABLED = false`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`); пасивний `GATE_RECEIVER_ENABLED = true` не активує блокування.
 - Випущені `0.5.12–0.5.14` не застосовують отриману політику до свого UI, бо їхній локальний Gate вимкнений. Клієнти до `0.5.12` не розбирають Gate frame. Тому це не віддалене блокування старих інсталяцій.
 - Версія відправника надходить із `OKP^HERE^` і не є криптографічно підтвердженою. Ingress guard захищає від звичайних старих/невідомих клієнтів із чесним presence, але не від модифікованого клієнта, який навмисно підробляє версію.
 
@@ -102,7 +102,7 @@
 
 ## 7. Нові типи протоколу у 0.5.18 (додані в 0.5.18-alpha.1)
 
-Цей розділ фіксує типи протоколу, додані після `0.5.17` та включені до стабільного релізу `0.5.18`; він **не є доказом повної сумісності всіх комбінацій версій**. У prerelease `alpha` (`0.5.18-alpha.1`) Production Gate/Protocol Enforcement був вимкнений, тоді як у стабільному `0.5.18` діє політика з розділу 6.
+Цей розділ фіксує типи протоколу, додані після `0.5.17` та включені до стабільного релізу `0.5.18`; він **не є доказом повної сумісності всіх комбінацій версій**. У prerelease `alpha` Production Gate/Protocol Enforcement був вимкнений, тоді як у стабільному `0.5.18` діє політика з розділу 6.
 
 | Тип | Канал | Пріоритет | Призначення |
 |---|---|---:|---|
