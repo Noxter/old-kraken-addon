@@ -5941,6 +5941,10 @@ SlashCmdList["OLDKRAKEN"] = function(message)
         return
     end
 
+    if OldKraken.GuildPulse and OldKraken.GuildPulse.HandleCommand and OldKraken.GuildPulse:HandleCommand(command) then
+        return
+    end
+
     if command == 'recipes' then
         if OldKraken.WorkshopRecipes then OldKraken.WorkshopRecipes:Show() end
         return

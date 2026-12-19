@@ -471,6 +471,12 @@ local function collectSnapshot()
 
     local groupsCount = tonumber(groupSummary.groupsCount) or 0
     local lfgCount = tonumber(groupSummary.lfgCount) or 0
+    if Pulse._demoMode == 'quiet' then
+        groupsCount, lfgCount = 0, 0
+        groupSummary = { groupsCount = 0, lfgCount = 0, groups = {}, lfg = {} }
+        eventsCount, upcomingEvents = 0, {}
+        openOrdersCount, availableOrdersCount, openOrders = 0, 0, {}
+    end
     local isQuiet = (groupsCount == 0 and lfgCount == 0 and openOrdersCount == 0 and eventsCount == 0)
 
     return {
@@ -850,6 +856,26 @@ end
 
 function Pulse:GetLastState()
     return lastMode, lastSnapshot
+end
+
+function Pulse:HandleCommand(command)
+    if type(command) ~= 'string' then return false end
+    local sub = command:match('^pulse%s*(.*)$')
+    if not sub then return false end
+    sub = (sub:gsub('^%s+', ''):gsub('%s+$', ''))
+    if sub == 'quiet' or sub == 'empty' then
+        self._demoMode = 'quiet'
+        if OldKraken.Print then OldKraken:Print('Демо-режим Pulse: quiet (тихий)') end
+    elseif sub == 'auto' or sub == 'off' or sub == 'reset' then
+        self._demoMode = nil
+        if OldKraken.Print then OldKraken:Print('Демо-режим Pulse: auto') end
+    else
+        local mode = self._demoMode or 'auto'
+        if OldKraken.Print then OldKraken:Print('Pulse: ' .. mode .. ' | Використання: /okr pulse [quiet||auto]') end
+        return true
+    end
+    self:Refresh()
+    return true
 end
 
 local function onDataEvent()
