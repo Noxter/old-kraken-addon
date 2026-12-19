@@ -127,7 +127,7 @@ end
 local function makeLinkButton(parent, text, w, onClick)
     local btn = CreateFrame('Button', nil, parent)
     btn:SetSize(w, 20)
-    local lbl = makeLabel(btn, 11, false, getColor('brandGold'))
+    local lbl = makeLabel(btn, 11, false, {0.54, 0.70, 0.98})
     lbl:SetAllPoints(btn)
     lbl:SetJustifyH('RIGHT')
     lbl:SetText(text)
@@ -137,8 +137,7 @@ local function makeLinkButton(parent, text, w, onClick)
         lbl:SetTextColor(white[1], white[2], white[3])
     end)
     btn:SetScript('OnLeave', function()
-        local gold = getColor('brandGold')
-        lbl:SetTextColor(gold[1], gold[2], gold[3])
+        lbl:SetTextColor(0.54, 0.70, 0.98)
     end)
     if type(onClick) == 'function' then btn:SetScript('OnClick', onClick) end
     return btn
@@ -351,7 +350,7 @@ local function formatRoles(roles)
     local out = {}
     if roles.tank then out[#out + 1] = T('Т') end
     if roles.healer then out[#out + 1] = T('Х') end
-    if roles.dps then out[#out + 1] = T('ДД') end
+    if roles.dps then out[#out + 1] = 'DPS' end
     return table.concat(out, '/')
 end
 
@@ -431,7 +430,7 @@ local function collectSnapshot()
     local orders = OldKraken.WorkshopOrders
     local openOrdersCount, availableOrdersCount, openOrders = 0, 0, {}
     if orders and type(orders.GetOpenCountsCached) == 'function' then
-        openOrdersCount, availableOrdersCount, openOrders = orders:GetOpenCountsCached(3)
+        openOrdersCount, availableOrdersCount, openOrders = orders:GetOpenCountsCached(4)
     end
     openOrdersCount = tonumber(openOrdersCount) or 0
     availableOrdersCount = tonumber(availableOrdersCount) or 0
@@ -556,7 +555,18 @@ end
 
 local function renderActive(snap)
     local groupsCard = ui.activeGroupsCard
-    groupsCard.meta:SetText(string.format(T('%d гр. · %d LFG'), snap.groupsCount, snap.lfgCount))
+    groupsCard.meta:SetText('')
+    if groupsCard.groupsLink then
+        local glText = string.format('%s (%d) >', T('Усі групи'), snap.groupsCount)
+        if groupsCard.groupsLink.label and type(groupsCard.groupsLink.label.SetText) == 'function' then
+            groupsCard.groupsLink.label:SetText(glText)
+        elseif type(groupsCard.groupsLink.SetText) == 'function' then
+            groupsCard.groupsLink:SetText(glText)
+        end
+    end
+    if groupsCard.lfgHeader then
+        groupsCard.lfgHeader:SetText(string.format('%s (%d)', T('ШУКАЮТЬ ГРУПУ'), snap.lfgCount))
+    end
     local gCount = math.min(#snap.groups, #groupsCard.groupRows)
     setShown(groupsCard.groupEmpty, gCount == 0)
     for i = 1, #groupsCard.groupRows do
@@ -565,7 +575,11 @@ local function renderActive(snap)
         if i <= gCount and g then
             row.title:SetText(tostring(g.title or ''))
             local lvl = string.format('%d–%d', tonumber(g.minLevel) or 1, tonumber(g.maxLevel) or 60)
-            row.sub:SetText(string.format('%s · %s', lvl, tostring(g.owner or '')))
+            local ownerName = tostring(g.owner or '')
+            if g.classFile and g.classFile ~= '' then
+                ownerName = '|c' .. classHex(g.classFile) .. ownerName .. '|r'
+            end
+            row.sub:SetText(string.format('%s · %s', lvl, ownerName))
             row.count:SetText(string.format('%d/%d', tonumber(g.members) or 0, tonumber(g.maxSize) or 0))
             row:Show()
         else
@@ -580,9 +594,42 @@ local function renderActive(snap)
         local card = snap.lfg[i]
         if i <= lCount and card then
             local nameColor = '|c' .. classHex(card.classFile) .. tostring(card.owner or '') .. '|r'
-            local lvl = (tonumber(card.level) or 0) > 0 and (' ' .. tostring(card.level)) or ''
+            local lvl = (tonumber(card.level) or 0) > 0 and (' |cff9eaab8(' .. tostring(card.level) .. ')|r') or ''
             row.name:SetText(nameColor .. lvl)
-            row.roles:SetText(formatRoles(card.roles))
+            local rText = formatRoles(card.roles)
+            if row.roles then row.roles:SetText(rText) end
+            if row.roleSlots then
+                local roleIconIndex = {tank = 0, healer = 1, dps = 2, flex = 3}
+                local mediaBase = 'Interface\\AddOns\\' .. (OldKraken.name or 'OldKraken') .. '\\Media\\'
+                local activeRoles = {}
+                if type(card.roles) == 'table' then
+                    if card.roles.tank then activeRoles[#activeRoles + 1] = {key = 'tank', r = 0.40, g = 0.70, b = 1.00} end
+                    if card.roles.healer then activeRoles[#activeRoles + 1] = {key = 'healer', r = 0.41, g = 0.86, b = 0.55} end
+                    if card.roles.dps then activeRoles[#activeRoles + 1] = {key = 'dps', r = 1.00, g = 0.48, b = 0.43} end
+                end
+                local n = #activeRoles
+                for idx = 1, #row.roleSlots do
+                    local slot = row.roleSlots[idx]
+                    local info = activeRoles[n - idx + 1]
+                    if info then
+                        local rIdx = roleIconIndex[info.key] or 3
+                        slot.fill:SetVertexColor(info.r * 0.22, info.g * 0.22, info.b * 0.22, 0.96)
+                        slot.border:SetVertexColor(info.r, info.g, info.b, 0.88)
+                        slot.icon:SetTexture(mediaBase .. 'RoleIcons.tga')
+                        slot.icon:SetTexCoord(rIdx / 4, (rIdx + 1) / 4, 0, 1)
+                        slot.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+                        slot:Show()
+                    else
+                        slot:Hide()
+                    end
+                end
+                if row.dungeons and row.roleSlots[1] then
+                    row.dungeons:ClearAllPoints()
+                    row.dungeons:SetPoint('LEFT', row.name, 'RIGHT', 8, 0)
+                    local rightAnchor = n > 0 and row.roleSlots[math.min(n, #row.roleSlots)] or row
+                    row.dungeons:SetPoint('RIGHT', rightAnchor, n > 0 and 'LEFT' or 'RIGHT', -8, 0)
+                end
+            end
             local dText = tostring(card.firstDungeonLabel or '')
             if (tonumber(card.dungeonCount) or 0) > 1 then
                 dText = dText .. ' +' .. tostring(card.dungeonCount - 1)
@@ -595,19 +642,43 @@ local function renderActive(snap)
     end
 
     local ordersCard = ui.activeOrdersCard
-    ordersCard.meta:SetText(string.format(T('%d відкр. · %d доступно'), snap.openOrdersCount, snap.availableOrdersCount))
+    ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), snap.openOrdersCount))
+    if snap.availableOrdersCount > 0 then
+        local onlineCol = getColor('online')
+        local hex = string.format('%02x%02x%02x', math.floor(onlineCol[1] * 255), math.floor(onlineCol[2] * 255), math.floor(onlineCol[3] * 255))
+        ordersCard.meta:SetText(string.format(T('|cff%sможу: %d|r'), hex, snap.availableOrdersCount))
+    else
+        ordersCard.meta:SetText('')
+    end
     local oCount = math.min(#snap.orders, #ordersCard.rows)
     setShown(ordersCard.empty, oCount == 0)
     for i = 1, #ordersCard.rows do
         local row = ordersCard.rows[i]
         local o = snap.orders[i]
         if i <= oCount and o then
-            local dotCol = o.canCraft and getColor('online') or getColor('brandGold')
+            local isAssigned = o.status == 'assigned'
+            local onlineCol = getColor('online')
+            local goldCol = getColor('brandGold')
+            local mutedCol = getColor('mutedText')
+            local dotCol = isAssigned and {0.48, 0.62, 0.96} or (o.canCraft and onlineCol or goldCol)
             row.dot:SetColorTexture(dotCol[1], dotCol[2], dotCol[3], 1)
             local qty = (tonumber(o.quantity) or 1) > 1 and (' ×' .. tostring(o.quantity)) or ''
             row.item:SetText(tostring(o.item or '') .. qty)
             row.prof:SetText(tostring(o.professionName or ''))
-            row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
+            local hasReward = (tonumber(o.reward) or 0) > 0 or (tonumber(o.rewardSilver) or 0) > 0
+            if isAssigned then
+                row.reward:SetText(T('У роботі'))
+                row.reward:SetTextColor(0.56, 0.70, 0.98)
+            elseif o.canCraft then
+                row.reward:SetText(T('Можу взяти'))
+                row.reward:SetTextColor(onlineCol[1], onlineCol[2], onlineCol[3])
+            elseif hasReward then
+                row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            else
+                row.reward:SetText(T('Шукає майстра'))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            end
             row:Show()
         else
             row:Hide()
@@ -615,7 +686,8 @@ local function renderActive(snap)
     end
 
     local eventsCard = ui.activeEventsCard
-    eventsCard.meta:SetText(tostring(snap.eventsCount))
+    eventsCard.title:SetText(string.format('%s (%d)', T('Найближчі івенти'), snap.eventsCount))
+    eventsCard.meta:SetText('')
     local eCount = math.min(#snap.events, #eventsCard.rows)
     setShown(eventsCard.empty, eCount == 0)
     for i = 1, #eventsCard.rows do
@@ -636,7 +708,8 @@ local function renderActive(snap)
     end
 
     local staticsCard = ui.activeStaticsCard
-    staticsCard.meta:SetText(tostring(#snap.statics))
+    staticsCard.title:SetText(string.format('%s (%d)', T('Статики гільдії'), #snap.statics))
+    staticsCard.meta:SetText('')
     renderStaticsRows(staticsCard.rows, staticsCard.empty, snap.statics, #staticsCard.rows)
 
     local rosterCard = ui.activeRosterCard
@@ -655,7 +728,30 @@ local function renderActive(snap)
             chip:Hide()
         end
     end
-    rosterCard.footerText:SetText(string.format(T('Завантажено у ростері: %d'), snap.totalCount))
+    local lvl60Online, lvl60Total = nil, nil
+    if type(snap.onlineStats) == 'table' and type(snap.onlineStats.levels) == 'table' then
+        for _, b in ipairs(snap.onlineStats.levels) do
+            if b.key == '60' then lvl60Online = tonumber(b.count) or 0 break end
+        end
+    end
+    local rosterMod = OldKraken.GuildRoster
+    if lvl60Online ~= nil and rosterMod and type(rosterMod.GetStatistics) == 'function' then
+        local allStats = rosterMod:GetStatistics('all')
+        if type(allStats) == 'table' and type(allStats.levels) == 'table' then
+            for _, b in ipairs(allStats.levels) do
+                if b.key == '60' then lvl60Total = tonumber(b.count) or 0 break end
+            end
+        end
+    end
+    if lvl60Online ~= nil then
+        if lvl60Total ~= nil and lvl60Total > 0 then
+            rosterCard.footerText:SetText(string.format(T('60 рівень: %d онлайн · %d усього'), lvl60Online, lvl60Total))
+        else
+            rosterCard.footerText:SetText(string.format(T('60 рівень: %d онлайн'), lvl60Online))
+        end
+    else
+        rosterCard.footerText:SetText(string.format(T('Завантажено у ростері: %d'), snap.totalCount))
+    end
 end
 
 local function renderQuiet(snap)
@@ -664,7 +760,8 @@ local function renderQuiet(snap)
     ui.quietOrdersMeta:SetText(string.format(T('Відкритих замовлень: %d'), snap.openOrdersCount))
 
     local staticsCard = ui.quietStaticsCard
-    staticsCard.meta:SetText(tostring(#snap.statics))
+    staticsCard.title:SetText(string.format('%s (%d)', T('Статики гільдії'), #snap.statics))
+    staticsCard.meta:SetText('')
     renderStaticsRows(staticsCard.rows, staticsCard.empty, snap.statics, #staticsCard.rows)
 
     local histCard = ui.quietHistoryCard
@@ -772,7 +869,8 @@ local function buildActiveView(parent)
 
     -- Left Top: Групи та LFG (y = 0, h = 288)
     local groupsCard = makePanel(container, 0, 0, COL_W, 288)
-    makeCardHeader(groupsCard, T('Групи та LFG'), T('Усі >'), 68, function() openGroups('all') end)
+    makeCardHeader(groupsCard, T('Групи та LFG'), T('Усі групи >'), 108, function() openGroups('all') end)
+    groupsCard.groupsLink = groupsCard.link
 
     groupsCard.groupRows = {}
     for i = 1, 3 do
@@ -785,11 +883,19 @@ local function buildActiveView(parent)
         row.sub:SetPoint('TOPLEFT', row, 'TOPLEFT', 8, -23)
         row.sub:SetWidth(COL_W - 86)
         row.sub:SetJustifyH('LEFT')
-        local countPill = makePillBadge(row, 54, 22)
-        countPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-        row.count = makeLabel(countPill, 11, true, gold)
-        row.count:SetPoint('CENTER', countPill, 'CENTER', 0, 0)
-        row.count:SetJustifyH('CENTER')
+        if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
+            local countChip = OldKraken.UIStyle.Chip(row, '', {width = 56, height = 22, center = true, rounded = true})
+            countChip:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            countChip:EnableMouse(false)
+            if type(countChip.edge) == 'table' and countChip.edge.SetAlpha then countChip.edge:SetAlpha(0.35) end
+            row.count = countChip
+        else
+            local countPill = makePillBadge(row, 54, 22)
+            countPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            row.count = makeLabel(countPill, 11, true, gold)
+            row.count:SetPoint('CENTER', countPill, 'CENTER', 0, 0)
+            row.count:SetJustifyH('CENTER')
+        end
         row:SetScript('OnClick', function() openGroups('all') end)
         groupsCard.groupRows[i] = row
     end
@@ -799,28 +905,43 @@ local function buildActiveView(parent)
     groupsCard.groupEmpty:Hide()
 
     makeDivider(groupsCard, -186, 12)
-    local lfgHeader = makeLabel(groupsCard, 11, true, muted)
-    lfgHeader:SetPoint('TOPLEFT', groupsCard, 'TOPLEFT', 14, -194)
-    lfgHeader:SetText(T('Шукають групу (LFG)'))
+    local lfgHeader = makeLabel(groupsCard, 11, true, gold)
+    lfgHeader:SetPoint('TOPLEFT', groupsCard, 'TOPLEFT', 12, -196)
+    lfgHeader:SetText(string.format('%s (%d)', T('ШУКАЮТЬ ГРУПУ'), 0))
+    groupsCard.lfgHeader = lfgHeader
     local lfgLink = makeLinkButton(groupsCard, T('Дошка >'), 76, function() openGroups('lfg') end)
-    lfgLink:SetPoint('TOPRIGHT', groupsCard, 'TOPRIGHT', -12, -191)
+    lfgLink:SetPoint('RIGHT', groupsCard, 'TOPRIGHT', -10, -201)
 
     groupsCard.lfgRows = {}
     for i = 1, 2 do
         local row = makeRowButton(groupsCard, 8, -216 - (i - 1) * 32, COL_W - 16, 28)
         row.name = makeLabel(row, 12, false, text)
         row.name:SetPoint('LEFT', row, 'LEFT', 8, 0)
-        row.name:SetWidth(150)
         row.name:SetJustifyH('LEFT')
-        local rolesPill = makePillBadge(row, 60, 20)
-        rolesPill:SetPoint('LEFT', row, 'LEFT', 162, 0)
-        row.roles = makeLabel(rolesPill, 11, false, gold)
-        row.roles:SetPoint('CENTER', rolesPill, 'CENTER', 0, 0)
-        row.roles:SetJustifyH('CENTER')
+        local mediaBase = 'Interface\\AddOns\\' .. (OldKraken.name or 'OldKraken') .. '\\Media\\'
+        row.roleSlots = {}
+        for sIdx = 1, 3 do
+            local slot = CreateFrame('Frame', nil, row)
+            slot:SetSize(20, 20)
+            slot:SetPoint('RIGHT', row, 'RIGHT', -8 - (sIdx - 1) * 24, 0)
+            slot.fill = slot:CreateTexture(nil, 'BACKGROUND')
+            slot.fill:SetAllPoints(slot)
+            slot.fill:SetTexture(mediaBase .. 'PillFill.tga')
+            slot.border = slot:CreateTexture(nil, 'BORDER')
+            slot.border:SetAllPoints(slot)
+            slot.border:SetTexture(mediaBase .. 'PillRing.tga')
+            slot.icon = slot:CreateTexture(nil, 'OVERLAY')
+            slot.icon:SetSize(12, 12)
+            slot.icon:SetPoint('CENTER', slot, 'CENTER', 0, 0)
+            slot:Hide()
+            row.roleSlots[sIdx] = slot
+        end
+        row.roles = makeLabel(row, 10, false, gold)
+        row.roles:Hide()
         row.dungeons = makeLabel(row, 11, false, muted)
-        row.dungeons:SetPoint('LEFT', row, 'LEFT', 226, 0)
-        row.dungeons:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-        row.dungeons:SetJustifyH('RIGHT')
+        row.dungeons:SetPoint('LEFT', row.name, 'RIGHT', 8, 0)
+        row.dungeons:SetPoint('RIGHT', row.roleSlots[1], 'LEFT', -8, 0)
+        row.dungeons:SetJustifyH('LEFT')
         row:SetScript('OnClick', function() openGroups('lfg') end)
         groupsCard.lfgRows[i] = row
     end
@@ -834,24 +955,39 @@ local function buildActiveView(parent)
     local ordersCard = makePanel(container, 0, -300, COL_W, 252)
     makeCardHeader(ordersCard, T('Замовлення майстерні'), T('Майстерня >'), 96, openWorkshopOrders)
     ordersCard.rows = {}
-    for i = 1, 3 do
+    for i = 1, 4 do
         local row = makeRowButton(ordersCard, 8, -40 - (i - 1) * 38, COL_W - 16, 34)
         row.dot = makeDot(row, 6, gold)
         row.dot:SetPoint('LEFT', row, 'LEFT', 8, 0)
         row.item = makeLabel(row, 12, false, text)
         row.item:SetPoint('LEFT', row, 'LEFT', 20, 0)
-        row.item:SetWidth(216)
+        row.item:SetWidth(206)
         row.item:SetJustifyH('LEFT')
         row.prof = makeLabel(row, 11, false, muted)
-        row.prof:SetPoint('LEFT', row, 'LEFT', 240, 0)
-        row.prof:SetWidth(94)
+        row.prof:SetPoint('LEFT', row, 'LEFT', 230, 0)
+        row.prof:SetWidth(90)
         row.prof:SetJustifyH('LEFT')
-        local rewardPill = makePillBadge(row, 96, 22)
-        rewardPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-        row.reward = makeLabel(rewardPill, 11, false, gold)
-        row.reward:SetPoint('CENTER', rewardPill, 'CENTER', 0, 0)
-        row.reward:SetWidth(90)
-        row.reward:SetJustifyH('CENTER')
+        if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
+            local rewardChip = OldKraken.UIStyle.Chip(row, '', {width = 104, height = 22, center = true, rounded = true})
+            rewardChip:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            rewardChip:EnableMouse(false)
+            if type(rewardChip.edge) == 'table' and rewardChip.edge.SetAlpha then rewardChip.edge:SetAlpha(0.35) end
+            local rLabel = rewardChip.label or rewardChip.text
+            if not rLabel then
+                rLabel = makeLabel(rewardChip, 11, false, gold)
+                rLabel:SetPoint('CENTER', rewardChip, 'CENTER', 0, 0)
+                rLabel:SetWidth(98)
+                rLabel:SetJustifyH('CENTER')
+            end
+            row.reward = rLabel
+        else
+            local rewardPill = makePillBadge(row, 102, 22)
+            rewardPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            row.reward = makeLabel(rewardPill, 11, false, gold)
+            row.reward:SetPoint('CENTER', rewardPill, 'CENTER', 0, 0)
+            row.reward:SetWidth(96)
+            row.reward:SetJustifyH('CENTER')
+        end
         row:SetScript('OnClick', openWorkshopOrders)
         ordersCard.rows[i] = row
     end
@@ -875,11 +1011,19 @@ local function buildActiveView(parent)
         row.title:SetPoint('TOPLEFT', row, 'TOPLEFT', 8, -22)
         row.title:SetWidth(COL_W - 84)
         row.title:SetJustifyH('LEFT')
-        local evCountPill = makePillBadge(row, 54, 22)
-        evCountPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
-        row.count = makeLabel(evCountPill, 11, true, text)
-        row.count:SetPoint('CENTER', evCountPill, 'CENTER', 0, 0)
-        row.count:SetJustifyH('CENTER')
+        if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
+            local evCountChip = OldKraken.UIStyle.Chip(row, '', {width = 56, height = 22, center = true, rounded = true})
+            evCountChip:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            evCountChip:EnableMouse(false)
+            if type(evCountChip.edge) == 'table' and evCountChip.edge.SetAlpha then evCountChip.edge:SetAlpha(0.35) end
+            row.count = evCountChip
+        else
+            local evCountPill = makePillBadge(row, 54, 22)
+            evCountPill:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+            row.count = makeLabel(evCountPill, 11, true, text)
+            row.count:SetPoint('CENTER', evCountPill, 'CENTER', 0, 0)
+            row.count:SetJustifyH('CENTER')
+        end
         row:SetScript('OnClick', function(self) openEvents(self.eventKey) end)
         eventsCard.rows[i] = row
     end
@@ -906,11 +1050,26 @@ local function buildActiveView(parent)
         row.count = makeLabel(row, 12, true, gold)
         row.count:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -6)
         row.count:SetJustifyH('RIGHT')
-        local badgePill = makePillBadge(row, 58, 18, 0.06, 0.12, 0.10, 0.88, 0.18, 0.42, 0.30, 0.65)
-        badgePill:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
-        row.badge = makeLabel(badgePill, 10, true, muted)
-        row.badge:SetPoint('CENTER', badgePill, 'CENTER', 0, 0)
-        row.badge:SetJustifyH('CENTER')
+        if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
+            local badgeChip = OldKraken.UIStyle.Chip(row, '', {width = 62, height = 20, center = true, rounded = true})
+            badgeChip:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
+            badgeChip:EnableMouse(false)
+            if type(badgeChip.bg) == 'table' and badgeChip.bg.SetVertexColor then badgeChip.bg:SetVertexColor(0.06, 0.14, 0.10, 0.90) end
+            if type(badgeChip.edge) == 'table' and badgeChip.edge.SetAlpha then badgeChip.edge:SetAlpha(0.35) end
+            local bLabel = badgeChip.label or badgeChip.text
+            if not bLabel then
+                bLabel = makeLabel(badgeChip, 10, true, muted)
+                bLabel:SetPoint('CENTER', badgeChip, 'CENTER', 0, 0)
+                bLabel:SetJustifyH('CENTER')
+            end
+            row.badge = bLabel
+        else
+            local badgePill = makePillBadge(row, 58, 18, 0.06, 0.12, 0.10, 0.88, 0.18, 0.42, 0.30, 0.65)
+            badgePill:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
+            row.badge = makeLabel(badgePill, 10, true, muted)
+            row.badge:SetPoint('CENTER', badgePill, 'CENTER', 0, 0)
+            row.badge:SetJustifyH('CENTER')
+        end
         row:SetScript('OnClick', function(self) openStatics(self.staticId) end)
         staticsCard.rows[i] = row
     end

@@ -1951,34 +1951,43 @@ function Orders:GetOpenCounts()
 end
 function Orders:GetOpenCountsCached(limit)
     if not active then return 0,0,{} end
-    local maxItems=tonumber(limit) or 3
+    local maxItems=tonumber(limit) or 4
     local openCount,availableCount=0,0
     local list={}
     for _,source in ipairs({own,observed}) do
         for k,o in pairs(source) do
-            if type(o)=='table' and o.status~='deleted' and displayStatus(o)=='open' then
-                local mine=o.owner==identity
-                local craftable=(not mine) and canCraft(o) or false
-                openCount=openCount+1
-                if craftable then availableCount=availableCount+1 end
-                list[#list+1]={
-                    key=k,
-                    owner=o.owner,
-                    isMine=mine,
-                    item=displayOrderItem(o),
-                    itemID=o.itemID,
-                    profession=o.profession,
-                    professionName=professionNames[o.profession] and T(professionNames[o.profession]) or '',
-                    quantity=tonumber(o.quantity) or 1,
-                    reward=tonumber(o.reward) or 0,
-                    rewardSilver=tonumber(o.rewardSilver) or 0,
-                    deadline=tonumber(o.deadline) or 0,
-                    canCraft=craftable,
-                }
+            if type(o)=='table' and o.status~='deleted' then
+                local st=displayStatus(o)
+                if st=='open' or st=='assigned' then
+                    local mine=o.owner==identity
+                    local craftable=(st=='open' and not mine) and canCraft(o) or false
+                    if st=='open' then
+                        openCount=openCount+1
+                        if craftable then availableCount=availableCount+1 end
+                    end
+                    list[#list+1]={
+                        key=k,
+                        owner=o.owner,
+                        isMine=mine,
+                        status=st,
+                        item=displayOrderItem(o),
+                        itemID=o.itemID,
+                        profession=o.profession,
+                        professionName=professionNames[o.profession] and T(professionNames[o.profession]) or '',
+                        quantity=tonumber(o.quantity) or 1,
+                        reward=tonumber(o.reward) or 0,
+                        rewardSilver=tonumber(o.rewardSilver) or 0,
+                        deadline=tonumber(o.deadline) or 0,
+                        canCraft=craftable,
+                    }
+                end
             end
         end
     end
     table.sort(list,function(a,b)
+        local ra=(a.status=='open' and a.canCraft) and 0 or (a.status=='open' and 1 or 2)
+        local rb=(b.status=='open' and b.canCraft) and 0 or (b.status=='open' and 1 or 2)
+        if ra~=rb then return ra<rb end
         if a.deadline~=b.deadline then return a.deadline<b.deadline end
         return tostring(a.item or '')<tostring(b.item or '')
     end)
