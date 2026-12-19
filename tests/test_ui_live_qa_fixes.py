@@ -566,7 +566,7 @@ def test_guild_statics_ui_followups():
         t, h, d = readNeeds()
         assert(t == 1 and h == 1 and d == 5, string.format('After T->H expected 1/1/5, got %s/%s/%s', tostring(t), tostring(h), tostring(d)))
 
-        roleCycleBtn = findButtonByText(scrollChild, 'Хіл')
+        roleCycleBtn = findButtonByText(scrollChild, 'Лікар')
         assert(roleCycleBtn)
         roleCycleBtn.scripts.OnClick(roleCycleBtn)
         t, h, d = readNeeds()
