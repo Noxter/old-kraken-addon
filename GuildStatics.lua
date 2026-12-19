@@ -978,6 +978,22 @@ function Statics:ListStatics()
     return out
 end
 
+function Statics:ListStaticsCached()
+    if not active or type(storage) ~= 'table' or type(storage.items) ~= 'table' then return {} end
+    local out = {}
+    for _, s in pairs(storage.items) do
+        if type(s) == 'table' then out[#out + 1] = s end
+    end
+    table.sort(out, function(a, b)
+        if a.open ~= b.open then return a.open end
+        if (a.updatedAt or 0) ~= (b.updatedAt or 0) then
+            return (a.updatedAt or 0) > (b.updatedAt or 0)
+        end
+        return tostring(a.name or '') < tostring(b.name or '')
+    end)
+    return out
+end
+
 function Statics:GetStatic(id)
     if not ensureStorage() or type(id) ~= 'string' then return nil end
     return storage.items[id]
@@ -1476,8 +1492,8 @@ function Statics:AnnounceStatic(staticId)
     else
         local parts = {}
         if (s.needs.T or 0) > 0 then parts[#parts + 1] = T('Танк') .. ' ' .. s.needs.T end
-        if (s.needs.H or 0) > 0 then parts[#parts + 1] = T('Хіл') .. ' ' .. s.needs.H end
-        if (s.needs.D or 0) > 0 then parts[#parts + 1] = T('ДД') .. ' ' .. s.needs.D end
+        if (s.needs.H or 0) > 0 then parts[#parts + 1] = T('Лікар') .. ' ' .. s.needs.H end
+        if (s.needs.D or 0) > 0 then parts[#parts + 1] = 'DPS ' .. s.needs.D end
         slotsText = table.concat(parts, ', ')
     end
     local msg = string.format('[Old Kraken] %s: %s · %s %s–%s · %s #%s — /okr',

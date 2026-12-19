@@ -2809,6 +2809,37 @@ local function createStatsPanelFrame(parent, edgeKey)
     return f
 end
 
+local function getReadOnlyRosterSource()
+    if #rosterData > 0 then return rosterData end
+    if IsInGuild and IsInGuild() and type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        local numTotal = GetNumGuildMembers()
+        local totalNum = tonumber(numTotal) or 0
+        if totalNum > 0 then
+            local temp = {}
+            for index = 1, totalNum do
+                local name, rankName, rankIndex, level, _, zone, _, _, isOnline, _, classFileName = GetGuildRosterInfo(index)
+                if name then
+                    local parsedRank = tonumber(rankIndex)
+                    if parsedRank ~= nil and not isValidRankIndex(parsedRank) then
+                        parsedRank = nil
+                    end
+                    temp[#temp + 1] = {
+                        name = name,
+                        rank = rankName or '',
+                        rankIndex = parsedRank,
+                        level = tonumber(level) or 0,
+                        classFile = classFileName,
+                        zone = zone or '',
+                        isOnline = isOnline == true,
+                    }
+                end
+            end
+            return temp
+        end
+    end
+    return rosterData
+end
+
 local function ComputeRosterStats(scope)
     local activeScope = (scope == 'online') and 'online' or 'all'
     local classCounts = {}
@@ -2826,7 +2857,8 @@ local function ComputeRosterStats(scope)
     end
 
     local totalInScope = 0
-    for _, member in ipairs(rosterData) do
+    local source = getReadOnlyRosterSource()
+    for _, member in ipairs(source) do
         if activeScope == 'all' or member.isOnline then
             totalInScope = totalInScope + 1
             local cf = member.classFile
@@ -2921,6 +2953,33 @@ end
 
 function Roster:GetStatistics(scope)
     return ComputeRosterStats(scope or statsScope)
+end
+
+function Roster:GetOnlineMembersCached(limit)
+    local maxItems = tonumber(limit) or 8
+    local source = getReadOnlyRosterSource()
+    local total = #source
+    local online = {}
+    for _, member in ipairs(source) do
+        if type(member) == 'table' and member.isOnline then
+            online[#online + 1] = {
+                name = member.displayName or member.fullName or member.name or '',
+                level = tonumber(member.level) or 0,
+                classFile = member.classFile,
+                zone = member.zone or '',
+                rank = member.rank or '',
+            }
+        end
+    end
+    table.sort(online, function(a, b)
+        if a.level ~= b.level then return a.level > b.level end
+        return tostring(a.name or '') < tostring(b.name or '')
+    end)
+    local out = {}
+    for i = 1, math.min(#online, maxItems) do
+        out[i] = online[i]
+    end
+    return #online, total, out
 end
 
 local function applyStatsDrilldown(drill)
@@ -3657,14 +3716,16 @@ local function CreateRosterWindow(parent)
             statsSubTab:SetActive(false)
             if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
-        local function showHistoryTab()
+        local function showHistoryTab(skipRequest)
             if CloseMemberProfile then CloseMemberProfile() end
             if frame.filtersPopover then frame.filtersPopover:Hide() end
             if frame.statsPanel then frame.statsPanel:Hide() end
             if frame.massRankPanel then frame.massRankPanel:Hide() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
-                OldKraken.GuildRosterHistory:RequestLog()
+                if skipRequest ~= true then
+                    OldKraken.GuildRosterHistory:RequestLog()
+                end
                 OldKraken.GuildRosterHistory:RenderUI()
             end
             rosterSubTab:SetActive(false)
@@ -3691,8 +3752,8 @@ local function CreateRosterWindow(parent)
         end
 
         if hasHistory then
-            frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
-            historySubTab:SetScript("OnClick", showHistoryTab)
+            frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, function() showHistoryTab(false) end)
+            historySubTab:SetScript("OnClick", function() showHistoryTab(false) end)
             frame.historySubTab = historySubTab
         end
         rosterSubTab:SetScript("OnClick", showRosterTab)
@@ -3727,6 +3788,7 @@ local function CreateRosterWindow(parent)
         end
         frame.showRosterTab = showRosterTab
         frame.showStatsTab = showStatsTab
+        frame.showHistoryTab = showHistoryTab
     end
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
@@ -5712,6 +5774,60 @@ function Roster:ShowList()
     self:Show()
 end
 
+function Roster:ShowListReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if type(CloseMemberProfile) == "function" then
+        CloseMemberProfile()
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showRosterTab) == "function" then
+        rosterFrame.showRosterTab()
+    end
+    if #rosterData > 0 and rosterFrame and type(self.Render) == "function" then
+        self:Render()
+    end
+end
+
+function Roster:ShowStats()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showStatsTab) == "function" then
+        rosterFrame.showStatsTab()
+    end
+end
+
+function Roster:ShowHistoryReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showHistoryTab) == "function" then
+        rosterFrame.showHistoryTab(true)
+    end
+end
+
 function Roster:Show()
     if not GetSettings() then
         chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
@@ -5822,6 +5938,10 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     end
 
     if OldKraken.HandleHolidayCommand and OldKraken:HandleHolidayCommand(command) then
+        return
+    end
+
+    if OldKraken.GuildPulse and OldKraken.GuildPulse.HandleCommand and OldKraken.GuildPulse:HandleCommand(command) then
         return
     end
 

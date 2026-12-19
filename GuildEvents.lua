@@ -2211,6 +2211,8 @@ local function createRoleSelector(parent, x, y, width)
     return selector
 end
 
+local suppressOpenSync = false
+
 local function requestSyncOnOpen()
     if active and comm and type(comm.queue) == 'table' and #comm.queue <= 8 then
         local now = GetTime()
@@ -3569,7 +3571,9 @@ local function createWindow(parent)
     f.SetCreationMode=function(_,value) local nextMode=value==true; if (not nextMode or not f.creationMode) and f.ResetDraft then f:ResetDraft() end; f.creationMode=nextMode; refresh() end
     f:HookScript('OnShow', function()
         refresh()
-        requestSyncOnOpen()
+        if not suppressOpenSync then
+            requestSyncOnOpen()
+        end
     end)
     f:Hide(); return f
 end
@@ -3591,9 +3595,59 @@ function Events:ShowEvent(key)
     if events[key] and not events[key].cancelled then selected=key end
     self:Show()
 end
+function Events:ShowReadOnly(key)
+    if window then window.creationMode=false end
+    if key and events[key] and not events[key].cancelled then selected=key end
+    local prevSuppress=suppressOpenSync
+    suppressOpenSync=true
+    local ok,err
+    if OldKraken.UIHub then
+        ok,err=pcall(OldKraken.UIHub.ShowPage,OldKraken.UIHub,'events')
+    else
+        if not window then
+            ok,err=pcall(createWindow)
+            if ok then window=err end
+        else
+            ok=true
+        end
+        if ok and window then
+            ok,err=pcall(window.Show,window)
+        end
+    end
+    suppressOpenSync=prevSuppress
+    if not ok then error(err) end
+    if window then refresh() end
+end
+function Events:GetUpcomingCached(limit)
+    if not active or type(events)~='table' then return 0,{} end
+    local now=type(GetServerTime)=='function' and GetServerTime() or 0
+    local maxItems=tonumber(limit) or 3
+    local list={}
+    for k,e in pairs(events) do
+        if type(e)=='table' and not e.cancelled and type(e.when)=='number' and e.when>=now then
+            list[#list+1]={
+                key=k,
+                title=self:DisplayTitle(e),
+                when=e.when,
+                kind=e.kind,
+                size=tonumber(e.size) or 0,
+                accepted=acceptedCount(e),
+                relayed=e.relayed==true,
+                activity=e.activity,
+            }
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.when~=b.when then return a.when<b.when end
+        return tostring(a.title or '')<tostring(b.title or '')
+    end)
+    local out={}
+    for i=1,math.min(#list,maxItems) do out[i]=list[i] end
+    return #list,out
+end
 if OldKraken.UIHub then
     OldKraken.UIHub:RegisterPage('events', 'Івенти', '04', function(parent)
-        if not active then connect() end
+        if not active and not suppressOpenSync then connect() end
         if not window then window=createWindow(parent) end
         return window
     end)
