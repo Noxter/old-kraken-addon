@@ -225,10 +225,11 @@ function Finder:GetPulseSummaryCached(groupLimit, lfgLimit)
                 out.lfgCount = out.lfgCount + 1
                 local dList = type(card.dungeons) == 'table' and card.dungeons or {}
                 local firstId = dList[1]
+                local ownerRec = ownerRecord(owner)
                 lfg[#lfg + 1] = {
                     owner = owner,
                     level = tonumber(card.level) or 0,
-                    classFile = card.classFile,
+                    classFile = card.classFile or (ownerRec and ownerRec.class) or nil,
                     roles = type(card.roles) == 'table' and card.roles or nil,
                     firstDungeonLabel = firstId and (dungeonLabels[firstId] or firstId) or '',
                     dungeonCount = #dList,
