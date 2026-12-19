@@ -1588,16 +1588,16 @@ local function renderMassRankPanel(scrollOnly)
                 btn.label:SetTextColor(col[1], col[2], col[3])
             end
             if type(btn.sortArrow) == 'table' then
-                btn.sortArrow:SetShown(active)
-                if active then
-                    local widths = massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}
-                    local offsets = {2, 0, -2}
-                    for idx = 1, 3 do
-                        local bar = btn.sortArrow.bars[idx]
-                        bar:SetSize(widths[idx], 1)
-                        bar:ClearAllPoints()
-                        bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
-                    end
+                btn.sortArrow:Show()
+                local arrowCol = active and goldH or mutedH
+                local widths = active and (massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}) or {1, 3, 1}
+                local offsets = {2, 0, -2}
+                for idx = 1, 3 do
+                    local bar = btn.sortArrow.bars[idx]
+                    bar:SetColorTexture(arrowCol[1], arrowCol[2], arrowCol[3], active and 1 or 0.7)
+                    bar:SetSize(widths[idx], 1)
+                    bar:ClearAllPoints()
+                    bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
                 end
             end
         end
@@ -2205,25 +2205,24 @@ local function createMassRankPanel(hostFrame)
     end
     hdr(T("ІМ'Я · М/Т"), 42, 200)
     local levelHeaderBtn = CreateFrame('Button', nil, p)
-    levelHeaderBtn:SetSize(36, 18)
-    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 250, -96)
+    levelHeaderBtn:SetSize(45, 18)
+    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 241, -96)
+    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
+    levelArrow:SetSize(6, 6)
+    levelArrow:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelArrow.bars = {}
+    for idx = 1, 3 do
+        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
+        bar:SetColorTexture(mutedCol[1], mutedCol[2], mutedCol[3], 0.7)
+        levelArrow.bars[idx] = bar
+    end
     local levelHeaderText = levelHeaderBtn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    levelHeaderText:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelHeaderText:SetPoint('LEFT', levelArrow, 'RIGHT', 3, 0)
     levelHeaderText:SetJustifyH('LEFT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(levelHeaderText, 11, true) end
     levelHeaderText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
     levelHeaderText:SetText(T('РІВ.'))
-    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
-    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
-    levelArrow:SetSize(6, 6)
-    levelArrow:SetPoint('LEFT', levelHeaderText, 'RIGHT', 3, 0)
-    levelArrow.bars = {}
-    for idx = 1, 3 do
-        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
-        bar:SetColorTexture(goldCol[1], goldCol[2], goldCol[3], 1)
-        levelArrow.bars[idx] = bar
-    end
-    levelArrow:Hide()
     levelHeaderBtn.label = levelHeaderText
     levelHeaderBtn.sortKey = 'level'
     levelHeaderBtn.sortArrow = levelArrow
@@ -2239,7 +2238,7 @@ local function createMassRankPanel(hostFrame)
     p.levelHeaderButton = levelHeaderBtn
     hdr(T('ПОТОЧНИЙ'), 294, 106)
     hdr(T("ПРЕВ'Ю"), 408, 166)
-    hdr(T('КРОКИ'), 582, 42)
+    hdr(T('КРОКИ'), 582, 52)
     hdr(T('СТАТУС'), 636, 233)
 
     local div = p:CreateTexture(nil, 'ARTWORK')
