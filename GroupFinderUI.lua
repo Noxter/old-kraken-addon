@@ -195,12 +195,14 @@ function Finder:GetPulseSummaryCached(groupLimit, lfgLimit)
                     out.groupsCount = out.groupsCount + 1
                     local slots = (group.category == 'dungeon' and maxSize == 5 and type(self.DungeonSlots) == 'function')
                         and self:DungeonSlots(group) or nil
+                    local ownerRec = ownerRecord(group.owner)
                     groups[#groups + 1] = {
                         key = key,
                         title = displayGroupTitle(group),
                         category = group.category,
                         dungeon = group.dungeon,
                         owner = group.owner,
+                        classFile = group.classFile or (ownerRec and ownerRec.class) or nil,
                         members = members,
                         maxSize = maxSize,
                         minLevel = tonumber(group.minLevel) or 1,
