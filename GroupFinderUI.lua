@@ -180,6 +180,72 @@ end
 function Finder:IsGroupHiddenByOfflineOwner(key, group)
     return isGroupHiddenByOfflineOwner(key, group)
 end
+function Finder:GetPulseSummaryCached(groupLimit, lfgLimit)
+    local out = { groupsCount = 0, lfgCount = 0, groups = {}, lfg = {} }
+    if not self.active then return out end
+    local maxGroups = tonumber(groupLimit) or 3
+    local maxLfg = tonumber(lfgLimit) or 2
+    local groups, lfg = {}, {}
+    if type(self.groups) == 'table' then
+        for key, group in pairs(self.groups) do
+            if type(group) == 'table' and not group.closed and not group.hidden then
+                local members = type(group.members) == 'table' and #group.members or 0
+                local maxSize = tonumber(group.maxSize) or 0
+                if maxSize > 0 and members < maxSize and not isGroupHiddenByOfflineOwner(key, group) then
+                    out.groupsCount = out.groupsCount + 1
+                    local slots = (group.category == 'dungeon' and maxSize == 5 and type(self.DungeonSlots) == 'function')
+                        and self:DungeonSlots(group) or nil
+                    groups[#groups + 1] = {
+                        key = key,
+                        title = displayGroupTitle(group),
+                        category = group.category,
+                        dungeon = group.dungeon,
+                        owner = group.owner,
+                        members = members,
+                        maxSize = maxSize,
+                        minLevel = tonumber(group.minLevel) or 1,
+                        maxLevel = tonumber(group.maxLevel) or 60,
+                        slots = slots,
+                        seenAt = tonumber(group.seenAt) or 0,
+                    }
+                end
+            end
+        end
+    end
+    table.sort(groups, function(a, b)
+        if a.seenAt ~= b.seenAt then return a.seenAt > b.seenAt end
+        return tostring(a.title or '') < tostring(b.title or '')
+    end)
+    for i = 1, math.min(#groups, maxGroups) do
+        out.groups[i] = groups[i]
+    end
+    if type(self.lfgCards) == 'table' then
+        for owner, card in pairs(self.lfgCards) do
+            if type(card) == 'table' and (owner == self.identity or not isOwnerOffline(owner)) then
+                out.lfgCount = out.lfgCount + 1
+                local dList = type(card.dungeons) == 'table' and card.dungeons or {}
+                local firstId = dList[1]
+                lfg[#lfg + 1] = {
+                    owner = owner,
+                    level = tonumber(card.level) or 0,
+                    classFile = card.classFile,
+                    roles = type(card.roles) == 'table' and card.roles or nil,
+                    firstDungeonLabel = firstId and (dungeonLabels[firstId] or firstId) or '',
+                    dungeonCount = #dList,
+                    updatedAt = tonumber(card.updatedAt) or 0,
+                }
+            end
+        end
+    end
+    table.sort(lfg, function(a, b)
+        if a.updatedAt ~= b.updatedAt then return a.updatedAt > b.updatedAt end
+        return tostring(a.owner or '') < tostring(b.owner or '')
+    end)
+    for i = 1, math.min(#lfg, maxLfg) do
+        out.lfg[i] = lfg[i]
+    end
+    return out
+end
 local function pruneOfflineApplications()
     if not guildRosterLoaded then
         for key in pairs(ownerOfflineSince) do ownerOfflineSince[key] = nil end
@@ -3226,6 +3292,13 @@ function Finder:Show(requestedTab)
         window:Show()
     end
     refresh()
+end
+
+function Finder:OpenLfgSignup()
+    self:Show('lfg')
+    if window and type(window.openLfgModal) == 'function' then
+        window.openLfgModal()
+    end
 end
 
 function Finder:Toggle()

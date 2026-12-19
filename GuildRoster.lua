@@ -1588,16 +1588,16 @@ local function renderMassRankPanel(scrollOnly)
                 btn.label:SetTextColor(col[1], col[2], col[3])
             end
             if type(btn.sortArrow) == 'table' then
-                btn.sortArrow:SetShown(active)
-                if active then
-                    local widths = massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}
-                    local offsets = {2, 0, -2}
-                    for idx = 1, 3 do
-                        local bar = btn.sortArrow.bars[idx]
-                        bar:SetSize(widths[idx], 1)
-                        bar:ClearAllPoints()
-                        bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
-                    end
+                btn.sortArrow:Show()
+                local arrowCol = active and goldH or mutedH
+                local widths = active and (massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}) or {1, 3, 1}
+                local offsets = {2, 0, -2}
+                for idx = 1, 3 do
+                    local bar = btn.sortArrow.bars[idx]
+                    bar:SetColorTexture(arrowCol[1], arrowCol[2], arrowCol[3], active and 1 or 0.7)
+                    bar:SetSize(widths[idx], 1)
+                    bar:ClearAllPoints()
+                    bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
                 end
             end
         end
@@ -2205,25 +2205,24 @@ local function createMassRankPanel(hostFrame)
     end
     hdr(T("ІМ'Я · М/Т"), 42, 200)
     local levelHeaderBtn = CreateFrame('Button', nil, p)
-    levelHeaderBtn:SetSize(36, 18)
-    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 250, -96)
+    levelHeaderBtn:SetSize(45, 18)
+    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 241, -96)
+    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
+    levelArrow:SetSize(6, 6)
+    levelArrow:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelArrow.bars = {}
+    for idx = 1, 3 do
+        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
+        bar:SetColorTexture(mutedCol[1], mutedCol[2], mutedCol[3], 0.7)
+        levelArrow.bars[idx] = bar
+    end
     local levelHeaderText = levelHeaderBtn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    levelHeaderText:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelHeaderText:SetPoint('LEFT', levelArrow, 'RIGHT', 3, 0)
     levelHeaderText:SetJustifyH('LEFT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(levelHeaderText, 11, true) end
     levelHeaderText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
     levelHeaderText:SetText(T('РІВ.'))
-    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
-    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
-    levelArrow:SetSize(6, 6)
-    levelArrow:SetPoint('LEFT', levelHeaderText, 'RIGHT', 3, 0)
-    levelArrow.bars = {}
-    for idx = 1, 3 do
-        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
-        bar:SetColorTexture(goldCol[1], goldCol[2], goldCol[3], 1)
-        levelArrow.bars[idx] = bar
-    end
-    levelArrow:Hide()
     levelHeaderBtn.label = levelHeaderText
     levelHeaderBtn.sortKey = 'level'
     levelHeaderBtn.sortArrow = levelArrow
@@ -2239,7 +2238,7 @@ local function createMassRankPanel(hostFrame)
     p.levelHeaderButton = levelHeaderBtn
     hdr(T('ПОТОЧНИЙ'), 294, 106)
     hdr(T("ПРЕВ'Ю"), 408, 166)
-    hdr(T('КРОКИ'), 582, 42)
+    hdr(T('КРОКИ'), 582, 52)
     hdr(T('СТАТУС'), 636, 233)
 
     local div = p:CreateTexture(nil, 'ARTWORK')
@@ -2810,6 +2809,37 @@ local function createStatsPanelFrame(parent, edgeKey)
     return f
 end
 
+local function getReadOnlyRosterSource()
+    if #rosterData > 0 then return rosterData end
+    if IsInGuild and IsInGuild() and type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        local numTotal = GetNumGuildMembers()
+        local totalNum = tonumber(numTotal) or 0
+        if totalNum > 0 then
+            local temp = {}
+            for index = 1, totalNum do
+                local name, rankName, rankIndex, level, _, zone, _, _, isOnline, _, classFileName = GetGuildRosterInfo(index)
+                if name then
+                    local parsedRank = tonumber(rankIndex)
+                    if parsedRank ~= nil and not isValidRankIndex(parsedRank) then
+                        parsedRank = nil
+                    end
+                    temp[#temp + 1] = {
+                        name = name,
+                        rank = rankName or '',
+                        rankIndex = parsedRank,
+                        level = tonumber(level) or 0,
+                        classFile = classFileName,
+                        zone = zone or '',
+                        isOnline = isOnline == true,
+                    }
+                end
+            end
+            return temp
+        end
+    end
+    return rosterData
+end
+
 local function ComputeRosterStats(scope)
     local activeScope = (scope == 'online') and 'online' or 'all'
     local classCounts = {}
@@ -2827,7 +2857,8 @@ local function ComputeRosterStats(scope)
     end
 
     local totalInScope = 0
-    for _, member in ipairs(rosterData) do
+    local source = getReadOnlyRosterSource()
+    for _, member in ipairs(source) do
         if activeScope == 'all' or member.isOnline then
             totalInScope = totalInScope + 1
             local cf = member.classFile
@@ -2922,6 +2953,33 @@ end
 
 function Roster:GetStatistics(scope)
     return ComputeRosterStats(scope or statsScope)
+end
+
+function Roster:GetOnlineMembersCached(limit)
+    local maxItems = tonumber(limit) or 8
+    local source = getReadOnlyRosterSource()
+    local total = #source
+    local online = {}
+    for _, member in ipairs(source) do
+        if type(member) == 'table' and member.isOnline then
+            online[#online + 1] = {
+                name = member.displayName or member.fullName or member.name or '',
+                level = tonumber(member.level) or 0,
+                classFile = member.classFile,
+                zone = member.zone or '',
+                rank = member.rank or '',
+            }
+        end
+    end
+    table.sort(online, function(a, b)
+        if a.level ~= b.level then return a.level > b.level end
+        return tostring(a.name or '') < tostring(b.name or '')
+    end)
+    local out = {}
+    for i = 1, math.min(#online, maxItems) do
+        out[i] = online[i]
+    end
+    return #online, total, out
 end
 
 local function applyStatsDrilldown(drill)
@@ -3658,14 +3716,16 @@ local function CreateRosterWindow(parent)
             statsSubTab:SetActive(false)
             if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
-        local function showHistoryTab()
+        local function showHistoryTab(skipRequest)
             if CloseMemberProfile then CloseMemberProfile() end
             if frame.filtersPopover then frame.filtersPopover:Hide() end
             if frame.statsPanel then frame.statsPanel:Hide() end
             if frame.massRankPanel then frame.massRankPanel:Hide() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
-                OldKraken.GuildRosterHistory:RequestLog()
+                if skipRequest ~= true then
+                    OldKraken.GuildRosterHistory:RequestLog()
+                end
                 OldKraken.GuildRosterHistory:RenderUI()
             end
             rosterSubTab:SetActive(false)
@@ -3692,8 +3752,8 @@ local function CreateRosterWindow(parent)
         end
 
         if hasHistory then
-            frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
-            historySubTab:SetScript("OnClick", showHistoryTab)
+            frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, function() showHistoryTab(false) end)
+            historySubTab:SetScript("OnClick", function() showHistoryTab(false) end)
             frame.historySubTab = historySubTab
         end
         rosterSubTab:SetScript("OnClick", showRosterTab)
@@ -3728,6 +3788,7 @@ local function CreateRosterWindow(parent)
         end
         frame.showRosterTab = showRosterTab
         frame.showStatsTab = showStatsTab
+        frame.showHistoryTab = showHistoryTab
     end
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
@@ -5711,6 +5772,65 @@ function Roster:ShowList()
         CloseMemberProfile()
     end
     self:Show()
+end
+
+function Roster:ShowListReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if type(CloseMemberProfile) == "function" then
+        CloseMemberProfile()
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showRosterTab) == "function" then
+        rosterFrame.showRosterTab()
+    end
+    if #rosterData == 0 and type(GetNumGuildMembers) == "function" then
+        self:Load()
+    elseif rosterFrame and type(self.Render) == "function" then
+        self:Render()
+    end
+end
+
+function Roster:ShowStats()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if #rosterData == 0 and type(GetNumGuildMembers) == "function" then
+        self:Load()
+    end
+    if rosterFrame and type(rosterFrame.showStatsTab) == "function" then
+        rosterFrame.showStatsTab()
+    end
+end
+
+function Roster:ShowHistoryReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showHistoryTab) == "function" then
+        rosterFrame.showHistoryTab(true)
+    end
 end
 
 function Roster:Show()
