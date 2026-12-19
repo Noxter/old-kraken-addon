@@ -14,7 +14,7 @@
 - У тихому блоці онлайну зараз є чотири чипи класів і до восьми рядків персонажів. Відображення лише чотирьох класів — поточне обмеження UI-макета.
 - Демо: `/okr pulse quiet` примусово вмикає тихий стан; `/okr pulse auto` повертає автоматичний режим.
 - Модуль read-only: використовує cached API та внутрішні події; не додає мережевих повідомлень, таймерів/polling або SavedVariables. Тест перевіряє ці обмеження.
-- Validate #861: `test_guild_pulse.py` пройшов. Загальний run завершився failure на `test_ui_live_qa_fixes.py::test_guild_statics_ui_followups()`; не трактувати це як падіння Guild Pulse.
+- Validate #861 і наступний docs-triggered Validate #865: `test_guild_pulse.py` пройшов. Обидва run завершилися failure на `test_ui_live_qa_fixes.py::test_guild_statics_ui_followups()` (Lua assertion у вбудованому сценарії, рядок 65); не трактувати це як падіння Guild Pulse.
 
 
 ### §46 — Статистика ростера
