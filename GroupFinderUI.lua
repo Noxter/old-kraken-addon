@@ -1661,7 +1661,7 @@ local function createLfgView(f)
         {value = '', label = T('Роль: усі')},
         {value = 'tank', label = T('Танк')},
         {value = 'healer', label = T('Лікар')},
-        {value = 'dps', label = T('Боєць (DPS)')},
+        {value = 'dps', label = T('DPS')},
     }
     local roleDrop = CreateFrame('Frame', 'OldKrakenLfgRoleFilter', filterPanel, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(roleDrop, {rounded = true})
@@ -1985,7 +1985,7 @@ local function createLfgView(f)
     for _, item in ipairs({
         {key = 'tank', label = T('Танк'), color = {0.40, 0.70, 1.0}},
         {key = 'healer', label = T('Лікар'), color = {0.41, 0.86, 0.55}},
-        {key = 'dps', label = T('Боєць (DPS)'), color = {1.0, 0.48, 0.43}},
+        {key = 'dps', label = T('DPS'), color = {1.0, 0.48, 0.43}},
     }) do
         local rKey = item.key
         local cb = CreateFrame('CheckButton', nil, modal, 'UICheckButtonTemplate')

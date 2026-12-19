@@ -633,7 +633,7 @@ local function renderBrowse()
         refreshUI()
     end)
 
-    local FILTER_ROLE_LABELS = { T = 'Потрібен танк', H = 'Потрібен хіл', D = 'Потрібен ДД' }
+    local FILTER_ROLE_LABELS = { T = 'Потрібен танк', H = 'Потрібен лікар', D = 'Потрібен DPS' }
     local rx = 194
     for _, rKey in ipairs({ 'T', 'H', 'D' }) do
         local w = rKey == 'T' and 112 or 104
@@ -1776,7 +1776,7 @@ local function renderAuthor()
                         if not GameTooltip then return end
                         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                         GameTooltip:SetText(T('Змінити роль'))
-                        GameTooltip:AddLine(T('Натисніть, щоб перемкнути роль: Танк → Хіл → ДД'), 0.75, 0.82, 0.9, true)
+                        GameTooltip:AddLine(T('Натисніть, щоб перемкнути роль: Танк → Лікар → DPS'), 0.75, 0.82, 0.9, true)
                         GameTooltip:Show()
                     end)
                     roleBtn:SetScript('OnLeave', function()
@@ -1865,9 +1865,9 @@ local function renderDetails()
 
     -- Right column: Application Form
     local formPanel = track(CreateFrame('Frame', nil, scrollChild))
-    formPanel:SetSize(CARD_W, 368)
+    formPanel:SetSize(CARD_W, 382)
     formPanel:SetPoint('TOPRIGHT', scrollChild, 'TOPRIGHT', 0, -8)
-    UIStyle.Panel(formPanel, 0, 0, CARD_W, 368)
+    UIStyle.Panel(formPanel, 0, 0, CARD_W, 382)
 
     local backBtn = makeBackButton(formPanel, function()
         currentView = 'browse'
@@ -1948,7 +1948,7 @@ local function renderDetails()
         if show then charMenu:Show() else charMenu:Hide() end
     end)
 
-    -- Role selection cards (Танк / Хіл / ДД with "Вільно: N")
+    -- Role selection cards (Танк / Лікар / DPS with "Вільно: N")
     local roleLbl = makeLabel(formPanel, 12, false, c.mutedText)
     roleLbl:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, -94)
     roleLbl:SetText(T('Оберіть роль'))
@@ -2040,7 +2040,30 @@ local function renderDetails()
     local notePanel = CreateFrame('Frame', nil, formPanel)
     notePanel:SetSize(CARD_W - 24, 58)
     notePanel:SetPoint('TOPLEFT', formPanel, 'TOPLEFT', 12, noteY - 18)
-    UIStyle.Panel(notePanel, 0, 0, CARD_W - 24, 58)
+    local noteBg = notePanel:CreateTexture(nil, 'BACKGROUND')
+    noteBg:SetAllPoints(notePanel)
+    noteBg:SetColorTexture(0.018, 0.024, 0.038, 0.96)
+    local nbCol = {0.22, 0.27, 0.36, 0.72}
+    local nbTop = notePanel:CreateTexture(nil, 'BORDER')
+    nbTop:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 0, 0)
+    nbTop:SetPoint('TOPRIGHT', notePanel, 'TOPRIGHT', 0, 0)
+    nbTop:SetHeight(1)
+    nbTop:SetColorTexture(nbCol[1], nbCol[2], nbCol[3], nbCol[4])
+    local nbBot = notePanel:CreateTexture(nil, 'BORDER')
+    nbBot:SetPoint('BOTTOMLEFT', notePanel, 'BOTTOMLEFT', 0, 0)
+    nbBot:SetPoint('BOTTOMRIGHT', notePanel, 'BOTTOMRIGHT', 0, 0)
+    nbBot:SetHeight(1)
+    nbBot:SetColorTexture(nbCol[1], nbCol[2], nbCol[3], nbCol[4])
+    local nbLeft = notePanel:CreateTexture(nil, 'BORDER')
+    nbLeft:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 0, -1)
+    nbLeft:SetPoint('BOTTOMLEFT', notePanel, 'BOTTOMLEFT', 0, 1)
+    nbLeft:SetWidth(1)
+    nbLeft:SetColorTexture(nbCol[1], nbCol[2], nbCol[3], nbCol[4])
+    local nbRight = notePanel:CreateTexture(nil, 'BORDER')
+    nbRight:SetPoint('TOPRIGHT', notePanel, 'TOPRIGHT', 0, -1)
+    nbRight:SetPoint('BOTTOMRIGHT', notePanel, 'BOTTOMRIGHT', 0, 1)
+    nbRight:SetWidth(1)
+    nbRight:SetColorTexture(nbCol[1], nbCol[2], nbCol[3], nbCol[4])
 
     local noteBox = CreateFrame('EditBox', nil, notePanel)
     noteBox:SetPoint('TOPLEFT', notePanel, 'TOPLEFT', 8, -6)
@@ -2070,6 +2093,7 @@ local function renderDetails()
     statusHint:SetWidth(CARD_W - 24)
     statusHint:SetJustifyH('LEFT')
     statusHint:Hide()
+    notePanel:SetPoint('BOTTOMRIGHT', statusHint, 'TOPRIGHT', 0, 8)
 
     submitBtn = makeButton(formPanel, 'primary')
     submitBtn:SetSize(210, 26)
