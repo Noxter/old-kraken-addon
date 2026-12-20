@@ -1398,10 +1398,10 @@ local function renderAuthor()
     previewHdr:SetPoint('BOTTOMLEFT', previewCardHolder, 'TOPLEFT', 2, 4)
     previewHdr:SetText(T('Вигляд картки у вітрині'))
     if editing and editing.rl == me then
-        local createEventBtn = makeButton(previewCardHolder, 'primary', { rounded = true, height = 22 })
+        local createEventBtn = track(makeButton(scrollChild, 'primary', { rounded = true, height = 22 }))
         createEventBtn:SetSize(168, 22)
         createEventBtn:SetPoint('BOTTOMRIGHT', previewCardHolder, 'TOPRIGHT', 0, 2)
-        createEventBtn:SetText(T('В івент зі статика'))
+        createEventBtn:SetText(T('Додати в календар'))
         local canCreateEvent = OldKraken.GuildEvents and type(OldKraken.GuildEvents.OpenCreateFromStatic) == 'function'
         setBtnEnabled(createEventBtn, canCreateEvent and true or false)
         createEventBtn:SetScript('OnEnter', function(self)

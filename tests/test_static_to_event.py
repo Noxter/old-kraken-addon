@@ -100,7 +100,25 @@ def test_events_create_with_initial_roster_and_size_cap():
     assert res is True
 
 
+def test_create_event_button_not_wiped_by_refresh_preview():
+    ui_src = (ROOT / "GuildStaticsUI.lua").read_text(encoding="utf-8")
+    locale_src = (ROOT / "Locale.lua").read_text(encoding="utf-8")
+    assert "local createEventBtn = track(makeButton(scrollChild, 'primary', { rounded = true, height = 22 }))" in ui_src, (
+        "createEventBtn must be parented to scrollChild and tracked so refreshPreview() does not destroy it"
+    )
+    assert "makeButton(previewCardHolder" not in ui_src, (
+        "buttons must not be parented to previewCardHolder because refreshPreview() destroys all its children"
+    )
+    assert "createEventBtn:SetText(T('Додати в календар'))" in ui_src, (
+        "createEventBtn label should be 'Додати в календар'"
+    )
+    assert '["Додати в календар"] = "Add to calendar"' in locale_src, (
+        "Locale.lua must translate 'Додати в календар'"
+    )
+
+
 if __name__ == "__main__":
     test_build_event_seed_and_next_time()
     test_events_create_with_initial_roster_and_size_cap()
+    test_create_event_button_not_wiped_by_refresh_preview()
     print("Static -> Event seed and creation checks passed")
