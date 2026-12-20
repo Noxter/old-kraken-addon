@@ -158,6 +158,7 @@
 - **Рольова здатність** кодується 3-бітним рядком `^[01][01][01]$` (`RoleCapabilityCode`). `UnitGroupRolesAssigned` **не використовується ніде** — не вводь його.
 - Запрошення: `C_PartyInfo.InviteUnit`, `C_PartyInfo.ConvertToRaid`, під гейтами `UnitIsGroupLeader`/`UnitIsGroupAssistant` + `InCombatLockdown`. Памп 0,8 с в `OnUpdate`, перезапуск по `GROUP_ROSTER_UPDATE`. Пакет `raidInvites` спливає через 300 с.
 - Каденс: `CEVQUERY` кожні 180 с, одна «брудна» подія на тік, релей пересилається поки `#comm.queue <= 8`.
+- **Нагадування за 15 хв:** `checkEventReminders(serverNow, monoNow)` працює всередині наявного `runEventsTick()` (без нових таймерів і мережі, throttle `30` с, вікно `0 < e.when - serverNow <= 15 * 60`). Для учасників зі статусом `accepted`/`reserve` у нескасованій події один раз на `key .. ':' .. e.when` генерується локальна подія `GUILD_EVENTS_REMINDER`; ключ очищається під час prune застарілих подій (`172800` с). Обробник у `GroupFinderUI.lua` поважає `eventAlertsEnabled()`, виводить одне чат-повідомлення через `OldKraken:Print(...)` і викликає `showAlert(..., 'event', ..., true)` (`suppressChatFallback`), щоб `smartNotifications` не дублював чат через `logAlert()`; `event.when` перевіряється на `number`, `event.owner` — на непорожній рядок, `subtitle` збирається через `table.concat(..., ' · ')`.
 - **Діагностика:** `/run OldKraken.GuildEvents:PrintRelayDiagnostics()` (є також `GetRelayDiagnostics()`).
 
 ---
