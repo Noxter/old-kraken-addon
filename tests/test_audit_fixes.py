@@ -104,7 +104,6 @@ def run_task1_roster_uihub():
             function f:CreateFontString()
                 local fs = { _text = '', _shown = true }
                 function fs:SetPoint() end
-                function fs:SetAllPoints() end
                 function fs:ClearAllPoints() end
                 function fs:SetWidth() end
                 function fs:SetHeight() end
@@ -600,6 +599,7 @@ def run_task3_4_5_guild_events():
             function f:CreateFontString()
                 local fs = { _text = '', _shown = true }
                 function fs:SetPoint() end
+                function fs:SetAllPoints() end
                 function fs:ClearAllPoints() end
                 function fs:SetWidth() end
                 function fs:SetHeight() end
