@@ -32,6 +32,7 @@ local DEFAULTS = {
         uiScale = 1,
         language = 'ukUA',
         smartNotifications = true,
+        guildLevel60Alerts = true,
         showMinimapButton = true,
         showGameMenuButton = true,
         localizeItemLinks = true,

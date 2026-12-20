@@ -5666,6 +5666,36 @@ end
 
 local function Pack(...) return {n = select('#', ...), ...} end
 
+local seenLevelGuild = nil
+local seenLevels = {}
+local notifiedLevel60 = {}
+
+local function checkLevel60Transition(guildName, name, lvl, classFileName)
+    if type(name) ~= 'string' or name == '' or type(lvl) ~= 'number' or lvl <= 0 then return end
+    if guildName ~= seenLevelGuild then
+        seenLevelGuild = guildName
+        seenLevels = {}
+        notifiedLevel60 = {}
+    end
+    local prevLevel = seenLevels[name]
+    if prevLevel and prevLevel > 0 and prevLevel < 60 and lvl == 60 and not notifiedLevel60[name] then
+        notifiedLevel60[name] = true
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' or settings.guildLevel60Alerts ~= false then
+            local emblem = OldKraken.UIStyle and type(OldKraken.UIStyle.EmblemPath) == 'function' and OldKraken.UIStyle.EmblemPath()
+                or 'Interface\\AddOns\\OldKraken\\Media\\OldKrakenEmblem.tga'
+            local classColor = type(classFileName) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFileName]
+            local shortName = name:match('^([^%-]+)') or name
+            local coloredName = (classColor and classColor.r and classColor.g and classColor.b)
+                and string.format('|cff%02x%02x%02x%s|r', math.floor(classColor.r * 255), math.floor(classColor.g * 255), math.floor(classColor.b * 255), shortName)
+                or shortName
+            local msg = string.format('|T%s:14:14:0:0|t %s', emblem, string.format(T('Вітаємо! %s досяг(ла) |cffe0b05260|r рівня!'), coloredName))
+            if OldKraken.Print then OldKraken:Print(msg) end
+        end
+    end
+    seenLevels[name] = lvl
+end
+
 function Roster:Load()
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     pendingLoad, pendingRender = false, false
@@ -5676,6 +5706,7 @@ function Roster:Load()
     rosterData = {}
     cachedGuildRanks = nil
     local completeScan = total > 0
+    local currentGuildName = type(GetGuildInfo) == 'function' and GetGuildInfo('player') or nil
 
     for index = 1, total do
         local name, rankName, rankIndex, level, className, zone,
@@ -5707,13 +5738,15 @@ function Roster:Load()
             local safePublicNote = isAccessibleString(publicNote) and publicNote or ""
             local canOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
             local safeOfficerNote = (canOfficer and isAccessibleString(officerNote)) and officerNote or nil
+            local parsedLevel = tonumber(level) or 0
+            checkLevel60Transition(currentGuildName, name, parsedLevel, classFileName)
             rosterData[#rosterData + 1] = {
                 name = name,
                 nameLower = utf8Lower(name),
                 rank = rankName,
                 rankLower = utf8Lower(rankName or ""),
                 rankIndex = parsedRank,
-                level = tonumber(level) or 0,
+                level = parsedLevel,
                 class = className or classFileName,
                 classFile = classFileName,
                 zone = zone,

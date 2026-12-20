@@ -797,6 +797,7 @@ local function createSettings(parent)
     local itemLinksButton = toggle(T('Назви посилань у чаті'), 18, -438, 256)
     local gameMenuButton = toggle(T('Кнопка в ігровому меню'), 286, -438, 256)
     local festiveButton = toggle(T('Святкове оформлення'), 18, -478, 256)
+    local level60Button = toggle(T('Вітання з 60 рівнем'), 286, -478, 256)
     local previewButton = button('', 18, -518, 256)
     local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -518, 256)
 
@@ -856,6 +857,7 @@ local function createSettings(parent)
         setToggle(itemLinksButton, T('Назви посилань у чаті'), type(settings) == 'table' and settings.localizeItemLinks == true)
         setToggle(gameMenuButton, T('Кнопка в ігровому меню'), type(settings) ~= 'table' or settings.showGameMenuButton ~= false)
         setToggle(festiveButton, T('Святкове оформлення'), type(settings) ~= 'table' or settings.festiveDecor ~= false)
+        setToggle(level60Button, T('Вітання з 60 рівнем'), type(settings) ~= 'table' or settings.guildLevel60Alerts ~= false)
         previewButton:SetText(T('Тест банера: ') .. T(previewLabels[previewIndex]))
         local comm = OldKraken.Communication
         local newest, localVersion = comm and type(comm.GetNewestKnownVersion) == 'function' and comm:GetNewestKnownVersion()
@@ -896,6 +898,12 @@ local function createSettings(parent)
         if type(settings) ~= 'table' then return end
         settings.workshopOrderAlerts = settings.workshopOrderAlerts == false
         if type(OldKraken.Fire) == 'function' then OldKraken:Fire('WORKSHOP_ALERT_SETTING') end
+        refreshAlertButtons()
+    end)
+    level60Button:SetScript('OnClick', function()
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' then return end
+        settings.guildLevel60Alerts = settings.guildLevel60Alerts == false
         refreshAlertButtons()
     end)
     minimapButton:SetScript('OnClick', function()
