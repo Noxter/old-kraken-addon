@@ -2433,3 +2433,142 @@ function Statics:RespondFreeAgentInvite(inviteId, accept)
     fireChanged()
     return true
 end
+
+local STATIC_ROLE_TO_EVENT_ROLE = {
+    T = 'tank',
+    H = 'healer',
+    D = 'dps',
+}
+
+local DEFAULT_RAID_ACTIVITY_BY_SIZE = {
+    [40] = 'onyxia',
+    [20] = 'hyjalsummit',
+    [10] = 'barrowdeeps',
+}
+
+local function defaultRaidActivityForSize(size)
+    local n = tonumber(size) or 20
+    return DEFAULT_RAID_ACTIVITY_BY_SIZE[n] or ''
+end
+
+function Statics:GetNextEventTime(staticOrId, refNow)
+    local s = type(staticOrId) == 'table' and staticOrId or self:GetStatic(staticOrId)
+    if type(s) ~= 'table' then return nil end
+    local now = tonumber(refNow) or nowTime()
+    local h, m = 20, 0
+    if type(s.timeStart) == 'string' then
+        local ph, pm = s.timeStart:match('^(%d%d):(%d%d)$')
+        if ph and pm then
+            h, m = tonumber(ph), tonumber(pm)
+        end
+    end
+    if type(date) ~= 'function' or type(time) ~= 'function' then
+        return now + 86400
+    end
+    local daySet = {}
+    local hasDays = false
+    if type(s.days) == 'table' then
+        for _, d in ipairs(s.days) do
+            local idx = DAY_INDEX[d]
+            if idx then
+                daySet[idx] = true
+                hasDays = true
+            end
+        end
+    end
+    local base = date('*t', now)
+    if not base then return now + 86400 end
+    local minFuture = now + 300
+    local best = nil
+    for offset = 0, 7 do
+        local candidateDay = time({
+            year = base.year,
+            month = base.month,
+            day = base.day + offset,
+            hour = h,
+            min = m,
+            sec = 0,
+        })
+        if candidateDay and candidateDay > minFuture then
+            if not hasDays then
+                if offset >= 1 then
+                    best = candidateDay
+                    break
+                end
+            else
+                local cdt = date('*t', candidateDay)
+                local isoWday = cdt and ((cdt.wday == 1) and 7 or (cdt.wday - 1)) or nil
+                if isoWday and daySet[isoWday] then
+                    best = candidateDay
+                    break
+                end
+            end
+        end
+    end
+    if not best then
+        best = time({
+            year = base.year,
+            month = base.month,
+            day = base.day + 1,
+            hour = h,
+            min = m,
+            sec = 0,
+        }) or (now + 86400)
+    end
+    return best
+end
+
+function Statics:BuildEventSeed(staticOrId, refNow)
+    local s = type(staticOrId) == 'table' and staticOrId or self:GetStatic(staticOrId)
+    if type(s) ~= 'table' then return nil end
+    local roster = {}
+    local mainCount, reserveCount = 0, 0
+    if type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and validText(m.name, 1, 128) then
+                local evRole = STATIC_ROLE_TO_EVENT_ROLE[m.role] or 'dps'
+                local isReserve = (m.reserve == true)
+                roster[#roster + 1] = {
+                    name = m.name,
+                    role = evRole,
+                    status = isReserve and 'reserve' or 'accepted',
+                }
+                if isReserve then
+                    reserveCount = reserveCount + 1
+                else
+                    mainCount = mainCount + 1
+                end
+            end
+        end
+    end
+    local parts = {}
+    if type(s.desc) == 'string' and s.desc ~= '' then
+        parts[#parts + 1] = s.desc
+    end
+    local metaBits = {}
+    if type(s.loot) == 'string' and s.loot ~= '' then
+        metaBits[#metaBits + 1] = T('Лут: ') .. s.loot
+    end
+    if type(s.name) == 'string' and s.name ~= '' then
+        metaBits[#metaBits + 1] = string.format(T('Статик: %s'), s.name)
+    end
+    if #metaBits > 0 then
+        parts[#parts + 1] = table.concat(metaBits, ' · ')
+    end
+    local description = sanitizeSingleLineUtf8(table.concat(parts, ' | '), 400)
+    local size = tonumber(s.size) or 20
+    if size < 2 then size = 2 elseif size > 40 then size = 40 end
+    return {
+        staticId = s.id,
+        staticName = s.name or '',
+        title = sanitizeSingleLineUtf8(s.name or '', 100),
+        description = description,
+        kind = 'raid',
+        size = size,
+        activity = defaultRaidActivityForSize(size),
+        when = self:GetNextEventTime(s, refNow),
+        roster = roster,
+        mainCount = mainCount,
+        reserveCount = reserveCount,
+    }
+end

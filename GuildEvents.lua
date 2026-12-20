@@ -853,13 +853,36 @@ function Events:CanManageSignups(key)
     return active and canManageSignups(events[key], identity) or false
 end
 
-function Events:Create(title, description, when, kind, size, activity)
+function Events:Create(title, description, when, kind, size, activity, initialRoster)
     if not active or count(events) >= 100 then return false end
     local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
     if not validSize then return false end
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
     local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct,assistants={},assistantRev=0}
+    if type(initialRoster) == 'table' then
+        local added = 0
+        local accepted = 0
+        for _, member in ipairs(initialRoster) do
+            if added >= 100 then break end
+            if type(member) == 'table' and validText(member.name, 1, 128) and roles[member.role] and not e.people[member.name] then
+                local st = member.status == 'reserve' and 'reserve' or 'accepted'
+                if st == 'accepted' and accepted >= validSize then
+                    st = 'reserve'
+                end
+                local prevRole, prevStatus = e.people[member.name], e.statuses[member.name]
+                e.people[member.name] = member.role
+                e.statuses[member.name] = st
+                if #encode(e) > 2560 then
+                    e.people[member.name] = prevRole
+                    e.statuses[member.name] = prevStatus
+                    break
+                end
+                added = added + 1
+                if st == 'accepted' then accepted = accepted + 1 end
+            end
+        end
+    end
     local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true
     if hasEventMeta(e) then metaDirty[key]=true end
     save(); fire()
@@ -3370,6 +3393,57 @@ local function createWindow(parent)
     f.summaryLine:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, 0)
     f.summaryLine:SetWidth(445); f.summaryLine:SetJustifyH('LEFT'); f.summaryLine:SetWordWrap(false)
 
+    local staticSeed = nil
+    f.includeStaticRoster = true
+    f.staticRosterToggle = CreateFrame('Button', nil, f.summaryBar)
+    f.staticRosterToggle:SetSize(445, 18)
+    f.staticRosterToggle:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, -11)
+    f.staticRosterToggle.text = f.staticRosterToggle:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    f.staticRosterToggle.text:SetAllPoints(f.staticRosterToggle)
+    f.staticRosterToggle.text:SetJustifyH('LEFT')
+    f.staticRosterToggle.text:SetWordWrap(false)
+    f.staticRosterToggle:Hide()
+
+    local function updateStaticRosterUI()
+        if not f.summaryLine or not f.staticRosterToggle then return end
+        if staticSeed and type(staticSeed.roster) == 'table' and #staticSeed.roster > 0 then
+            f.summaryLine:ClearAllPoints()
+            f.summaryLine:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, 10)
+            f.staticRosterToggle:Show()
+            local col = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold) or {0.88, 0.69, 0.32}
+            local muted = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText) or {0.62, 0.66, 0.72}
+            local name = staticSeed.staticName or ''
+            local mainCount = tonumber(staticSeed.mainCount) or 0
+            local resCount = tonumber(staticSeed.reserveCount) or 0
+            if f.includeStaticRoster then
+                f.staticRosterToggle.text:SetTextColor(col[1], col[2], col[3])
+                f.staticRosterToggle.text:SetText(string.format(T('[✓] Зі статика «%s»: %d в основі, %d у резерві'), name, mainCount, resCount))
+            else
+                f.staticRosterToggle.text:SetTextColor(muted[1], muted[2], muted[3])
+                f.staticRosterToggle.text:SetText(string.format(T('[ ] Без ростера статика «%s» (натисніть, щоб увімкнути)'), name))
+            end
+        else
+            f.summaryLine:ClearAllPoints()
+            f.summaryLine:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, 0)
+            f.staticRosterToggle:Hide()
+        end
+    end
+
+    f.staticRosterToggle:SetScript('OnClick', function()
+        f.includeStaticRoster = not f.includeStaticRoster
+        updateStaticRosterUI()
+    end)
+    f.staticRosterToggle:SetScript('OnEnter', function(self)
+        if not GameTooltip or not staticSeed then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+        GameTooltip:SetText(T('Імпорт ростера зі статика'))
+        GameTooltip:AddLine(T('Натисніть, щоб увімкнути або вимкнути автоматичне додавання складу статика в подію (основа → прийняті, резерв → резерв).'), 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+    end)
+    f.staticRosterToggle:SetScript('OnLeave', function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
     f.announceGuildEnabled = true
     if OldKraken.UIStyle.Chip then
         f.announceGuild = OldKraken.UIStyle.Chip(f.summaryBar, T('Чат гільдії'), {dot = 'success', active = true, width = 112, height = 34, rounded = true})
@@ -3427,6 +3501,9 @@ local function createWindow(parent)
     local function resetDraft()
         editingKey = nil
         editingMode = nil
+        staticSeed = nil
+        f.includeStaticRoster = true
+        updateStaticRosterUI()
         currentKind = 'raid'
         activity = ''
         showAllDungeons = false
@@ -3479,6 +3556,9 @@ local function createWindow(parent)
         if not active or not canEditEvent(e, identity) then return false end
         editingKey = key
         editingMode = 'full'
+        staticSeed = nil
+        f.includeStaticRoster = true
+        updateStaticRosterUI()
         populateFormFromEvent(e)
         setNonDescControlsEnabled(true)
         if f.submit then f.submit:SetText(T('Зберегти зміни')) end
@@ -3493,6 +3573,9 @@ local function createWindow(parent)
         if not active or type(e) ~= 'table' then return false end
         editingKey = nil
         editingMode = nil
+        staticSeed = nil
+        f.includeStaticRoster = true
+        updateStaticRosterUI()
         populateFormFromEvent(e)
         setDate(nil)
         highlightDateMissing(false)
@@ -3510,6 +3593,9 @@ local function createWindow(parent)
         if not active or type(e) ~= 'table' or e.owner == identity or not canEditDescription(e, identity) then return false end
         editingKey = key
         editingMode = 'desc'
+        staticSeed = nil
+        f.includeStaticRoster = true
+        updateStaticRosterUI()
         populateFormFromEvent(e)
         if f.submit then f.submit:SetText(T('Зберегти опис')) end
         f.creationMode = true
@@ -3517,6 +3603,30 @@ local function createWindow(parent)
         setNonDescControlsEnabled(false)
         refresh()
         setNonDescControlsEnabled(false)
+        return true
+    end
+
+    function f:OpenFromStatic(seed)
+        if not active or type(seed) ~= 'table' then return false end
+        resetDraft()
+        staticSeed = seed
+        f.includeStaticRoster = true
+        populateFormFromEvent(seed)
+        if seed.when and type(date) == 'function' then
+            local dt = date('*t', seed.when)
+            if dt then
+                setDate(dt.day, dt.month, dt.year)
+                setTimeValues(dt.hour or 20, dt.min or 0, true)
+            end
+        end
+        highlightDateMissing(false)
+        setNonDescControlsEnabled(true)
+        if f.announceGuild then f.announceGuild:SetShown(true) end
+        if f.submit then f.submit:SetText(T('Створити івент')) end
+        updateStaticRosterUI()
+        f.creationMode = true
+        showActivity()
+        refresh()
         return true
     end
 
@@ -3567,7 +3677,8 @@ local function createWindow(parent)
             return
         end
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
-        if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity) then
+        local initialRoster = (staticSeed and f.includeStaticRoster) and staticSeed.roster or nil
+        if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity, initialRoster) then
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
                 local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText())
                 if not sent then
@@ -3623,6 +3734,20 @@ function Events:Show()
     end
     refresh()
     requestSyncOnOpen()
+end
+
+function Events:OpenCreateFromStatic(seed)
+    if type(seed) ~= 'table' then return false end
+    if not active then connect() end
+    if not active then chatError(T('Old Kraken: календар доступний після входу до гільдії.')); return false end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage('events')
+    else
+        if not window then window = createWindow() end
+        window:Show()
+    end
+    if not window or type(window.OpenFromStatic) ~= 'function' then return false end
+    return window:OpenFromStatic(seed)
 end
 
 function Events:ShowEvent(key)

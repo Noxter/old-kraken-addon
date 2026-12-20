@@ -1397,6 +1397,34 @@ local function renderAuthor()
     local previewHdr = makeLabel(previewCardHolder, 12, true, c.brandGold)
     previewHdr:SetPoint('BOTTOMLEFT', previewCardHolder, 'TOPLEFT', 2, 4)
     previewHdr:SetText(T('Вигляд картки у вітрині'))
+    if editing and editing.rl == me then
+        local createEventBtn = makeButton(previewCardHolder, 'primary', { rounded = true, height = 22 })
+        createEventBtn:SetSize(168, 22)
+        createEventBtn:SetPoint('BOTTOMRIGHT', previewCardHolder, 'TOPRIGHT', 0, 2)
+        createEventBtn:SetText(T('В івент зі статика'))
+        local canCreateEvent = OldKraken.GuildEvents and type(OldKraken.GuildEvents.OpenCreateFromStatic) == 'function'
+        setBtnEnabled(createEventBtn, canCreateEvent and true or false)
+        createEventBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Створити івент зі статика'))
+            GameTooltip:AddLine(T('Відкриє форму події на найближчий день із розкладу з підтягнутими назвою, описом і ростером (основа → прийняті, резерв → резерв).'), 0.78, 0.84, 0.92, true)
+            if dirty then
+                GameTooltip:AddLine(T('Використовується остання збережена версія статика.'), 0.95, 0.78, 0.35, true)
+            end
+            GameTooltip:Show()
+        end)
+        createEventBtn:SetScript('OnLeave', function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        createEventBtn:SetScript('OnClick', function()
+            if not OldKraken.GuildEvents or type(OldKraken.GuildEvents.OpenCreateFromStatic) ~= 'function' then return end
+            local seed = Statics:BuildEventSeed(editing)
+            if seed then
+                OldKraken.GuildEvents:OpenCreateFromStatic(seed)
+            end
+        end)
+    end
     refreshPreview()
 
     local rightY = -26 - CARD_H - 14
