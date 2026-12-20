@@ -10,15 +10,19 @@ OldKraken.Print = function(_, msg) table.insert(prints, msg) end
 OldKraken.DB = OldKraken.DB or {settings = {}}
 OldKraken.DB.settings = OldKraken.DB.settings or {}
 OldKraken.DB.settings.guildLevel60Alerts = true
+OldKraken.UIStyle = OldKraken.UIStyle or {}
+local customEmblem = 'Interface\\AddOns\\OldKraken\\Media\\CustomEmblemTest.tga'
+OldKraken.UIStyle.EmblemPath = function() return customEmblem end
 RAID_CLASS_COLORS = RAID_CLASS_COLORS or {}
 RAID_CLASS_COLORS.WARRIOR = {r = 0.78, g = 0.61, b = 0.43}
 RAID_CLASS_COLORS.MAGE = {r = 0.25, g = 0.78, b = 0.92}
+local expectedMageHex = string.format('|cff%02x%02x%02x', math.floor(0.25 * 255), math.floor(0.78 * 255), math.floor(0.92 * 255))
 
 local guildName = 'Old Kraken'
 local members = {
-    {'AlreadySixty-Forever', 'Member', 3, 60, 'Warrior', 'Stormwind', '', '', true, 0, 'WARRIOR'},
-    {'DingHero-Forever', 'Member', 3, 59, 'Mage', 'Ironforge', '', '', true, 0, 'MAGE'},
-    {'MutedHero-Forever', 'Member', 3, 59, 'Warrior', 'Ironforge', '', '', true, 0, 'WARRIOR'},
+    {'Already Sixty-Forever', 'Member', 3, 60, 'Warrior', 'Stormwind', '', '', true, 0, 'WARRIOR'},
+    {'Ding Hero-Forever', 'Member', 3, 59, 'Mage', 'Ironforge', '', '', true, 0, 'MAGE'},
+    {'Muted Hero-Forever', 'Member', 3, 59, 'Warrior', 'Ironforge', '', '', true, 0, 'WARRIOR'},
 }
 GetGuildInfo = function() return guildName end
 GetNumGuildMembers = function() return #members end
@@ -32,15 +36,16 @@ end
 OldKraken.GuildRoster:Load()
 assert(#prints == 0, 'initial scan must not announce existing 60s')
 
--- 2) Transition 59 -> 60 prints once with emblem, short name, class color, and gold 60
+-- 2) Transition 59 -> 60 prints once with EmblemPath(), two-word name (no realm), class color, and gold 60
 members[2][4] = 60
 -- Newcomer joining already at 60 must not announce
-members[4] = {'NewSixty-Forever', 'Member', 3, 60, 'Warrior', 'Stormwind', '', '', true, 0, 'WARRIOR'}
+members[4] = {'New Sixty-Forever', 'Member', 3, 60, 'Warrior', 'Stormwind', '', '', true, 0, 'WARRIOR'}
 OldKraken.GuildRoster:Load()
 assert(#prints == 1, 'expected 1 ding message, got ' .. tostring(#prints))
-assert(prints[1]:find('OldKrakenEmblem.tga', 1, true) or prints[1]:find('Emblem', 1, true), 'emblem texture expected: ' .. prints[1])
+assert(prints[1]:find(customEmblem, 1, true), 'custom EmblemPath() expected: ' .. prints[1])
 assert(prints[1]:find('Вітаємо!', 1, true), 'congratulations prefix expected: ' .. prints[1])
-assert(prints[1]:find('DingHero', 1, true) and not prints[1]:find('DingHero-Forever', 1, true), 'short name expected: ' .. prints[1])
+assert(prints[1]:find(expectedMageHex .. 'Ding Hero|r', 1, true), 'class-colored two-word name expected: ' .. prints[1])
+assert(not prints[1]:find('Ding Hero-Forever', 1, true), 'realm suffix must be stripped: ' .. prints[1])
 assert(prints[1]:find('|cffe0b05260|r', 1, true), 'gold 60 expected: ' .. prints[1])
 
 -- 3) Repeated scan must not duplicate
@@ -57,7 +62,7 @@ assert(#prints == 1, 'disabled setting must suppress ding message')
 OldKraken.DB.settings.guildLevel60Alerts = true
 guildName = 'Other Guild'
 members = {
-    {'DingHero-Forever', 'Member', 3, 59, 'Mage', 'Ironforge', '', '', true, 0, 'MAGE'},
+    {'Ding Hero-Forever', 'Member', 3, 59, 'Mage', 'Ironforge', '', '', true, 0, 'MAGE'},
 }
 OldKraken.GuildRoster:Load()
 assert(#prints == 1, 'guild switch first scan must not fire')
