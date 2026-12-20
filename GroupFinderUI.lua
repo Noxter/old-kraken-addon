@@ -1946,10 +1946,11 @@ local function createLfgView(f)
             setRoleIcon(pill.icon, def.key)
             pill.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
             pill:EnableMouse(true)
+            local roleTooltip = def.label
             pill:SetScript('OnEnter', function(self)
                 if not GameTooltip then return end
                 GameTooltip:SetOwner(self, 'ANCHOR_TOP')
-                GameTooltip:SetText(def.label)
+                GameTooltip:SetText(roleTooltip)
                 GameTooltip:Show()
             end)
             pill:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)

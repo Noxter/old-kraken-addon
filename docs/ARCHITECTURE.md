@@ -211,7 +211,7 @@
 - Модуль є read-only оглядом. Для даних використовує cached API `GroupFinder:GetPulseSummaryCached`, `GuildEvents:GetUpcomingCached`, `WorkshopOrders:GetOpenCountsCached`, `GuildStatics:ListStaticsCached`, `GuildRoster:GetOnlineMembersCached` / `GetStatistics` та `GuildRosterHistory:GetEntriesCached`.
 - Перебудова виконується на `OnShow` і за внутрішніми подіями `GROUP_FINDER_CHANGED`, `GROUP_FINDER_OFFLINE_CHANGED`, `GUILD_EVENTS_CHANGED`, `GUILD_STATICS_CHANGED`, `ROSTER_ADDON_CHANGED`, `GUILD_ROSTER_ALTS_UPDATED`, `WORKSHOP_ORDERS_CHANGED`, лише коли сторінка видима.
 - Не додає протокольних типів, addon-message викликів, таймерів, polling або SavedVariables.
-- Тихий режим вмикається, коли немає груп/LFG, майбутніх подій і відкритих замовлень. У його онлайн-картці наразі створюються 4 class chips і 8 рядків учасників; це UI-ліміт, а не повний перелік класів.
+- Тихий режим вмикається, коли немає груп/LFG, майбутніх подій і відкритих замовлень. У його онлайн-картці створюються 9 class chips (сітка 3×3) і до 8 рядків учасників; у блоці історії — до 6 останніх подій ростера без `invite` із часом (`formatHistoryTime`).
 - Локальне прев'ю: `/okr pulse quiet` та `/okr pulse auto` (обробник команди в `GuildPulse:HandleCommand`, виклик маршрутизується через slash handler у `Core.lua`).
 
 ### Ростер (`GuildRoster.lua`)
