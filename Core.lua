@@ -316,6 +316,11 @@ function OldKraken.UIStyle.Window(frame)
                 fill:SetColorTexture(unpack(colors.button))
                 setCrossColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
             end)
+            if type(close.SetScript) == 'function' then
+                close:SetScript('OnClick', function()
+                    if type(frame.Hide) == 'function' then frame:Hide() end
+                end)
+            end
             close.oldKrakenStyled = true
         end
     end
