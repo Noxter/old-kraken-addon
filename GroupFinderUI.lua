@@ -4001,6 +4001,20 @@ OldKraken:On('GUILD_EVENTS_CANCELLED', function(key, event)
     if not eventAlertsEnabled() then return end
     showAlert(T('Подію скасовано'), displayEventTitle(event) .. T(' · Автор: ') .. event.owner, 'event_signup', key, event.activity)
 end)
+OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
+    if not eventAlertsEnabled() or type(event) ~= 'table' then return end
+    local minutes = math.max(1, tonumber(mins) or 15)
+    local eventTitle = displayEventTitle(event)
+    local timeText = type(date) == 'function' and date('%H:%M', event.when) or ''
+    local statusPrefix = status == 'reserve' and (T('Резерв') .. ' · ') or ''
+    local chatText = string.format(T('Подія через %d хв: %s (%s)'), minutes, eventTitle, timeText)
+    if status == 'reserve' then chatText = chatText .. ' · ' .. T('Резерв') end
+    if OldKraken and type(OldKraken.Print) == 'function' then
+        OldKraken:Print(chatText)
+    end
+    local subtitle = statusPrefix .. timeText .. (event.owner and (' · ' .. tostring(event.owner)) or '')
+    showAlert(string.format(T('Через %d хв: %s'), minutes, eventTitle), subtitle, 'event', key, event.activity)
+end)
 OldKraken:On('GUILD_EVENTS_ALERT_SETTING', function()
     Finder:SyncAlertVisibility('event')
 end)
