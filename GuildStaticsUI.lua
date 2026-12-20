@@ -2896,13 +2896,27 @@ local function renderFreeAgents()
         nameLbl:SetText(nameText)
 
         local styleColor = STYLE_COLORS[fa.style] or c.brandGold
-        local styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
-        styleBadgeFrame:SetSize(84, 22)
+        local styleBadgeFrame
+        if type(UIStyle.PillBadge) == 'function' then
+            styleBadgeFrame = UIStyle.PillBadge(card, T(STYLE_LABELS[fa.style] or 'Прогрес'), 'neutral', {
+                width = 84, height = 22, fontSize = 11, bold = true, rounded = true,
+                customColors = { neutral = {styleColor[1], styleColor[2], styleColor[3], 1} },
+            })
+            if type(styleBadgeFrame.fillParts) == 'table' then
+                for _, t in ipairs(styleBadgeFrame.fillParts) do t:SetVertexColor(styleColor[1], styleColor[2], styleColor[3], 0.12) end
+            end
+            if type(styleBadgeFrame.ringParts) == 'table' then
+                for _, t in ipairs(styleBadgeFrame.ringParts) do t:SetVertexColor(styleColor[1], styleColor[2], styleColor[3], 0.50) end
+            end
+        else
+            styleBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
+            styleBadgeFrame:SetSize(84, 22)
+            tintBorder(styleBadgeFrame, styleColor, 0.35)
+            local styleBadge = makeLabel(styleBadgeFrame, 11, true, styleColor)
+            styleBadge:SetPoint('CENTER')
+            styleBadge:SetText(T(STYLE_LABELS[fa.style] or 'Прогрес'))
+        end
         styleBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
-        tintBorder(styleBadgeFrame, styleColor, 0.35)
-        local styleBadge = makeLabel(styleBadgeFrame, 11, true, styleColor)
-        styleBadge:SetPoint('CENTER')
-        styleBadge:SetText(T(STYLE_LABELS[fa.style] or 'Прогрес'))
 
         local armoryBtn = makeButton(card, nil, { rounded = true })
         armoryBtn:SetSize(58, 22)
@@ -2913,17 +2927,39 @@ local function renderFreeAgents()
             showArmoryDialog(fa.name)
         end)
 
+        local faMediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
+        local faRoleIconIndex = { T = 0, H = 1, D = 2, tank = 0, healer = 1, dps = 2, flex = 3 }
         local roleX = 12
         for _, rKey in ipairs(fa.roles or {}) do
             local rc = ROLE_COLORS[rKey] or c.text
-            local pill = UIStyle.PanelFrame(card, 'panelEdge')
-            pill:SetSize(52, 20)
-            pill:SetPoint('TOPLEFT', card, 'TOPLEFT', roleX, -35)
-            tintBorder(pill, rc, 0.35)
-            local pLbl = makeLabel(pill, 11, true, rc)
-            pLbl:SetPoint('CENTER')
-            pLbl:SetText(T(ROLE_LABELS[rKey] or rKey))
-            roleX = roleX + 58
+            local rIdx = faRoleIconIndex[rKey] or 3
+            local rLabel = T(ROLE_LABELS[rKey] or rKey)
+            local badge = CreateFrame('Frame', nil, card)
+            badge:SetSize(22, 22)
+            badge:SetPoint('TOPLEFT', card, 'TOPLEFT', roleX, -35)
+            badge.fill = badge:CreateTexture(nil, 'BACKGROUND')
+            badge.fill:SetAllPoints(badge)
+            badge.fill:SetTexture(faMediaBase .. 'PillFill.tga')
+            badge.fill:SetVertexColor(rc[1] * 0.22, rc[2] * 0.22, rc[3] * 0.22, 0.96)
+            badge.border = badge:CreateTexture(nil, 'BORDER')
+            badge.border:SetAllPoints(badge)
+            badge.border:SetTexture(faMediaBase .. 'PillRing.tga')
+            badge.border:SetVertexColor(rc[1], rc[2], rc[3], 0.88)
+            badge.icon = badge:CreateTexture(nil, 'OVERLAY')
+            badge.icon:SetPoint('CENTER')
+            badge.icon:SetSize(13, 13)
+            badge.icon:SetTexture(faMediaBase .. 'RoleIcons.tga')
+            badge.icon:SetTexCoord(rIdx / 4, (rIdx + 1) / 4, 0, 1)
+            badge.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+            badge:EnableMouse(true)
+            badge:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(rLabel)
+                GameTooltip:Show()
+            end)
+            badge:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+            roleX = roleX + 27
         end
 
         local schedLbl = makeLabel(card, 11, false, c.mutedText)

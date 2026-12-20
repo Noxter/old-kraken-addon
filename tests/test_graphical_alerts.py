@@ -21,7 +21,8 @@ local occupied=0
 for i,slot in ipairs(alert.roleSlots) do
     assert(slot:IsShown())
     if slot.occupied then occupied=occupied+1 end
-    assert(slot.ring.texture:find('RoleSlot.tga',1,true))
+    assert(slot.ring.texture:find('PillRing.tga',1,true))
+    assert(slot.fill.texture:find('PillFill.tga',1,true))
 end
 assert(occupied==2)
 assert(alert.roleSlots[1].role=='tank' and alert.roleSlots[1].memberName=='Tank Owner')

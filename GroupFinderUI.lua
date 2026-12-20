@@ -1901,10 +1901,11 @@ local function createLfgView(f)
     end
 
     local rolePillDefs = {
-        { key = 'tank', label = T('Танк'), width = 48, color = {0.40, 0.70, 1.0} },
-        { key = 'healer', label = T('Лікар'), width = 52, color = {0.41, 0.86, 0.55} },
-        { key = 'dps', label = 'DPS', width = 40, color = {1.0, 0.48, 0.43} },
+        { key = 'tank', label = T('Танк'), width = 22, color = {0.40, 0.70, 1.0} },
+        { key = 'healer', label = T('Лікар'), width = 22, color = {0.41, 0.86, 0.55} },
+        { key = 'dps', label = 'DPS', width = 22, color = {1.0, 0.48, 0.43} },
     }
+    local lfgMediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
 
     local lfgRows = {}
     for i = 1, LFG_ROWS_PER_PAGE do
@@ -1929,28 +1930,29 @@ local function createLfgView(f)
 
         row.rolePills = {}
         for _, def in ipairs(rolePillDefs) do
-            local pill
-            if OldKraken.UIStyle.PillBadge then
-                pill = OldKraken.UIStyle.PillBadge(row, def.label, 'neutral', {
-                    width = def.width, height = 20, fontSize = 11, rounded = true,
-                    customColors = { neutral = {def.color[1], def.color[2], def.color[3], 1} },
-                })
-            else
-                pill = CreateFrame('Frame', nil, row)
-                pill:SetSize(def.width, 20)
-                local txt = pill:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-                txt:SetPoint('CENTER'); txt:SetText(def.label)
-                txt:SetTextColor(def.color[1], def.color[2], def.color[3])
-            end
-            if type(pill.fillParts) == 'table' then
-                for _, t in ipairs(pill.fillParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.10) end
-            end
-            if type(pill.ringParts) == 'table' then
-                for _, t in ipairs(pill.ringParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.45) end
-            end
-            if pill.label and type(pill.label.SetTextColor) == 'function' then
-                pill.label:SetTextColor(def.color[1], def.color[2], def.color[3])
-            end
+            local pill = CreateFrame('Frame', nil, row)
+            pill:SetSize(def.width, def.width)
+            pill.fill = pill:CreateTexture(nil, 'BACKGROUND')
+            pill.fill:SetAllPoints(pill)
+            pill.fill:SetTexture(lfgMediaBase .. 'PillFill.tga')
+            pill.fill:SetVertexColor(def.color[1] * 0.22, def.color[2] * 0.22, def.color[3] * 0.22, 0.96)
+            pill.border = pill:CreateTexture(nil, 'BORDER')
+            pill.border:SetAllPoints(pill)
+            pill.border:SetTexture(lfgMediaBase .. 'PillRing.tga')
+            pill.border:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.88)
+            pill.icon = pill:CreateTexture(nil, 'OVERLAY')
+            pill.icon:SetPoint('CENTER')
+            pill.icon:SetSize(13, 13)
+            setRoleIcon(pill.icon, def.key)
+            pill.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+            pill:EnableMouse(true)
+            pill:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(def.label)
+                GameTooltip:Show()
+            end)
+            pill:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
             pill:Hide()
             row.rolePills[def.key] = { frame = pill, width = def.width }
         end
@@ -3477,16 +3479,19 @@ local function paintAlertRoster(group)
             slots[i]={member=member,role='flex',memberRole=member and (i==1 and group.role or (group.memberRoles and group.memberRoles[member]) or '')}
         end
     end
-    local atlas={tank={0,67/256,67/256,134/256},healer={67/256,134/256,0,67/256},dps={67/256,134/256,67/256,134/256}}
+    local mediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
+    local mutedEdge = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.buttonEdge) or {0.20, 0.23, 0.29, 0.85}
     for i=1,5 do
         local slot=slots[i]
         local control=groupAlert.roleSlots[i]
         if slot and not control then
             control=CreateFrame('Button',nil,groupAlert)
             control:SetSize(92,91); control:SetPoint('TOPLEFT',groupAlert,'TOPLEFT',116+(i-1)*98,-61)
-            control.ring=control:CreateTexture(nil,'BACKGROUND'); control.ring:SetSize(46,46); control.ring:SetPoint('TOP',control,'TOP',0,0)
-            control.ring:SetTexture('Interface\\AddOns\\OldKraken\\Media\\RoleSlot.tga')
-            control.icon=control:CreateTexture(nil,'ARTWORK'); control.icon:SetSize(36,36); control.icon:SetPoint('CENTER',control.ring,'CENTER',0,0)
+            control.fill=control:CreateTexture(nil,'BACKGROUND'); control.fill:SetSize(46,46); control.fill:SetPoint('TOP',control,'TOP',0,0)
+            control.fill:SetTexture(mediaBase .. 'PillFill.tga')
+            control.ring=control:CreateTexture(nil,'BORDER'); control.ring:SetSize(46,46); control.ring:SetPoint('TOP',control,'TOP',0,0)
+            control.ring:SetTexture(mediaBase .. 'PillRing.tga')
+            control.icon=control:CreateTexture(nil,'OVERLAY'); control.icon:SetSize(24,24); control.icon:SetPoint('CENTER',control.ring,'CENTER',0,0)
             control.label=control:CreateFontString(nil,'OVERLAY','GameFontHighlight')
             if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.label, 13, false) end
             control.label:SetShadowColor(0,0,0,1); control.label:SetShadowOffset(1,-1)
@@ -3548,18 +3553,44 @@ local function paintAlertRoster(group)
             if slot then
                 local member=slot.member
                 local displayedRole=member and (slot.memberRole or '') or slot.role
-                local coords=atlas[displayedRole]
+                local knownRole=roleIconIndex[displayedRole]~=nil
                 control.memberName=member; control.role=displayedRole; control.occupied=member~=nil; control.slotIndex=i
                 control:SetEnabled(member==nil and Finder:CanPerformRole(Finder.identity,displayedRole))
-                control.icon:SetTexture(coords and 'Interface\\LFGFrame\\UI-LFG-ICON-ROLES' or 'Interface\\Icons\\INV_Misc_QuestionMark')
-                if coords then control.icon:SetTexCoord(unpack(coords)) else control.icon:SetTexCoord(0,1,0,1) end
-                control.icon:SetDesaturated(not member); control.icon:SetAlpha(member and 1 or 0.4)
+                if knownRole then
+                    setRoleIcon(control.icon, displayedRole)
+                    control.icon:SetDesaturated(false)
+                    if member then
+                        local isReserved = member ~= group.owner and group.partyObserved and not group.partyObserved[member]
+                        control.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+                        control.icon:SetAlpha(isReserved and 0.55 or 1)
+                    else
+                        control.icon:SetVertexColor(0.63, 0.67, 0.73, 1)
+                        control.icon:SetAlpha(0.45)
+                    end
+                else
+                    control.icon:SetTexture('Interface\\Icons\\INV_Misc_QuestionMark')
+                    control.icon:SetTexCoord(0,1,0,1)
+                    control.icon:SetVertexColor(1,1,1,1)
+                    control.icon:SetDesaturated(not member)
+                    control.icon:SetAlpha(member and 1 or 0.4)
+                end
                 local state=not member and T('Вільне місце') or (member==group.owner and T('Автор збору') or (group.partyObserved and (group.partyObserved[member] and T('У групі') or T('Резерв')) or T('Стан групи невідомий')))
                 local isOwner = member ~= nil and member == group.owner
-                if not member then control.ring:SetVertexColor(0.4,0.44,0.5)
-                elseif isOwner then control.ring:SetVertexColor(1,0.82,0.25)
-                elseif group.partyObserved and not group.partyObserved[member] then control.ring:SetVertexColor(1,0.72,0.25)
-                else control.ring:SetVertexColor(0.3,1,0.55) end
+                if not member then
+                    local emptyFill = roleSlotColor(nil, false)
+                    control.fill:SetVertexColor(emptyFill[1], emptyFill[2], emptyFill[3], 0.92)
+                    control.ring:SetVertexColor(mutedEdge[1], mutedEdge[2], mutedEdge[3], 0.90)
+                else
+                    local baseCol = knownRole and roleSlotColor(displayedRole, true) or SLOT_NEUTRAL
+                    control.fill:SetVertexColor(baseCol[1] * 0.22, baseCol[2] * 0.22, baseCol[3] * 0.22, 0.96)
+                    if isOwner then
+                        control.ring:SetVertexColor(1, 0.82, 0.25, 0.95)
+                    elseif group.partyObserved and not group.partyObserved[member] then
+                        control.ring:SetVertexColor(1, 0.72, 0.25, 0.90)
+                    else
+                        control.ring:SetVertexColor(baseCol[1], baseCol[2], baseCol[3], 0.92)
+                    end
+                end
                 local info = member and ownerRecord(member)
                 local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
                 local coloredMember = member

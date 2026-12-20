@@ -94,8 +94,10 @@ end
 
 local function makeLabel(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
-    if type(UIStyle.Font) == 'function' then UIStyle.Font(fs, size or 12, bold) end
+    local fontSize = size or 12
+    if type(UIStyle.Font) == 'function' then UIStyle.Font(fs, fontSize, bold) end
     if color then fs:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
+    if type(fs.SetHeight) == 'function' then fs:SetHeight(math.ceil(fontSize * 1.4)) end
     if type(fs.SetWordWrap) == 'function' then fs:SetWordWrap(false) end
     return fs
 end
@@ -390,6 +392,14 @@ local function formatHistoryEntry(entry)
     return text, col
 end
 
+local function formatHistoryTime(entry)
+    local ts = tonumber(entry and (entry.approxTs or entry.seenAt))
+    if not ts or ts <= 0 or type(date) ~= 'function' then return '' end
+    local ok, formatted = pcall(date, '%d.%m %H:%M', ts)
+    if ok and type(formatted) == 'string' then return formatted end
+    return ''
+end
+
 local function formatStaticSchedule(s)
     local parts = {}
     if type(s.days) == 'table' and #s.days > 0 then
@@ -463,8 +473,12 @@ local function collectSnapshot()
         local allEntries = history:GetEntriesCached()
         if type(allEntries) == 'table' then
             local n = #allEntries
-            for i = n, math.max(1, n - 3), -1 do
-                historyEntries[#historyEntries + 1] = allEntries[i]
+            for i = n, 1, -1 do
+                local entry = allEntries[i]
+                if type(entry) == 'table' and entry.eventType ~= 'invite' then
+                    historyEntries[#historyEntries + 1] = entry
+                    if #historyEntries >= 6 then break end
+                end
             end
         end
     end
@@ -572,6 +586,14 @@ local function renderActive(snap)
     end
     if groupsCard.lfgHeader then
         groupsCard.lfgHeader:SetText(string.format('%s (%d)', T('ШУКАЮТЬ ГРУПУ'), snap.lfgCount))
+    end
+    if groupsCard.lfgLink and groupsCard.lfgLink.label then
+        local hiddenLfg = math.max(0, snap.lfgCount - #groupsCard.lfgRows)
+        if hiddenLfg > 0 then
+            groupsCard.lfgLink.label:SetText(string.format('%s (+%d) >', T('Дошка'), hiddenLfg))
+        else
+            groupsCard.lfgLink.label:SetText(T('Дошка >'))
+        end
     end
     local gCount = math.min(#snap.groups, #groupsCard.groupRows)
     setShown(groupsCard.groupEmpty, gCount == 0)
@@ -691,9 +713,26 @@ local function renderActive(snap)
         end
     end
 
+    if ordersCard.link and ordersCard.link.label then
+        local hiddenOrders = math.max(0, snap.openOrdersCount - #ordersCard.rows)
+        if hiddenOrders > 0 then
+            ordersCard.link.label:SetText(string.format('%s (+%d) >', T('Майстерня'), hiddenOrders))
+        else
+            ordersCard.link.label:SetText(T('Майстерня >'))
+        end
+    end
+
     local eventsCard = ui.activeEventsCard
     eventsCard.title:SetText(string.format('%s (%d)', T('Найближчі івенти'), snap.eventsCount))
     eventsCard.meta:SetText('')
+    if eventsCard.link and eventsCard.link.label then
+        local hiddenEvents = math.max(0, snap.eventsCount - #eventsCard.rows)
+        if hiddenEvents > 0 then
+            eventsCard.link.label:SetText(string.format('%s (+%d) >', T('Календар'), hiddenEvents))
+        else
+            eventsCard.link.label:SetText(T('Календар >'))
+        end
+    end
     local eCount = math.min(#snap.events, #eventsCard.rows)
     setShown(eventsCard.empty, eCount == 0)
     for i = 1, #eventsCard.rows do
@@ -716,10 +755,18 @@ local function renderActive(snap)
     local staticsCard = ui.activeStaticsCard
     staticsCard.title:SetText(string.format('%s (%d)', T('Статики гільдії'), #snap.statics))
     staticsCard.meta:SetText('')
+    if staticsCard.link and staticsCard.link.label then
+        local hiddenStatics = math.max(0, #snap.statics - #staticsCard.rows)
+        if hiddenStatics > 0 then
+            staticsCard.link.label:SetText(string.format('%s (+%d) >', T('Статики'), hiddenStatics))
+        else
+            staticsCard.link.label:SetText(T('Статики >'))
+        end
+    end
     renderStaticsRows(staticsCard.rows, staticsCard.empty, snap.statics, #staticsCard.rows)
 
     local rosterCard = ui.activeRosterCard
-    rosterCard.meta:SetText(string.format('%d / %d', snap.onlineCount, snap.totalCount))
+    rosterCard.meta:SetText('')
     local topClasses = sortedTopClasses(snap.onlineStats, #rosterCard.chips)
     setShown(rosterCard.empty, #topClasses == 0 and snap.onlineCount == 0)
     for i = 1, #rosterCard.chips do
@@ -768,6 +815,14 @@ local function renderQuiet(snap)
     local staticsCard = ui.quietStaticsCard
     staticsCard.title:SetText(string.format('%s (%d)', T('Статики гільдії'), #snap.statics))
     staticsCard.meta:SetText('')
+    if staticsCard.link and staticsCard.link.label then
+        local hiddenStatics = math.max(0, #snap.statics - #staticsCard.rows)
+        if hiddenStatics > 0 then
+            staticsCard.link.label:SetText(string.format('%s (+%d) >', T('Статики'), hiddenStatics))
+        else
+            staticsCard.link.label:SetText(T('Статики >'))
+        end
+    end
     renderStaticsRows(staticsCard.rows, staticsCard.empty, snap.statics, #staticsCard.rows)
 
     local histCard = ui.quietHistoryCard
@@ -780,6 +835,7 @@ local function renderQuiet(snap)
             local text, col = formatHistoryEntry(entry)
             row.dot:SetColorTexture(col[1], col[2], col[3], 1)
             row.text:SetText(text)
+            if row.time then row.time:SetText(formatHistoryTime(entry)) end
             row:Show()
         else
             row:Hide()
@@ -787,7 +843,7 @@ local function renderQuiet(snap)
     end
 
     local onlineCard = ui.quietOnlineCard
-    onlineCard.meta:SetText(string.format('%d / %d', snap.onlineCount, snap.totalCount))
+    onlineCard.meta:SetText('')
     local topClasses = sortedTopClasses(snap.onlineStats, #onlineCard.classChips)
     for i = 1, #onlineCard.classChips do
         local chip = onlineCard.classChips[i]
@@ -935,8 +991,9 @@ local function buildActiveView(parent)
     lfgHeader:SetPoint('TOPLEFT', groupsCard, 'TOPLEFT', 12, -196)
     lfgHeader:SetText(string.format('%s (%d)', T('ШУКАЮТЬ ГРУПУ'), 0))
     groupsCard.lfgHeader = lfgHeader
-    local lfgLink = makeLinkButton(groupsCard, T('Дошка >'), 76, function() openGroups('lfg') end)
+    local lfgLink = makeLinkButton(groupsCard, T('Дошка >'), 108, function() openGroups('lfg') end)
     lfgLink:SetPoint('RIGHT', groupsCard, 'TOPRIGHT', -10, -201)
+    groupsCard.lfgLink = lfgLink
 
     groupsCard.lfgRows = {}
     for i = 1, 2 do
@@ -979,7 +1036,7 @@ local function buildActiveView(parent)
 
     -- Left Bottom: Замовлення майстерні (y = -300, h = 252)
     local ordersCard = makePanel(container, 0, -300, COL_W, 252)
-    makeCardHeader(ordersCard, T('Замовлення майстерні'), T('Майстерня >'), 96, openWorkshopOrders)
+    makeCardHeader(ordersCard, T('Замовлення майстерні'), T('Майстерня >'), 128, openWorkshopOrders)
     ordersCard.rows = {}
     for i = 1, 4 do
         local row = makeRowButton(ordersCard, 8, -40 - (i - 1) * 38, COL_W - 16, 34)
@@ -1027,7 +1084,7 @@ local function buildActiveView(parent)
 
     -- Right Top: Найближчі івенти (y = 0, h = 192)
     local eventsCard = makePanel(container, RIGHT_X, 0, COL_W, 192)
-    makeCardHeader(eventsCard, T('Найближчі івенти'), T('Календар >'), 88, function() openEvents(nil) end)
+    makeCardHeader(eventsCard, T('Найближчі івенти'), T('Календар >'), 120, function() openEvents(nil) end)
     eventsCard.rows = {}
     for i = 1, 3 do
         local row = makeRowButton(eventsCard, 8, -40 - (i - 1) * 46, COL_W - 16, 42)
@@ -1061,7 +1118,7 @@ local function buildActiveView(parent)
 
     -- Right Middle: Статики гільдії (y = -204, h = 152)
     local staticsCard = makePanel(container, RIGHT_X, -204, COL_W, 152)
-    makeCardHeader(staticsCard, T('Статики гільдії'), T('Статики >'), 84, function() openStatics(nil) end)
+    makeCardHeader(staticsCard, T('Статики гільдії'), T('Статики >'), 116, function() openStatics(nil) end)
     staticsCard.rows = {}
     for i = 1, 2 do
         local row = makeRowButton(staticsCard, 8, -40 - (i - 1) * 52, COL_W - 16, 48)
@@ -1076,26 +1133,9 @@ local function buildActiveView(parent)
         row.count = makeLabel(row, 12, true, gold)
         row.count:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -6)
         row.count:SetJustifyH('RIGHT')
-        if OldKraken.UIStyle and type(OldKraken.UIStyle.Chip) == 'function' then
-            local badgeChip = OldKraken.UIStyle.Chip(row, '', {width = 68, height = 20, center = true, rounded = true})
-            badgeChip:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
-            badgeChip:EnableMouse(false)
-            if type(badgeChip.bg) == 'table' and badgeChip.bg.SetVertexColor then badgeChip.bg:SetVertexColor(0.06, 0.14, 0.10, 0.90) end
-            if type(badgeChip.edge) == 'table' and badgeChip.edge.SetAlpha then badgeChip.edge:SetAlpha(0.35) end
-            local bLabel = badgeChip.label or badgeChip.text
-            if not bLabel then
-                bLabel = makeLabel(badgeChip, 10, true, muted)
-                bLabel:SetPoint('CENTER', badgeChip, 'CENTER', 0, 0)
-                bLabel:SetJustifyH('CENTER')
-            end
-            row.badge = bLabel
-        else
-            local badgePill = makePillBadge(row, 58, 18, 0.06, 0.12, 0.10, 0.88, 0.18, 0.42, 0.30, 0.65)
-            badgePill:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
-            row.badge = makeLabel(badgePill, 10, true, muted)
-            row.badge:SetPoint('CENTER', badgePill, 'CENTER', 0, 0)
-            row.badge:SetJustifyH('CENTER')
-        end
+        row.badge = makeLabel(row, 11, false, muted)
+        row.badge:SetPoint('BOTTOMRIGHT', row, 'BOTTOMRIGHT', -8, 6)
+        row.badge:SetJustifyH('RIGHT')
         row:SetScript('OnClick', function(self) openStatics(self.staticId) end)
         staticsCard.rows[i] = row
     end
@@ -1140,7 +1180,7 @@ end
 local function buildQuietView(parent)
     local container = CreateFrame('Frame', nil, parent)
     container:SetPoint('TOPLEFT', parent, 'TOPLEFT', 0, -50)
-    container:SetSize(PAGE_WIDTH, 500)
+    container:SetSize(PAGE_WIDTH, 552)
 
     local gold = getColor('brandGold')
     local text = getColor('text')
@@ -1163,10 +1203,10 @@ local function buildQuietView(parent)
     end
 
     local gRow, gMeta = makeCompactRow(0, T('Групи та LFG'))
-    local gCreateBtn = makeButton(gRow, T('+ Група'), 90, 26, 'primary', function() openGroups('create') end)
-    gCreateBtn:SetPoint('RIGHT', gRow, 'RIGHT', -12, 0)
+    local gGroupsBtn = makeButton(gRow, T('Групи >'), 90, 26, nil, function() openGroups('all') end)
+    gGroupsBtn:SetPoint('RIGHT', gRow, 'RIGHT', -12, 0)
     local gLfgBtn = makeButton(gRow, T('LFG >'), 84, 26, nil, function() openGroups('lfg') end)
-    gLfgBtn:SetPoint('RIGHT', gCreateBtn, 'LEFT', -8, 0)
+    gLfgBtn:SetPoint('RIGHT', gGroupsBtn, 'LEFT', -8, 0)
     ui.quietGroupsRow = gRow
     ui.quietGroupsMeta = gMeta
 
@@ -1184,7 +1224,7 @@ local function buildQuietView(parent)
 
     -- Left Top: Статики гільдії (y = -156, h = 186)
     local staticsCard = makePanel(container, 0, -156, COL_W, 186)
-    makeCardHeader(staticsCard, T('Статики гільдії'), T('Статики >'), 84, function() openStatics(nil) end)
+    makeCardHeader(staticsCard, T('Статики гільдії'), T('Статики >'), 116, function() openStatics(nil) end)
     staticsCard.rows = {}
     for i = 1, 3 do
         local row = makeRowButton(staticsCard, 8, -40 - (i - 1) * 46, COL_W - 16, 42)
@@ -1211,17 +1251,21 @@ local function buildQuietView(parent)
     staticsCard.empty:Hide()
     ui.quietStaticsCard = staticsCard
 
-    -- Left Bottom: Останні події ростера (y = -354, h = 146) — ONLY shown in quiet mode
-    local histCard = makePanel(container, 0, -354, COL_W, 146)
+    -- Left Bottom: Останні події ростера (y = -354, h = 198) — ONLY shown in quiet mode
+    local histCard = makePanel(container, 0, -354, COL_W, 198)
     makeCardHeader(histCard, T('Останні події ростера'), T('Історія >'), 80, openRosterHistoryReadOnly)
     histCard.rows = {}
-    for i = 1, 4 do
+    for i = 1, 6 do
         local row = makeRowButton(histCard, 8, -38 - (i - 1) * 26, COL_W - 16, 24)
         row.dot = makeDot(row, 6, muted)
         row.dot:SetPoint('LEFT', row, 'LEFT', 8, 0)
+        row.time = makeLabel(row, 10, false, muted)
+        row.time:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+        row.time:SetWidth(72)
+        row.time:SetJustifyH('RIGHT')
         row.text = makeLabel(row, 11, false, text)
         row.text:SetPoint('LEFT', row.dot, 'RIGHT', 8, 0)
-        row.text:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+        row.text:SetPoint('RIGHT', row.time, 'LEFT', -6, 0)
         row.text:SetJustifyH('LEFT')
         row:SetScript('OnClick', openRosterHistoryReadOnly)
         histCard.rows[i] = row
@@ -1232,31 +1276,33 @@ local function buildQuietView(parent)
     histCard.empty:Hide()
     ui.quietHistoryCard = histCard
 
-    -- Right Full: Зараз онлайн у гільдії (y = -156, h = 344)
-    local onlineCard = makePanel(container, RIGHT_X, -156, COL_W, 344)
+    -- Right Full: Зараз онлайн у гільдії (y = -156, h = 396)
+    local onlineCard = makePanel(container, RIGHT_X, -156, COL_W, 396)
     makeCardHeader(onlineCard, T('Зараз онлайн у гільдії'), T('Ростер >'), 76, openRosterList)
     onlineCard.statsLink = makeLinkButton(onlineCard, T('Статистика >'), 88, openRosterStats)
     onlineCard.statsLink:SetPoint('TOPRIGHT', onlineCard, 'TOPRIGHT', -92, -9)
 
     onlineCard.classChips = {}
-    for i = 1, 4 do
+    for i = 1, 9 do
+        local col = (i - 1) % 3
+        local rowIdx = math.floor((i - 1) / 3)
         local chip = CreateFrame('Frame', nil, onlineCard)
-        chip:SetSize(100, 20)
-        chip:SetPoint('TOPLEFT', onlineCard, 'TOPLEFT', 14 + (i - 1) * 105, -40)
+        chip:SetSize(134, 18)
+        chip:SetPoint('TOPLEFT', onlineCard, 'TOPLEFT', 14 + col * 141, -38 - rowIdx * 20)
         chip.swatch = makeDot(chip, 7, gold)
         chip.swatch:SetPoint('LEFT', chip, 'LEFT', 0, 0)
         chip.label = makeLabel(chip, 11, false, muted)
         chip.label:SetPoint('LEFT', chip.swatch, 'RIGHT', 5, 0)
-        chip.label:SetWidth(86)
+        chip.label:SetWidth(118)
         chip.label:SetJustifyH('LEFT')
         chip:Hide()
         onlineCard.classChips[i] = chip
     end
-    makeDivider(onlineCard, -64, 12)
+    makeDivider(onlineCard, -102, 12)
 
     onlineCard.rows = {}
     for i = 1, 8 do
-        local row = makeRowButton(onlineCard, 8, -72 - (i - 1) * 32, COL_W - 16, 28)
+        local row = makeRowButton(onlineCard, 8, -110 - (i - 1) * 34, COL_W - 16, 30)
         row.level = makeLabel(row, 11, false, muted)
         row.level:SetPoint('LEFT', row, 'LEFT', 8, 0)
         row.level:SetWidth(24)

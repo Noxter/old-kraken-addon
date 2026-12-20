@@ -1961,10 +1961,8 @@ function Orders:GetOpenCountsCached(limit)
                 if st=='open' or st=='assigned' then
                     local mine=o.owner==identity
                     local craftable=(st=='open' and not mine) and canCraft(o) or false
-                    if st=='open' then
-                        openCount=openCount+1
-                        if craftable then availableCount=availableCount+1 end
-                    end
+                    openCount=openCount+1
+                    if st=='open' and craftable then availableCount=availableCount+1 end
                     list[#list+1]={
                         key=k,
                         owner=o.owner,
