@@ -4007,7 +4007,6 @@ OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
     local minutes = math.max(1, tonumber(mins) or 15)
     local eventTitle = displayEventTitle(event)
     local timeText = (type(event.when) == 'number' and type(date) == 'function') and date('%H:%M', event.when) or ''
-    local statusPrefix = status == 'reserve' and (T('Резерв') .. ' · ') or ''
     local chatText
     if timeText ~= '' then
         chatText = string.format(T('Подія через %d хв: %s (%s)'), minutes, eventTitle, timeText)
@@ -4019,10 +4018,11 @@ OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
         OldKraken:Print(chatText)
     end
     local ownerText = (type(event.owner) == 'string' and event.owner ~= '') and event.owner or nil
-    local subtitle = statusPrefix .. timeText
-    if ownerText then
-        subtitle = subtitle ~= '' and (subtitle .. ' · ' .. ownerText) or ownerText
-    end
+    local subtitleParts = {}
+    if status == 'reserve' then subtitleParts[#subtitleParts + 1] = T('Резерв') end
+    if timeText ~= '' then subtitleParts[#subtitleParts + 1] = timeText end
+    if ownerText then subtitleParts[#subtitleParts + 1] = ownerText end
+    local subtitle = table.concat(subtitleParts, ' · ')
     showAlert(string.format(T('Через %d хв: %s'), minutes, eventTitle), subtitle, 'event', key, event.activity, nil, nil, true)
 end)
 OldKraken:On('GUILD_EVENTS_ALERT_SETTING', function()

@@ -81,6 +81,19 @@ _tick()
     assert len(accepted_fires) == 2
     assert accepted_fires[1]['mins'] == 10
 
+    # Expired event pruning clears remindedEvents dedup key for that key:when
+    lua.execute(
+        """
+local prev_when = e_reserve.when
+now = prev_when + 172801
+_t = _t + 30
+_tick()
+local stored = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Alice'].owned
+assert(stored[k_reserve] == nil, 'expired event must be pruned')
+"""
+    )
+    assert len(lua.globals()._fired) == 4
+
 
 def test_reminder_ui_no_duplicate_chat_and_invalid_event_fields():
     lua = runpy.run_path(str(ROOT / 'tests/test_ui_smoke.py'))['lua']
@@ -129,10 +142,24 @@ local dateCalled = false
 local oldDate = date
 date = function(...) dateCalled = true; return oldDate(...) end
 OldKraken.listeners.GUILD_EVENTS_REMINDER('k4', {title='Ony', owner='', when='bad'}, 5, 'accepted')
-date = oldDate
 assert(not dateCalled, 'date() must not be called with invalid event.when')
 assert(#prints == 1 and not prints[1]:find('()', 1, true))
 assert(alert:IsShown() and alert.alertSubtitle.text == '')
+
+-- 5) Missing event.when (nil) and non-string owner (number)
+prints = {}
+OldKraken.listeners.GUILD_EVENTS_REMINDER('k5', {title='ZG', owner=123}, 8, 'accepted')
+assert(not dateCalled, 'date() must not be called with missing event.when')
+assert(#prints == 1 and not prints[1]:find('()', 1, true))
+assert(alert:IsShown() and alert.alertSubtitle.text == '')
+
+-- 6) Reserve status with missing/invalid when and empty owner must have no dangling separator
+prints = {}
+OldKraken.listeners.GUILD_EVENTS_REMINDER('k6', {title='AQ20', owner='', when=nil}, 4, 'reserve')
+assert(not dateCalled, 'date() must not be called with nil event.when')
+assert(#prints == 1 and prints[1]:find('Резерв', 1, true) and not prints[1]:find('()', 1, true))
+assert(alert:IsShown() and alert.alertSubtitle.text == 'Резерв', 'unexpected reserve subtitle: ' .. tostring(alert.alertSubtitle.text))
+date = oldDate
 """
     )
 
