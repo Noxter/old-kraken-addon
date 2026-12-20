@@ -981,6 +981,58 @@ function OldKraken.UIStyle.Font(fontString, size, bold)
     return fontString
 end
 
+-- Temporarily applies the bundled Cyrillic-capable font to a tooltip's lines
+-- and restores the original fonts when the tooltip hides, leaving Blizzard's
+-- global tooltip styling untouched for other addons.
+local tooltipFontBackups = {}
+local tooltipHooked = {}
+function OldKraken.UIStyle.ApplyTooltipFont(tooltip)
+    if not tooltip or type(tooltip.GetName) ~= 'function' then return end
+    local name = tooltip:GetName()
+    if type(name) ~= 'string' or name == '' then return end
+    local numLines = type(tooltip.NumLines) == 'function' and tonumber(tooltip:NumLines()) or 0
+    if not numLines or numLines <= 0 then return end
+    local saved = tooltipFontBackups[tooltip]
+    if not saved then
+        saved = {}
+        tooltipFontBackups[tooltip] = saved
+    end
+    if not tooltipHooked[tooltip] and type(tooltip.HookScript) == 'function' then
+        tooltipHooked[tooltip] = true
+        tooltip:HookScript('OnHide', function(self)
+            local backup = tooltipFontBackups[self]
+            if not backup then return end
+            for fs, orig in pairs(backup) do
+                if type(fs.SetFont) == 'function' and orig[1] then
+                    fs:SetFont(orig[1], orig[2], orig[3])
+                end
+                backup[fs] = nil
+            end
+        end)
+    end
+    local changed = false
+    for i = 1, numLines do
+        local weight = i == 1 and 'medium' or 'regular'
+        local targetPath = OldKraken.UIStyle.FontPath(weight)
+        for _, side in ipairs({'TextLeft', 'TextRight'}) do
+            local fs = _G[name .. side .. i]
+            if fs and type(fs.GetFont) == 'function' and type(fs.SetFont) == 'function' then
+                local curPath, curSize, curFlags = fs:GetFont()
+                if curPath and curPath ~= targetPath then
+                    if not saved[fs] then
+                        saved[fs] = {curPath, curSize, curFlags}
+                    end
+                    fs:SetFont(targetPath, curSize or (i == 1 and 14 or 12), curFlags or '')
+                    changed = true
+                end
+            end
+        end
+    end
+    if changed and type(tooltip.Show) == 'function' then
+        tooltip:Show()
+    end
+end
+
 function OldKraken.UIStyle.Label(parent, text, size, colorKey)
     local colors = OldKraken.UIStyle.Colors
     local label = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')

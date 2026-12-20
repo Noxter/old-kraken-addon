@@ -960,6 +960,9 @@ local function showOrderItemTooltip(owner, o, anchor)
     end
     if not shown then GameTooltip:SetText(displayOrderItem(o)) end
     GameTooltip:Show()
+    if not shown and OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then
+        OldKraken.UIStyle.ApplyTooltipFont(GameTooltip)
+    end
 end
 refresh=function()
     if not window or not window:IsShown() then return end
@@ -1182,7 +1185,12 @@ refresh=function()
                     row.status=row:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall'); row.status:SetPoint('TOPLEFT',row,'TOPLEFT',0,-18); row.status:SetSize(200,16); row.status:SetJustifyH('LEFT'); row.status:SetWordWrap(false)
                     readableFont(row.label,14); readableFont(row.status,12)
                     row.hover=CreateFrame('Frame',nil,row); row.hover:SetPoint('TOPLEFT'); row.hover:SetSize(200,34); row.hover:EnableMouse(true)
-                    row.hover:SetScript('OnEnter',function(self) if GameTooltip and self.playerText then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.playerText); GameTooltip:AddLine(self.statusText,1,1,1,true); GameTooltip:Show() end end)
+                    row.hover:SetScript('OnEnter',function(self)
+                        if GameTooltip and self.playerText then
+                            GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(self.playerText); GameTooltip:AddLine(self.statusText,1,1,1,true); GameTooltip:Show()
+                            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
+                        end
+                    end)
                     row.hover:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
                     row.choose=button(row,T('Обрати'),210,-7,100,function(self) if not ownerAction(selected,'choose',self:GetParent().person) then showError() end end)
                     window.candidates[i]=row
@@ -1330,7 +1338,10 @@ local function createWindow(parent)
         card.delete:SetScript('OnClick',function(self) confirmCardAction(self:GetParent().entryKey,'delete') end)
         card.delete:SetScript('OnEnter',function(self)
             if self.SetAlpha then self:SetAlpha(1) end
-            if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(T('Видалити замовлення')); GameTooltip:Show() end
+            if GameTooltip then
+                GameTooltip:SetOwner(self,'ANCHOR_RIGHT'); GameTooltip:SetText(T('Видалити замовлення')); GameTooltip:Show()
+                if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
+            end
         end)
         card.delete:SetScript('OnLeave',function(self)
             if self.SetAlpha then self:SetAlpha(0) end
@@ -1428,6 +1439,7 @@ local function createWindow(parent)
             GameTooltip:AddLine(T('Кількість: ')..o.quantity..(rewardCopper(o)>0 and (T(' · Винагорода: ')..formatReward(o)) or ''),1,1,1,true)
             GameTooltip:AddLine(T('Термін: ')..date('%d.%m.%Y %H:%M',o.deadline),1,1,1,true)
             GameTooltip:AddLine(T('Натисніть, щоб переглянути деталі'),0.6,0.9,1,true); GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end)
         card:SetScript('OnLeave',function(self)
             if self.delete and self.delete.SetAlpha then self.delete:SetAlpha(0) end
@@ -1549,6 +1561,7 @@ local function createWindow(parent)
             GameTooltip:SetOwner(self,'ANCHOR_TOP')
             GameTooltip:SetText(T('Шепнути: ')..self.target)
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end
     end)
     f.whisper:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
