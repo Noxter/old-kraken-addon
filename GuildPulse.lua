@@ -577,7 +577,7 @@ local function renderActive(snap)
     local groupsCard = ui.activeGroupsCard
     groupsCard.meta:SetText('')
     if groupsCard.groupsLink then
-        local glText = string.format('%s (%d) >', T('Усі групи'), snap.groupsCount)
+        local glText = snap.groupsCount > 0 and string.format('%s (%d) >', T('Усі групи'), snap.groupsCount) or (T('Усі групи') .. ' >')
         if groupsCard.groupsLink.label and type(groupsCard.groupsLink.label.SetText) == 'function' then
             groupsCard.groupsLink.label:SetText(glText)
         elseif type(groupsCard.groupsLink.SetText) == 'function' then
@@ -927,7 +927,7 @@ function Pulse:HandleCommand(command)
         if OldKraken.Print then OldKraken:Print('Демо-режим Pulse: auto') end
     else
         local mode = self._demoMode or 'auto'
-        if OldKraken.Print then OldKraken:Print('Pulse: ' .. mode .. ' | Використання: /okr pulse [quiet||auto]') end
+        if OldKraken.Print then OldKraken:Print('Pulse: |cffe0b052' .. mode .. '|r — |cff8ccfff/okr pulse|r |cffb0baca<quiet, auto>|r') end
         return true
     end
     self:Refresh()

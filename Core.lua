@@ -1607,7 +1607,7 @@ function OldKraken:HandleHolidayCommand(command)
     sub = (sub:gsub("^%s+", ""):gsub("%s+$", ""))
     if sub == "" or sub == "status" then
         local active = self.UIStyle.GetActiveHoliday() or "none"
-        self:Print("Свято: " .. active .. " | Використання: /okr holiday [winter||halloween||independence||easter||off||auto]")
+        self:Print("Свято: |cffe0b052" .. active .. "|r — |cff8ccfff/okr holiday|r |cffb0baca<winter, halloween, independence, easter, off, auto>|r")
         return true
     elseif sub == "auto" or sub == "reset" then
         self.UIStyle._holidayOverride = nil

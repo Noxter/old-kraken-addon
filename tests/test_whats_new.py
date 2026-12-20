@@ -163,7 +163,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 3)
+    assert(#wn:GetCards() == 4)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     assert(wn:CanOpenTab('groups') == true)
@@ -211,36 +211,42 @@ lua.execute('''
     assert(OldKrakenWhatsNewFrame:IsShown() == true)
     assert(OldKrakenWhatsNewFrame.raiseCalls == prevRaise + 1, 'Show() must raise OldKrakenWhatsNewFrame')
 
-    -- 5. Card content, 3x1 geometry, and transitions to the matching UIHub pages
+    -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Дошка пошуку груп',
-            desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
-            enTitle = 'Guild Group Finder Board',
-            enDesc = 'Post your own listings and find guild groups by activity, role, and category.',
-            tab = 'groups',
+            title = 'Огляд гільдії',
+            desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
+            enTitle = 'Guild Overview',
+            enDesc = 'New 00 Overview home page showing active groups, events, orders, statics, and online roster.',
+            tab = 'pulse',
             showOpenButton = true,
         },
         {
-            title = 'Рівень предметів (ilvl)',
-            desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
-            enTitle = 'Item Level (ilvl)',
-            enDesc = 'Player item level is now shown in static applications and Free Agent cards.',
-            tab = 'freeAgents',
-            showOpenButton = true,
+            title = 'Статистика гільдії',
+            desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
+            enTitle = 'Guild Statistics',
+            enDesc = 'New Statistics subtab in Roster showing class, level, and activity breakdowns.',
+            showOpenButton = false,
         },
         {
-            title = 'Посилання на Discord гільдії',
-            desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
-            enTitle = 'Guild Discord Link',
-            enDesc = 'The Guild Master can add an invite link in Settings so members see a quick link button.',
-            tab = 'settings',
-            showOpenButton = true,
+            title = 'Нагадування про події',
+            desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
+            enTitle = 'Event Reminders',
+            enDesc = 'Accepted and reserve signups receive a banner and chat reminder 15 minutes before an event starts.',
+            showOpenButton = false,
+        },
+        {
+            title = 'Сезонне оформлення',
+            desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
+            enTitle = 'Seasonal Decor',
+            enDesc = 'Holiday themes for Winter, Easter, Halloween, and Independence Day with a dedicated banner toggle.',
+            showOpenButton = false,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 3 and #expected == 3, '0.5.18 must show the three 0.5.18 cards')
+    assert(#cards == 4 and #expected == 4, '0.5.19 must show the four 0.5.19 cards')
     local stale = {
+        'Дошка пошуку груп', 'Рівень предметів (ilvl)', 'Посилання на Discord гільдії',
         'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
         'Зміна рангів учасників', 'Керування резервом статика',
         'Статики гільдії', 'Пошук груп і подій', 'Майстерня: ціни й замовлення',
@@ -255,32 +261,31 @@ lua.execute('''
         end
     end
 
-    -- Three cards must fit the existing 3-column grid with dynamic single-row height.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 310, 'unexpected WhatsNew window size')
+    -- Four cards must fit the symmetric 2x2 grid.
+    assert(OldKrakenWhatsNewFrame.w == 596 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
     end
-    assert(#panels == 3, 'all three cards must be created at 270x152')
+    assert(#panels == 4, 'all four cards must be created at 270x152')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 2, 'non-GM members must not see the GM-only Discord settings shortcut')
+    assert(#openButtons == 1, 'only overview card shows an open button')
     for i, card in ipairs(cards) do
         if card.showOpenButton then
             assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
         end
     end
     openButtons[1].scripts.OnClick()
-    assert(groupFinderRequestedTab == 'lfg', 'LFG card must open the Looking for Group screen')
-    openButtons[2].scripts.OnClick()
-    assert(freeAgentsShowCalls == 1, 'item-level card must open the Free Agents showcase')
+    assert(shownPages[#shownPages] == 'pulse', 'overview card must open the Guild Overview page')
 
-    -- GM-only Discord shortcut appears only for the Guild Master.
-    discordCanEdit = true
-    assert(wn:CanOpenTab('settings') == true, 'GM must be allowed to open the Discord settings shortcut')
+    -- Roster management shortcut is hidden without rank permission.
+    canManageRoster = false
+    assert(wn:CanOpenTab('roster') == false, 'members without roster management must not open the roster shortcut')
+    canManageRoster = true
 
     -- Manual close and /okr new still work after MarkSeen().
     OldKrakenWhatsNewFrame:Hide()

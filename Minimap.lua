@@ -90,8 +90,28 @@ local function updateGroupIndicator()
 end
 
 local function onMinimapClick(_, mouseButton)
-    local target = mouseButton == 'RightButton' and OldKraken.GroupFinder or OldKraken.GuildRoster
-    if target and type(target.Toggle) == 'function' then target:Toggle() end
+    if mouseButton == 'RightButton' then
+        local target = OldKraken.GroupFinder
+        if target and type(target.Toggle) == 'function' then target:Toggle() end
+        return
+    end
+    local hub = OldKraken.UIHub
+    if hub then
+        if hub.frame and type(hub.frame.IsShown) == 'function' and hub.frame:IsShown() then
+            hub.frame:Hide()
+            return
+        end
+        if type(hub.ShowPage) == 'function' then
+            hub:ShowPage('pulse')
+            return
+        end
+        if type(hub.Toggle) == 'function' then
+            hub:Toggle('pulse')
+            return
+        end
+    end
+    local roster = OldKraken.GuildRoster
+    if roster and type(roster.Toggle) == 'function' then roster:Toggle() end
 end
 
 local function populateTooltip(tooltip)
