@@ -84,7 +84,7 @@
 
 - UI Compatibility Gate: `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`.
 - Static protocol ingress: `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true`, `MIN_PROTOCOL_VERSION = nil`. Ефективний floor успадковується з Gate і дорівнює `0.5.16`; це перевіряється окремим Lua 5.1 тестом на релізній конфігурації (`tests/test_statics_reserve_and_compat.py`).
-- На `alpha/prerelease` (`0.5.19-alpha.1`) усі enforcement/publisher прапорці залишаються вимкненими (`COMPATIBILITY_GATE_ENABLED = false`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`); пасивний `GATE_RECEIVER_ENABLED = true` не активує блокування.
+- На `alpha/prerelease` усі enforcement/publisher прапорці залишаються вимкненими (`COMPATIBILITY_GATE_ENABLED = false`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`); пасивний `GATE_RECEIVER_ENABLED = true` не активує блокування.
 - Випущені `0.5.12–0.5.14` не застосовують отриману політику до свого UI, бо їхній локальний Gate вимкнений. Клієнти до `0.5.12` не розбирають Gate frame. Тому це не віддалене блокування старих інсталяцій.
 - Версія відправника надходить із `OKP^HERE^` і не є криптографічно підтвердженою. Ingress guard захищає від звичайних старих/невідомих клієнтів із чесним presence, але не від модифікованого клієнта, який навмисно підробляє версію.
 
@@ -102,7 +102,7 @@
 
 ## 7. Нові типи протоколу у 0.5.18 (додані в циклі розробки 0.5.18-alpha.1)
 
-Цей розділ фіксує типи протоколу, додані після `0.5.17` та включені до стабільного релізу `0.5.18`; він **не є доказом повної сумісності всіх комбінацій версій**. У поточному prerelease `alpha` (`0.5.19-alpha.1`) Production Gate/Protocol Enforcement залишається вимкненим, тоді як у стабільному `0.5.18` діє політика з розділу 6.
+Цей розділ фіксує типи протоколу, додані після `0.5.17` та включені до стабільного релізу `0.5.18`; він **не є доказом повної сумісності всіх комбінацій версій**. У поточному prerelease `alpha` Production Gate/Protocol Enforcement залишається вимкненим, тоді як у стабільному `0.5.18` діє політика з розділу 6.
 
 | Тип | Канал | Пріоритет | Призначення |
 |---|---|---:|---|
