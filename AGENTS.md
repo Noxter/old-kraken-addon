@@ -146,7 +146,7 @@ ChatLayoutSwitcher.lua WhatsNew.lua
 
 ### Ключі `DB.settings`
 
-`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `guildLevel60Alerts`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `festiveDecor`, `guildDiscord`, `compatibilityGates`, `_perfBootOnce`.
+`roster` (`status` = `all|online|offline`, `sort` = `name|level|class|rank|zone`, `ascending` bool, `class`, `search`), `uiScale`, `language`, `smartNotifications`, `showMinimapButton`, `showGameMenuButton`, `localizeItemLinks`, `minimapAngle`, `minimap` (таблиця `LibDBIcon-1.0`: `minimapPos`, `hide`), `minimapPositionSynced`, `chatLayoutSwitcher`, `alertPositions`, `groupFinderNotifications`, `guildEventNotifications`, `workshopOrderAlerts`, `guildLevel60Alerts`, `fadeHubWhileMoving`, `versionIndicator`, `versionChatNotifications`, `versionSessionNotified`, `whatsNewSeenVersion`, `festiveDecor`, `guildDiscord`, `compatibilityGates`, `_perfBootOnce`.
 
 Для визначення `realm` у всіх модулях використовується `Database:GetRealmScope()`: `Database:IsValidRealm("")` залишається `false`, але штатний порожній `GetRealmName() == ""` на WoW Forever `1.60.1` резолвиться в явний scope `"Forever"` (якщо `GetNormalizedRealmName()` і `GetCVar("realmName")` теж не дають валідного значення).
 

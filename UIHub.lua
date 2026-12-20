@@ -391,8 +391,38 @@ local function createWindow()
 
     frame:EnableMouseWheel(true)
     frame:SetScript('OnMouseWheel', function(_, delta) Hub:HandleScaleWheel(delta) end)
+    local MOVE_FADE_ALPHA = 0.55
+    local playerMoving = false
+    function Hub.RefreshMoveFade()
+        if not frame or type(frame.SetAlpha) ~= 'function' then return end
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        local enabled = type(settings) ~= 'table' or settings.fadeHubWhileMoving ~= false
+        local shown = type(frame.IsShown) == 'function' and frame:IsShown()
+        if shown and enabled and playerMoving then
+            frame:SetAlpha(MOVE_FADE_ALPHA)
+        else
+            frame:SetAlpha(1)
+        end
+    end
+    local moveFadeFrame = CreateFrame('Frame', nil, frame)
+    if moveFadeFrame and type(moveFadeFrame.RegisterEvent) == 'function' then
+        pcall(moveFadeFrame.RegisterEvent, moveFadeFrame, 'PLAYER_STARTED_MOVING')
+        pcall(moveFadeFrame.RegisterEvent, moveFadeFrame, 'PLAYER_STOPPED_MOVING')
+        moveFadeFrame:SetScript('OnEvent', function(_, ev)
+            if ev == 'PLAYER_STARTED_MOVING' then
+                playerMoving = true
+            elseif ev == 'PLAYER_STOPPED_MOVING' then
+                playerMoving = false
+            end
+            Hub.RefreshMoveFade()
+        end)
+    end
+    if type(frame.HookScript) == 'function' then
+        frame:HookScript('OnShow', function() Hub.RefreshMoveFade() end)
+    end
     table.insert(UISpecialFrames, 'OldKrakenHubFrame')
     frame:HookScript('OnHide', function()
+        if type(frame.SetAlpha) == 'function' then frame:SetAlpha(1) end
         for _, page in ipairs(Hub.pageOrder) do
             if page.frame then page.frame:Hide() end
         end
@@ -766,6 +796,7 @@ local function createSettings(parent)
     end
 
     local smartButton = toggle(T('Розумні сповіщення'), 18, -272, 256)
+    local fadeMovingButton = toggle(T('Прозорість у русі'), 286, -272, 256)
     local smartHint = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
     smartHint:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -312)
     smartHint:SetWidth(524)
@@ -858,6 +889,7 @@ local function createSettings(parent)
         setToggle(gameMenuButton, T('Кнопка в ігровому меню'), type(settings) ~= 'table' or settings.showGameMenuButton ~= false)
         setToggle(festiveButton, T('Святкове оформлення'), type(settings) ~= 'table' or settings.festiveDecor ~= false)
         setToggle(level60Button, T('Вітання з 60 рівнем'), type(settings) ~= 'table' or settings.guildLevel60Alerts ~= false)
+        setToggle(fadeMovingButton, T('Прозорість у русі'), type(settings) ~= 'table' or settings.fadeHubWhileMoving ~= false)
         previewButton:SetText(T('Тест банера: ') .. T(previewLabels[previewIndex]))
         local comm = OldKraken.Communication
         local newest, localVersion = comm and type(comm.GetNewestKnownVersion) == 'function' and comm:GetNewestKnownVersion()
@@ -906,6 +938,22 @@ local function createSettings(parent)
         settings.guildLevel60Alerts = settings.guildLevel60Alerts == false
         refreshAlertButtons()
     end)
+    fadeMovingButton:SetScript('OnClick', function()
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' then return end
+        settings.fadeHubWhileMoving = settings.fadeHubWhileMoving == false
+        if type(Hub.RefreshMoveFade) == 'function' then Hub.RefreshMoveFade() end
+        refreshAlertButtons()
+    end)
+    fadeMovingButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Прозорість у русі'))
+            GameTooltip:AddLine(T('Як на карті світу: вікно стає напівпрозорим під час руху персонажа й повертається до 100% після зупинки.'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    fadeMovingButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     minimapButton:SetScript('OnClick', function()
         local settings = OldKraken.DB and OldKraken.DB.settings
         if type(settings) ~= 'table' then return end

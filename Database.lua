@@ -33,6 +33,7 @@ local DEFAULTS = {
         language = 'ukUA',
         smartNotifications = true,
         guildLevel60Alerts = true,
+        fadeHubWhileMoving = true,
         showMinimapButton = true,
         showGameMenuButton = true,
         localizeItemLinks = true,
