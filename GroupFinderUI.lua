@@ -3739,11 +3739,11 @@ local function playAlertSound()
     end
 end
 
-local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isPreview)
+local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isPreview, suppressChatFallback)
     local isEvent = kind == 'event' or kind == 'event_signup'
     local isWorkshop = kind == 'workshop'
     if not shouldShowAlertBanner(kind, isPreview) then
-        if kind ~= 'group' and kind ~= 'request' then
+        if not suppressChatFallback and kind ~= 'group' and kind ~= 'request' then
             logAlert(title, subtitle, kind)
         end
         return
@@ -4006,15 +4006,24 @@ OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
     if not eventAlertsEnabled() or type(event) ~= 'table' then return end
     local minutes = math.max(1, tonumber(mins) or 15)
     local eventTitle = displayEventTitle(event)
-    local timeText = type(date) == 'function' and date('%H:%M', event.when) or ''
+    local timeText = (type(event.when) == 'number' and type(date) == 'function') and date('%H:%M', event.when) or ''
     local statusPrefix = status == 'reserve' and (T('Резерв') .. ' · ') or ''
-    local chatText = string.format(T('Подія через %d хв: %s (%s)'), minutes, eventTitle, timeText)
+    local chatText
+    if timeText ~= '' then
+        chatText = string.format(T('Подія через %d хв: %s (%s)'), minutes, eventTitle, timeText)
+    else
+        chatText = string.format(T('Через %d хв: %s'), minutes, eventTitle)
+    end
     if status == 'reserve' then chatText = chatText .. ' · ' .. T('Резерв') end
     if OldKraken and type(OldKraken.Print) == 'function' then
         OldKraken:Print(chatText)
     end
-    local subtitle = statusPrefix .. timeText .. (event.owner and (' · ' .. tostring(event.owner)) or '')
-    showAlert(string.format(T('Через %d хв: %s'), minutes, eventTitle), subtitle, 'event', key, event.activity)
+    local ownerText = (type(event.owner) == 'string' and event.owner ~= '') and event.owner or nil
+    local subtitle = statusPrefix .. timeText
+    if ownerText then
+        subtitle = subtitle ~= '' and (subtitle .. ' · ' .. ownerText) or ownerText
+    end
+    showAlert(string.format(T('Через %d хв: %s'), minutes, eventTitle), subtitle, 'event', key, event.activity, nil, nil, true)
 end)
 OldKraken:On('GUILD_EVENTS_ALERT_SETTING', function()
     Finder:SyncAlertVisibility('event')

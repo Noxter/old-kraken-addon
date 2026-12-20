@@ -1329,7 +1329,12 @@ local function runEventsTick()
     local serverNow = GetServerTime()
     local removed = false
     for key,e in pairs(events) do
-        if e.when < serverNow-172800 then events[key],directEvents[key],relayEvents[key],dirty[key],intents[key],newDirty[key],relayDirty[key],storage.relays[key]=nil,nil,nil,nil,nil,nil,nil,nil; removed=true end
+        if e.when < serverNow-172800 then
+            local remKey = tostring(key) .. ':' .. tostring(e.when)
+            remindedEvents[remKey] = nil
+            events[key],directEvents[key],relayEvents[key],dirty[key],intents[key],newDirty[key],relayDirty[key],storage.relays[key]=nil,nil,nil,nil,nil,nil,nil,nil
+            removed=true
+        end
     end
     if removed then save(); fire() end
     local now=GetTime()
