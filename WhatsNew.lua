@@ -8,25 +8,41 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Дошка пошуку груп',
-        desc = 'Публікуйте власні заявки та знаходьте гільдійні групи за активністю, роллю й категорією.',
-        icon = 'Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend',
-        tab = 'groups',
+        title = 'Огляд гільдії',
+        desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
+        icon = 'Interface\\Icons\\INV_Misc_Map_01',
+        tab = 'pulse',
         showOpenButton = true,
     },
     {
-        title = 'Рівень предметів (ilvl)',
-        desc = 'У заявках до статиків і на картках вільних агентів тепер видно рівень предметів гравця.',
-        icon = 'Interface\\Icons\\INV_Shoulder_22',
-        tab = 'freeAgents',
-        showOpenButton = true,
+        title = 'Статистика гільдії',
+        desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
+        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        showOpenButton = false,
     },
     {
-        title = 'Посилання на Discord гільдії',
-        desc = 'ГМ може додати запрошення у налаштуваннях, щоб учасники бачили кнопку переходу.',
-        icon = 'Interface\\AddOns\\OldKraken\\Media\\IconDiscord.tga',
-        tab = 'settings',
-        showOpenButton = true,
+        title = 'Нагадування про події',
+        desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
+        icon = 'Interface\\Icons\\Spell_Holy_BorrowedTime',
+        showOpenButton = false,
+    },
+    {
+        title = 'Вітання з 60 рівнем',
+        desc = 'Вітальне повідомлення в чаті з емблемою гільдії, коли учасник досягає 60-го рівня.',
+        icon = 'Interface\\AddOns\\OldKraken\\Media\\OldKrakenEmblem.tga',
+        showOpenButton = false,
+    },
+    {
+        title = 'Прозорість у русі',
+        desc = 'Вікно аддона стає напівпрозорим під час руху персонажа й повертається до 100% після зупинки.',
+        icon = 'Interface\\Icons\\Ability_Stealth',
+        showOpenButton = false,
+    },
+    {
+        title = 'Сезонне оформлення',
+        desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
+        icon = 'Interface\\AddOns\\OldKraken\\Media\\SantaHat.tga',
+        showOpenButton = false,
     },
 }
 
@@ -154,7 +170,7 @@ local function ensureFrame()
     local style = OldKraken.UIStyle
     if type(style) ~= 'table' or type(style.Window) ~= 'function' then return nil end
 
-    local cols, cardW, cardH, gap = 3, 270, 152, 14
+    local cols, cardW, cardH, gap = (#CARDS == 4) and 2 or 3, 270, 152, 14
     local startX, startY = 21, -102
     local rows = math.max(1, math.ceil(#CARDS / cols))
     local winW = startX * 2 + cols * cardW + (cols - 1) * gap

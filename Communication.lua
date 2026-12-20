@@ -1147,7 +1147,7 @@ function Communication:QueryGuildDiscord(force)
     return false
 end
 
-Communication:RegisterHandler('GCFG', function(sender, payload)
+Communication:RegisterHandler('GCFG', function(sender, _, payload)
     if not IsAuthorizedDiscordMember(sender) then return end
     local parsed = unpackGuildDiscordPayload(payload)
     if not parsed then return end

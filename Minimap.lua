@@ -90,8 +90,28 @@ local function updateGroupIndicator()
 end
 
 local function onMinimapClick(_, mouseButton)
-    local target = mouseButton == 'RightButton' and OldKraken.GroupFinder or OldKraken.GuildRoster
-    if target and type(target.Toggle) == 'function' then target:Toggle() end
+    if mouseButton == 'RightButton' then
+        local target = OldKraken.GroupFinder
+        if target and type(target.Toggle) == 'function' then target:Toggle() end
+        return
+    end
+    local hub = OldKraken.UIHub
+    if hub then
+        if hub.frame and type(hub.frame.IsShown) == 'function' and hub.frame:IsShown() then
+            hub.frame:Hide()
+            return
+        end
+        if type(hub.ShowPage) == 'function' then
+            hub:ShowPage('pulse')
+            return
+        end
+        if type(hub.Toggle) == 'function' then
+            hub:Toggle('pulse')
+            return
+        end
+    end
+    local roster = OldKraken.GuildRoster
+    if roster and type(roster.Toggle) == 'function' then roster:Toggle() end
 end
 
 local function populateTooltip(tooltip)
@@ -445,8 +465,46 @@ local function updateGameMenuVisibility()
     end
 end
 
+local function refreshFestiveHats()
+    local style = OldKraken.UIStyle
+    local holiday = style and type(style.GetActiveHoliday) == 'function' and style.GetActiveHoliday() or nil
+    local enabled = style and type(style.IsFestiveEnabled) == 'function' and style.IsFestiveEnabled()
+    local showHat = holiday == 'winter'
+    local targets = {
+        {frame = button, size = 16},
+        {frame = libDBIcon and type(libDBIcon.GetMinimapButton) == 'function' and libDBIcon:GetMinimapButton(LDB_NAME), size = 20},
+    }
+    for _, entry in ipairs(targets) do
+        local f = entry.frame
+        if f then
+            if showHat and not rawget(f, 'santaHat') and style and style.ApplySantaHat then
+                f.santaHat = style.ApplySantaHat(f, f.icon or f, entry.size, 6, 8)
+            end
+            local hat = rawget(f, 'santaHat')
+            if hat then
+                if showHat and style.GetHolidayAccessoryPath and type(hat.SetTexture) == 'function' then
+                    hat:SetTexture(style.GetHolidayAccessoryPath(holiday))
+                end
+                if showHat and type(hat.ClearAllPoints) == 'function' and type(hat.SetPoint) == 'function' then
+                    hat:ClearAllPoints()
+                    local anchor = f.icon or f
+                    if holiday == 'halloween' then
+                        hat:SetPoint('CENTER', anchor, 'CENTER', 1, 9)
+                    else
+                        hat:SetPoint('CENTER', anchor, 'CENTER', 6, 8)
+                    end
+                end
+                if type(hat.SetShown) == 'function' then
+                    hat:SetShown(showHat)
+                end
+            end
+        end
+    end
+end
+
 OldKraken:On('MINIMAP_BUTTON_SETTING', updateMinimapVisibility)
 OldKraken:On('GAME_MENU_BUTTON_SETTING', updateGameMenuVisibility)
+OldKraken:On('FESTIVE_DECOR_SETTING', refreshFestiveHats)
 OldKraken:On('GROUP_FINDER_CHANGED', updateGroupIndicator)
 OldKraken:On('GROUP_FINDER_OFFLINE_CHANGED', updateGroupIndicator)
 local indicatorEvents = CreateFrame('Frame')

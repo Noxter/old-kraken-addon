@@ -71,6 +71,22 @@ local rankFilter = 'all'
 local minLevelFilter = nil
 local maxLevelFilter = nil
 local inactivityFilter = 'all'
+local scanComplete = false
+local scanTotal = 0
+local statsScope = 'all'
+local statsDirty = true
+local statsDrilldown = nil
+local statsPanel
+
+local LEVEL_BUCKETS = {
+    { key = '60', label = '60', min = 60, max = 60 },
+    { key = '50-59', label = '50–59', min = 50, max = 59 },
+    { key = '40-49', label = '40–49', min = 40, max = 49 },
+    { key = '30-39', label = '30–39', min = 30, max = 39 },
+    { key = '20-29', label = '20–29', min = 20, max = 29 },
+    { key = '10-19', label = '10–19', min = 10, max = 19 },
+    { key = '1-9', label = '1–9', min = 1, max = 9 },
+}
 
 local function matchesInactivityFilter(duration, thresholdKey)
     if not thresholdKey or thresholdKey == 'all' then return true end
@@ -1104,6 +1120,8 @@ local massRankState = {
     fromRank = 'all',
     roleFilter = 'all',
     search = '',
+    sortKey = 'name',
+    sortAscending = true,
     waveCap = 99,
     selected = {},
     snapshot = nil,
@@ -1235,11 +1253,20 @@ local function readLiveRosterSnapshot()
     return { byName = byName, myRank = myRank, total = total }, nil
 end
 
+local function parseMassRankLevel(level)
+    local n = tonumber(level)
+    if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+    local floored = math.floor(n)
+    if floored <= 0 then return nil end
+    return floored
+end
+
 local function getMassRankVisibleMembers(altLookup)
     local result = {}
     local q = string.lower((massRankState.search or ''):gsub('^%s+', ''):gsub('%s+$', ''))
     local fromRank = massRankState.fromRank
     local roleFilter = massRankState.roleFilter
+    local sortByLevel = massRankState.sortKey == 'level'
     local needAltMeta = (q ~= '') or (roleFilter ~= 'all')
     if needAltMeta and not altLookup then
         altLookup = buildRosterLookup()
@@ -1291,6 +1318,7 @@ local function getMassRankVisibleMembers(altLookup)
                 groupMembers = groupMembers,
                 altMetaResolved = altResolved,
                 isPinned = isPinned or st == 'confirmed',
+                sortLevel = sortByLevel and parseMassRankLevel(member.level) or nil,
             }
         end
     end
@@ -1308,10 +1336,25 @@ local function getMassRankVisibleMembers(altLookup)
             end
         end
     end
-    table.sort(result, function(a, b)
-        if a.isPinned ~= b.isPinned then return a.isPinned == true end
-        return (a.member.name or '') < (b.member.name or '')
-    end)
+    if sortByLevel then
+        local asc = massRankState.sortAscending == true
+        table.sort(result, function(a, b)
+            local al, bl = a.sortLevel, b.sortLevel
+            if (al ~= nil) ~= (bl ~= nil) then
+                return al ~= nil
+            end
+            if al ~= nil and al ~= bl then
+                if asc then return al < bl end
+                return al > bl
+            end
+            return (a.member.name or '') < (b.member.name or '')
+        end)
+    else
+        table.sort(result, function(a, b)
+            if a.isPinned ~= b.isPinned then return a.isPinned == true end
+            return (a.member.name or '') < (b.member.name or '')
+        end)
+    end
     return result
 end
 
@@ -1534,6 +1577,31 @@ local function renderMassRankPanel(scrollOnly)
             end
         end
 
+        if massRankPanel.levelHeaderButton then
+            local btn = massRankPanel.levelHeaderButton
+            local active = massRankState.sortKey == 'level'
+            local c = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+            local mutedH = c.mutedText or {0.63, 0.67, 0.73}
+            local goldH = c.brandGold or {0.88, 0.69, 0.32}
+            if btn.label then
+                local col = active and goldH or mutedH
+                btn.label:SetTextColor(col[1], col[2], col[3])
+            end
+            if type(btn.sortArrow) == 'table' then
+                btn.sortArrow:Show()
+                local arrowCol = active and goldH or mutedH
+                local widths = active and (massRankState.sortAscending and {1, 3, 5} or {5, 3, 1}) or {1, 3, 1}
+                local offsets = {2, 0, -2}
+                for idx = 1, 3 do
+                    local bar = btn.sortArrow.bars[idx]
+                    bar:SetColorTexture(arrowCol[1], arrowCol[2], arrowCol[3], active and 1 or 0.7)
+                    bar:SetSize(widths[idx], 1)
+                    bar:ClearAllPoints()
+                    bar:SetPoint('CENTER', btn.sortArrow, 'CENTER', 0, offsets[idx])
+                end
+            end
+        end
+
         massRankPanel.visibleCache = getMassRankVisibleMembers(massRankPanel.altLookupCache)
         local myRankArg = myRank ~= nil and myRank or false
         local selectedCount = 0
@@ -1667,6 +1735,8 @@ local function renderMassRankPanel(scrollOnly)
                 row.nameText:SetTextColor(0.93, 0.94, 0.96)
             end
             row.nameText:SetText(m.name or '—')
+            local memberLevel = parseMassRankLevel(m.level)
+            row.levelText:SetText(memberLevel and tostring(memberLevel) or '—')
             row.curRankText:SetText(m.rank or (isValidRankIndex(m.rankIndex) and formatRankName(names, m.rankIndex) or '—'))
 
             if isValidRankIndex(myRank) and isValidRankIndex(m.rankIndex) and m.rankIndex <= myRank then
@@ -2134,10 +2204,42 @@ local function createMassRankPanel(hostFrame)
         fs:SetText(txt)
     end
     hdr(T("ІМ'Я · М/Т"), 42, 200)
-    hdr(T('ПОТОЧНИЙ'), 250, 110)
-    hdr(T("ПРЕВ'Ю"), 370, 170)
-    hdr(T('КРОКИ'), 550, 50)
-    hdr(T('СТАТУС'), 615, 260)
+    local levelHeaderBtn = CreateFrame('Button', nil, p)
+    levelHeaderBtn:SetSize(45, 18)
+    levelHeaderBtn:SetPoint('TOPLEFT', p, 'TOPLEFT', 241, -96)
+    local goldCol = OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.brandGold or {0.88, 0.69, 0.32}
+    local levelArrow = CreateFrame('Frame', nil, levelHeaderBtn)
+    levelArrow:SetSize(6, 6)
+    levelArrow:SetPoint('LEFT', levelHeaderBtn, 'LEFT', 0, 0)
+    levelArrow.bars = {}
+    for idx = 1, 3 do
+        local bar = levelArrow:CreateTexture(nil, 'OVERLAY')
+        bar:SetColorTexture(mutedCol[1], mutedCol[2], mutedCol[3], 0.7)
+        levelArrow.bars[idx] = bar
+    end
+    local levelHeaderText = levelHeaderBtn:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    levelHeaderText:SetPoint('LEFT', levelArrow, 'RIGHT', 3, 0)
+    levelHeaderText:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(levelHeaderText, 11, true) end
+    levelHeaderText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+    levelHeaderText:SetText(T('РІВ.'))
+    levelHeaderBtn.label = levelHeaderText
+    levelHeaderBtn.sortKey = 'level'
+    levelHeaderBtn.sortArrow = levelArrow
+    levelHeaderBtn:SetScript('OnClick', function()
+        if massRankState.sortKey == 'level' then
+            massRankState.sortAscending = not massRankState.sortAscending
+        else
+            massRankState.sortKey = 'level'
+            massRankState.sortAscending = true
+        end
+        renderMassRankPanel()
+    end)
+    p.levelHeaderButton = levelHeaderBtn
+    hdr(T('ПОТОЧНИЙ'), 294, 106)
+    hdr(T("ПРЕВ'Ю"), 408, 166)
+    hdr(T('КРОКИ'), 582, 52)
+    hdr(T('СТАТУС'), 636, 233)
 
     local div = p:CreateTexture(nil, 'ARTWORK')
     div:SetPoint('TOPLEFT', p, 'TOPLEFT', 1, -118)
@@ -2217,10 +2319,12 @@ local function createMassRankPanel(hostFrame)
             return fs
         end
         row.nameText = colFS(60, 182)
-        row.curRankText = colFS(249, 110)
-        row.previewText = colFS(369, 170)
-        row.stepsText = colFS(549, 50, 'CENTER')
-        row.statusText = colFS(614, 255)
+        row.levelText = colFS(250, 36)
+        row.levelText:SetTextColor(mutedCol[1], mutedCol[2], mutedCol[3])
+        row.curRankText = colFS(294, 106)
+        row.previewText = colFS(408, 166)
+        row.stepsText = colFS(582, 42, 'CENTER')
+        row.statusText = colFS(636, 233)
         row:Hide()
         p.rows[i] = row
     end
@@ -2692,19 +2796,608 @@ local function RankFilterLabel(value)
     return T("Ранг: усі")
 end
 
+local function calcStatsPercent(count, total)
+    if not total or total <= 0 or not count or count <= 0 then return 0 end
+    return math.floor((count * 100) / total + 0.5)
+end
+
+local function createStatsPanelFrame(parent, edgeKey)
+    if OldKraken.UIStyle and type(OldKraken.UIStyle.PanelFrame) == 'function' then
+        return OldKraken.UIStyle.PanelFrame(parent, edgeKey)
+    end
+    local f = CreateFrame('Frame', nil, parent)
+    return f
+end
+
+local function getReadOnlyRosterSource()
+    if #rosterData > 0 then return rosterData end
+    if IsInGuild and IsInGuild() and type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        local numTotal = GetNumGuildMembers()
+        local totalNum = tonumber(numTotal) or 0
+        if totalNum > 0 then
+            local temp = {}
+            for index = 1, totalNum do
+                local name, rankName, rankIndex, level, _, zone, _, _, isOnline, _, classFileName = GetGuildRosterInfo(index)
+                if name then
+                    local parsedRank = tonumber(rankIndex)
+                    if parsedRank ~= nil and not isValidRankIndex(parsedRank) then
+                        parsedRank = nil
+                    end
+                    temp[#temp + 1] = {
+                        name = name,
+                        rank = rankName or '',
+                        rankIndex = parsedRank,
+                        level = tonumber(level) or 0,
+                        classFile = classFileName,
+                        zone = zone or '',
+                        isOnline = isOnline == true,
+                    }
+                end
+            end
+            return temp
+        end
+    end
+    return rosterData
+end
+
+local function ComputeRosterStats(scope)
+    local activeScope = (scope == 'online') and 'online' or 'all'
+    local classCounts = {}
+    for _, token in ipairs(CLASS_ORDER) do
+        classCounts[token] = 0
+    end
+    local levelCounts = {}
+    for _, bucket in ipairs(LEVEL_BUCKETS) do
+        levelCounts[bucket.key] = 0
+    end
+    local knownRanks = CollectGuildRanks()
+    local rankCounts = {}
+    for _, r in ipairs(knownRanks) do
+        rankCounts[r.key] = 0
+    end
+
+    local totalInScope = 0
+    local source = getReadOnlyRosterSource()
+    for _, member in ipairs(source) do
+        if activeScope == 'all' or member.isOnline then
+            totalInScope = totalInScope + 1
+            local cf = member.classFile
+            if cf and classCounts[cf] ~= nil then
+                classCounts[cf] = classCounts[cf] + 1
+            end
+            local lvl = tonumber(member.level) or 0
+            for _, bucket in ipairs(LEVEL_BUCKETS) do
+                if lvl >= bucket.min and (bucket.key == '60' or lvl <= bucket.max) then
+                    levelCounts[bucket.key] = levelCounts[bucket.key] + 1
+                    break
+                end
+            end
+            local rk = member.rankIndex ~= nil and ('i:' .. tostring(member.rankIndex)) or (member.rank and ('n:' .. member.rank) or nil)
+            if rk and rankCounts[rk] ~= nil then
+                rankCounts[rk] = rankCounts[rk] + 1
+            end
+        end
+    end
+
+    local maxClass = 0
+    for _, token in ipairs(CLASS_ORDER) do
+        if classCounts[token] > maxClass then maxClass = classCounts[token] end
+    end
+    local classes = {}
+    for _, token in ipairs(CLASS_ORDER) do
+        local c = classCounts[token]
+        classes[#classes + 1] = {
+            token = token,
+            name = ClassLabel(token),
+            count = c,
+            percent = calcStatsPercent(c, totalInScope),
+            ratio = maxClass > 0 and (c / maxClass) or 0,
+        }
+    end
+
+    local maxLevel = 0
+    for _, bucket in ipairs(LEVEL_BUCKETS) do
+        if levelCounts[bucket.key] > maxLevel then maxLevel = levelCounts[bucket.key] end
+    end
+    local levels = {}
+    for _, bucket in ipairs(LEVEL_BUCKETS) do
+        local c = levelCounts[bucket.key]
+        levels[#levels + 1] = {
+            key = bucket.key,
+            label = bucket.label,
+            min = bucket.min,
+            max = bucket.max,
+            count = c,
+            percent = calcStatsPercent(c, totalInScope),
+            ratio = maxLevel > 0 and (c / maxLevel) or 0,
+        }
+    end
+
+    local maxRank = 0
+    for _, r in ipairs(knownRanks) do
+        local c = rankCounts[r.key] or 0
+        if c > maxRank then maxRank = c end
+    end
+    local ranks = {}
+    for _, r in ipairs(knownRanks) do
+        local c = rankCounts[r.key] or 0
+        ranks[#ranks + 1] = {
+            key = r.key,
+            index = r.index,
+            name = r.name,
+            count = c,
+            percent = calcStatsPercent(c, totalInScope),
+            ratio = maxRank > 0 and (c / maxRank) or 0,
+        }
+    end
+
+    return {
+        scope = activeScope,
+        total = totalInScope,
+        loaded = #rosterData,
+        scanTotal = scanTotal,
+        scanComplete = scanComplete,
+        classes = classes,
+        levels = levels,
+        ranks = ranks,
+    }
+end
+
+function Roster:GetScanStatus()
+    return {
+        complete = scanComplete,
+        loaded = #rosterData,
+        total = scanTotal,
+    }
+end
+
+function Roster:GetStatistics(scope)
+    return ComputeRosterStats(scope or statsScope)
+end
+
+function Roster:GetOnlineMembersCached(limit)
+    local maxItems = tonumber(limit) or 8
+    local source = getReadOnlyRosterSource()
+    local total = #source
+    local online = {}
+    for _, member in ipairs(source) do
+        if type(member) == 'table' and member.isOnline then
+            online[#online + 1] = {
+                name = member.displayName or member.fullName or member.name or '',
+                level = tonumber(member.level) or 0,
+                classFile = member.classFile,
+                zone = member.zone or '',
+                rank = member.rank or '',
+            }
+        end
+    end
+    table.sort(online, function(a, b)
+        if a.level ~= b.level then return a.level > b.level end
+        return tostring(a.name or '') < tostring(b.name or '')
+    end)
+    local out = {}
+    for i = 1, math.min(#online, maxItems) do
+        out[i] = online[i]
+    end
+    return #online, total, out
+end
+
+local function applyStatsDrilldown(drill)
+    statsDrilldown = drill
+    if rosterFrame and type(rosterFrame.showRosterTab) == 'function' then
+        rosterFrame.showRosterTab()
+    end
+    Roster:Render()
+end
+
+local function createStatBarRow(parent, width, height, withSwatch)
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local row = CreateFrame('Button', nil, parent)
+    row:SetSize(width, height)
+    if type(row.RegisterForClicks) == 'function' then row:RegisterForClicks('LeftButtonUp') end
+
+    local hoverBg = row:CreateTexture(nil, 'BACKGROUND')
+    hoverBg:SetAllPoints(row)
+    local hi = colors.hover or {1, 1, 1, 0.06}
+    hoverBg:SetColorTexture(hi[1], hi[2], hi[3], hi[4] or 0.06)
+    hoverBg:Hide()
+    row.hoverBg = hoverBg
+
+    local labelX = 8
+    if withSwatch then
+        local swatch = row:CreateTexture(nil, 'ARTWORK')
+        swatch:SetSize(8, 12)
+        swatch:SetPoint('TOPLEFT', row, 'TOPLEFT', 8, -5)
+        row.swatch = swatch
+        labelX = 22
+    end
+
+    local nameText = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    nameText:SetPoint('TOPLEFT', row, 'TOPLEFT', labelX, -4)
+    nameText:SetSize(width - labelX - 78, 15)
+    nameText:SetJustifyH('LEFT')
+    if nameText.SetWordWrap then nameText:SetWordWrap(false) end
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(nameText, 12, false) end
+    row.nameText = nameText
+
+    local countText = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    countText:SetPoint('TOPRIGHT', row, 'TOPRIGHT', -8, -4)
+    countText:SetSize(72, 15)
+    countText:SetJustifyH('RIGHT')
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(countText, 11, false) end
+    local muted = colors.mutedText or {0.63, 0.67, 0.73}
+    countText:SetTextColor(muted[1], muted[2], muted[3])
+    row.countText = countText
+
+    local track = row:CreateTexture(nil, 'ARTWORK')
+    track:SetPoint('BOTTOMLEFT', row, 'BOTTOMLEFT', 8, 5)
+    track:SetSize(width - 16, 4)
+    track:SetColorTexture(0.14, 0.17, 0.22, 0.9)
+    row.track = track
+
+    local fill = row:CreateTexture(nil, 'OVERLAY')
+    fill:SetPoint('TOPLEFT', track, 'TOPLEFT', 0, 0)
+    fill:SetHeight(4)
+    fill:SetWidth(1)
+    local accent = colors.brandGold or {0.88, 0.69, 0.32}
+    fill:SetColorTexture(accent[1], accent[2], accent[3], 0.92)
+    row.fill = fill
+    row.barMaxWidth = width - 16
+
+    row:SetScript('OnEnter', function(self) if self.hoverBg then self.hoverBg:Show() end end)
+    row:SetScript('OnLeave', function(self) if self.hoverBg then self.hoverBg:Hide() end end)
+    return row
+end
+
+local function createStatsCard(parent, titleText, x)
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local card = createStatsPanelFrame(parent, 'panelEdge')
+    card:SetSize(292, 501)
+    card:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, -60)
+
+    local title = card:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    title:SetPoint('TOPLEFT', card, 'TOPLEFT', 12, -10)
+    if OldKraken.UIStyle and OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(title, 13, true) end
+    local gold = colors.brandGold or {0.88, 0.69, 0.32}
+    title:SetTextColor(gold[1], gold[2], gold[3])
+    title:SetText(titleText)
+    card.title = title
+
+    local div = card:CreateTexture(nil, 'ARTWORK')
+    div:SetPoint('TOPLEFT', card, 'TOPLEFT', 1, -34)
+    div:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -1, -34)
+    div:SetHeight(1)
+    local divCol = colors.divider or {0.20, 0.23, 0.29, 0.85}
+    div:SetColorTexture(divCol[1], divCol[2], divCol[3], divCol[4] or 0.85)
+    card.divider = div
+    card.rows = {}
+    return card
+end
+
+local function renderStatsPanel()
+    if not statsPanel then return end
+    local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
+    local stats = ComputeRosterStats(statsScope)
+    statsDirty = false
+    statsPanel.lastStats = stats
+    statsPanel.lastScope = stats.scope
+
+    if statsPanel.scopeAllChip and type(statsPanel.scopeAllChip.SetActive) == 'function' then
+        statsPanel.scopeAllChip:SetActive(stats.scope == 'all')
+    end
+    if statsPanel.scopeOnlineChip and type(statsPanel.scopeOnlineChip.SetActive) == 'function' then
+        statsPanel.scopeOnlineChip:SetActive(stats.scope == 'online')
+    end
+
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local amber = {0.96, 0.72, 0.28}
+
+    if statsPanel.scanIndicator then
+        if stats.scanComplete then
+            statsPanel.scanIndicator:Hide()
+        else
+            statsPanel.scanIndicator:SetText(string.format(T('Скан: неповний (%d/%d)'), stats.loaded, stats.scanTotal))
+            statsPanel.scanIndicator:SetTextColor(amber[1], amber[2], amber[3])
+            statsPanel.scanIndicator:Show()
+        end
+    end
+
+    local showWarning = not stats.scanComplete
+    if statsPanel.warningBanner then
+        statsPanel.warningBanner:SetShown(showWarning)
+        if showWarning and statsPanel.warningText then
+            if stats.scanTotal == 0 or stats.loaded == 0 then
+                statsPanel.warningText:SetText(T('Ростер ще не завантажено (0 записів). Натисніть «Оновити» або зачекайте відповіді сервера.'))
+            else
+                statsPanel.warningText:SetText(string.format(T('Скан ростера неповний: завантажено %d з %d записів.'), stats.loaded, stats.scanTotal))
+            end
+        end
+    end
+
+    local cardsY = showWarning and -96 or -60
+    local cardsH = 561 + cardsY
+    for idx, card in ipairs({statsPanel.classCard, statsPanel.levelCard, statsPanel.rankCard}) do
+        if card then
+            card:ClearAllPoints()
+            card:SetPoint('TOPLEFT', statsPanel, 'TOPLEFT', (idx - 1) * 304, cardsY)
+            card:SetSize(292, cardsH)
+        end
+    end
+
+    local scopeText = stats.scope == 'online' and T('Тільки онлайн') or T('Увесь ростер')
+    local defaultBar = {0.36, 0.62, 0.94}
+
+    -- 1. Classes card
+    local classCard = statsPanel.classCard
+    if classCard then
+        for i, item in ipairs(stats.classes) do
+            local row = classCard.rows[i]
+            if row then
+                local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[item.token]
+                local r, g, b = cc and cc.r or defaultBar[1], cc and cc.g or defaultBar[2], cc and cc.b or defaultBar[3]
+                if row.swatch then row.swatch:SetColorTexture(r, g, b, 1) end
+                row.nameText:SetText(item.name)
+                row.nameText:SetTextColor(r, g, b)
+                row.countText:SetText(string.format('%d (%d%%)', item.count, item.percent))
+                if item.ratio > 0 then
+                    row.fill:SetWidth(math.max(2, math.floor(row.barMaxWidth * item.ratio + 0.5)))
+                    row.fill:SetColorTexture(r, g, b, 0.9)
+                    row.fill:Show()
+                else
+                    row.fill:Hide()
+                end
+                row.itemData = item
+                row:Show()
+            end
+        end
+    end
+
+    -- 2. Levels card
+    local levelCard = statsPanel.levelCard
+    if levelCard then
+        local textCol = colors.text or {0.93, 0.94, 0.96}
+        local lvlBar = colors.brandGold or {0.88, 0.69, 0.32}
+        for i, item in ipairs(stats.levels) do
+            local row = levelCard.rows[i]
+            if row then
+                row.nameText:SetText(item.label)
+                row.nameText:SetTextColor(textCol[1], textCol[2], textCol[3])
+                row.countText:SetText(string.format('%d (%d%%)', item.count, item.percent))
+                if item.ratio > 0 then
+                    row.fill:SetWidth(math.max(2, math.floor(row.barMaxWidth * item.ratio + 0.5)))
+                    row.fill:SetColorTexture(lvlBar[1], lvlBar[2], lvlBar[3], 0.9)
+                    row.fill:Show()
+                else
+                    row.fill:Hide()
+                end
+                row.itemData = item
+                row:Show()
+            end
+        end
+    end
+
+    -- 3. Guild ranks card (scrollable)
+    local rankCard = statsPanel.rankCard
+    if rankCard then
+        local ranks = stats.ranks
+        if rankCard.emptyText then
+            rankCard.emptyText:SetShown(#ranks == 0)
+        end
+        local rowH = 34
+        if rankCard.content then
+            rankCard.content:SetHeight(math.max(1, #ranks * rowH))
+        end
+        local textCol = colors.text or {0.93, 0.94, 0.96}
+        for i, item in ipairs(ranks) do
+            local row = rankCard.rows[i]
+            if not row then
+                row = createStatBarRow(rankCard.content, 266, rowH, false)
+                row:SetPoint('TOPLEFT', rankCard.content, 'TOPLEFT', 4, -((i - 1) * rowH))
+                row:SetScript('OnClick', function(self)
+                    local d = self.itemData
+                    if not d then return end
+                    applyStatsDrilldown({
+                        kind = 'rank',
+                        rank = d.key,
+                        status = statsScope,
+                        label = string.format('%s · %s', d.name, statsScope == 'online' and T('Тільки онлайн') or T('Увесь ростер')),
+                    })
+                end)
+                rankCard.rows[i] = row
+            end
+            row.nameText:SetText(item.name)
+            row.nameText:SetTextColor(textCol[1], textCol[2], textCol[3])
+            row.countText:SetText(string.format('%d (%d%%)', item.count, item.percent))
+            if item.ratio > 0 then
+                row.fill:SetWidth(math.max(2, math.floor(row.barMaxWidth * item.ratio + 0.5)))
+                row.fill:SetColorTexture(defaultBar[1], defaultBar[2], defaultBar[3], 0.9)
+                row.fill:Show()
+            else
+                row.fill:Hide()
+            end
+            row.itemData = item
+            row:Show()
+        end
+        for i = #ranks + 1, #rankCard.rows do
+            rankCard.rows[i].itemData = nil
+            rankCard.rows[i]:Hide()
+        end
+        if rankCard.scroll and rankCard.scroll.UpdateScrollChildRect then
+            rankCard.scroll:UpdateScrollChildRect()
+        end
+    end
+
+    if t0 and OldKraken.PerfRecord then
+        OldKraken:PerfRecord('roster.stats', debugprofilestop() - t0, #rosterData)
+    end
+end
+
+local function createStatsPanel(hostFrame)
+    if statsPanel then return statsPanel end
+    local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors or {}
+    local muted = colors.mutedText or {0.63, 0.67, 0.73}
+    local p = CreateFrame('Frame', 'OldKrakenRosterStatsEmbedded', hostFrame)
+    p:SetPoint('TOPLEFT', hostFrame, 'TOPLEFT', 0, -46)
+    p:SetSize(900, 561)
+    if p.SetFrameLevel and hostFrame.GetFrameLevel then
+        p:SetFrameLevel((hostFrame:GetFrameLevel() or 1) + 10)
+    end
+    p:EnableMouse(true)
+    if p.CreateTexture then
+        local bg = p:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(p)
+        local c = colors.window
+        if bg.SetColorTexture then
+            bg:SetColorTexture(c and c[1] or 0.025, c and c[2] or 0.035, c and c[3] or 0.055, 1)
+        end
+    end
+
+    OldKraken.UIStyle.Panel(p, 0, 0, 900, 52)
+
+    if OldKraken.UIStyle.Chip then
+        local scopeAllChip = OldKraken.UIStyle.Chip(p, T('Увесь ростер'), {rounded = true, width = 122, height = 26, center = true})
+        scopeAllChip:SetPoint('TOPLEFT', p, 'TOPLEFT', 12, -13)
+        scopeAllChip:SetActive(statsScope == 'all')
+        scopeAllChip:SetScript('OnClick', function()
+            if statsScope ~= 'all' then
+                statsScope = 'all'
+                renderStatsPanel()
+            end
+        end)
+        p.scopeAllChip = scopeAllChip
+
+        local scopeOnlineChip = OldKraken.UIStyle.Chip(p, T('Тільки онлайн'), {rounded = true, width = 122, height = 26, center = true})
+        scopeOnlineChip:SetPoint('TOPLEFT', scopeAllChip, 'TOPRIGHT', 8, 0)
+        scopeOnlineChip:SetActive(statsScope == 'online')
+        scopeOnlineChip:SetScript('OnClick', function()
+            if statsScope ~= 'online' then
+                statsScope = 'online'
+                renderStatsPanel()
+            end
+        end)
+        p.scopeOnlineChip = scopeOnlineChip
+    end
+
+    local scanIndicator = p:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    scanIndicator:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -14, -10)
+    scanIndicator:SetJustifyH('RIGHT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(scanIndicator, 12, true) end
+    p.scanIndicator = scanIndicator
+
+    local warningBanner = createStatsPanelFrame(p, 'buttonEdge')
+    warningBanner:SetPoint('TOPLEFT', p, 'TOPLEFT', 0, -58)
+    warningBanner:SetSize(900, 32)
+    if warningBanner.fill then
+        warningBanner.fill:SetColorTexture(0.20, 0.14, 0.04, 0.92)
+    end
+    local warningText = warningBanner:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    warningText:SetPoint('LEFT', warningBanner, 'LEFT', 12, 0)
+    warningText:SetPoint('RIGHT', warningBanner, 'RIGHT', -116, 0)
+    warningText:SetJustifyH('LEFT')
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(warningText, 12, false) end
+    warningText:SetTextColor(0.98, 0.80, 0.36)
+    p.warningText = warningText
+
+    local refreshButton = CreateFrame('Button', 'OldKrakenRosterStatsRefreshButton', warningBanner, 'UIPanelButtonTemplate')
+    OldKraken.UIStyle.Button(refreshButton, nil, {rounded = true})
+    refreshButton:SetSize(96, 22)
+    refreshButton:SetPoint('RIGHT', warningBanner, 'RIGHT', -10, 0)
+    refreshButton:SetText(T('Оновити'))
+    refreshButton:SetScript('OnClick', function()
+        Roster:RequestUpdate()
+    end)
+    p.refreshButton = refreshButton
+    warningBanner:Hide()
+    p.warningBanner = warningBanner
+
+    local classCard = createStatsCard(p, T('Класи'), 0)
+    for i = 1, #CLASS_ORDER do
+        local row = createStatBarRow(classCard, 276, 36, true)
+        row:SetPoint('TOPLEFT', classCard, 'TOPLEFT', 8, -(40 + (i - 1) * 38))
+        row:SetScript('OnClick', function(self)
+            local d = self.itemData
+            if not d then return end
+            applyStatsDrilldown({
+                kind = 'class',
+                class = d.token,
+                status = statsScope,
+                label = string.format('%s · %s', d.name, statsScope == 'online' and T('Тільки онлайн') or T('Увесь ростер')),
+            })
+        end)
+        classCard.rows[i] = row
+    end
+    p.classCard = classCard
+
+    local levelCard = createStatsCard(p, T('Рівні'), 304)
+    for i = 1, #LEVEL_BUCKETS do
+        local row = createStatBarRow(levelCard, 276, 36, false)
+        row:SetPoint('TOPLEFT', levelCard, 'TOPLEFT', 8, -(40 + (i - 1) * 38))
+        row:SetScript('OnClick', function(self)
+            local d = self.itemData
+            if not d then return end
+            applyStatsDrilldown({
+                kind = 'level',
+                minLevel = d.min,
+                maxLevel = d.max,
+                status = statsScope,
+                label = string.format('%s %s · %s', T('Рівень'), d.label, statsScope == 'online' and T('Тільки онлайн') or T('Увесь ростер')),
+            })
+        end)
+        levelCard.rows[i] = row
+    end
+    p.levelCard = levelCard
+
+    local rankCard = createStatsCard(p, T('Ранги гільдії'), 608)
+    local rankScroll = CreateFrame('ScrollFrame', 'OldKrakenRosterStatsRanksScroll', rankCard, 'UIPanelScrollFrameTemplate')
+    rankScroll:SetPoint('TOPLEFT', rankCard, 'TOPLEFT', 4, -38)
+    rankScroll:SetPoint('BOTTOMRIGHT', rankCard, 'BOTTOMRIGHT', -6, 6)
+    rankScroll:EnableMouseWheel(true)
+    if rankScroll.SetClipsChildren then pcall(rankScroll.SetClipsChildren, rankScroll, true) end
+    if OldKraken.UIStyle.ScrollBar then OldKraken.UIStyle.ScrollBar(rankScroll, {inside = true, autoHide = true}) end
+    local rankContent = CreateFrame('Frame', nil, rankScroll)
+    rankContent:SetSize(268, 1)
+    rankScroll:SetScrollChild(rankContent)
+    rankScroll:SetScript('OnMouseWheel', function(self, delta)
+        local cur = self:GetVerticalScroll()
+        local maxV = math.max(0, rankContent:GetHeight() - self:GetHeight())
+        self:SetVerticalScroll(math.max(0, math.min(maxV, cur - delta * 68)))
+    end)
+    rankCard.scroll = rankScroll
+    rankCard.content = rankContent
+
+    local rankEmpty = rankCard:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+    rankEmpty:SetPoint('CENTER', rankScroll, 'CENTER', 0, 0)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(rankEmpty, 12, false) end
+    rankEmpty:SetTextColor(muted[1], muted[2], muted[3])
+    rankEmpty:SetText(T('Немає даних'))
+    rankEmpty:Hide()
+    rankCard.emptyText = rankEmpty
+    p.rankCard = rankCard
+
+    p:Hide()
+    statsPanel = p
+    return p
+end
+
 local function UpdateFilterButtonLabels()
     if not rosterFrame then
         return
     end
 
-    UIDropDownMenu_SetText(rosterFrame.statusDropdown, T("Статус: ") .. (STATUS_LABELS[settings.status] or T("усі")))
+    local effectiveStatus = (statsDrilldown and statsDrilldown.status) or settings.status
+    local effectiveClass = statsDrilldown and (statsDrilldown.class or 'ALL') or settings.class
+    local effectiveRank = statsDrilldown and (statsDrilldown.rank or 'all') or rankFilter
+    local effectiveMinLvl = statsDrilldown and statsDrilldown.minLevel or minLevelFilter
+    local effectiveMaxLvl = statsDrilldown and statsDrilldown.maxLevel or maxLevelFilter
+
+    UIDropDownMenu_SetText(rosterFrame.statusDropdown, T("Статус: ") .. (STATUS_LABELS[effectiveStatus] or T("усі")))
     UIDropDownMenu_SetText(
         rosterFrame.classDropdown,
-        settings.class == "ALL" and T("Клас: усі") or (T("Клас: ") .. ClassLabel(settings.class))
+        effectiveClass == "ALL" and T("Клас: усі") or (T("Клас: ") .. ClassLabel(effectiveClass))
     )
     UIDropDownMenu_SetText(rosterFrame.addonFilter, AddonFilterLabel(addonFilter))
     if rosterFrame.rankDropdown then
-        UIDropDownMenu_SetText(rosterFrame.rankDropdown, RankFilterLabel(rankFilter))
+        UIDropDownMenu_SetText(rosterFrame.rankDropdown, RankFilterLabel(effectiveRank))
     end
     if rosterFrame.inactivityDropdown then
         UIDropDownMenu_SetText(rosterFrame.inactivityDropdown, InactivityFilterLabel(inactivityFilter))
@@ -2716,7 +3409,7 @@ local function UpdateFilterButtonLabels()
     local gold = colors.brandGold or {0.88, 0.69, 0.32}
     local normalText = colors.text or {0.93, 0.94, 0.96}
     local mutedText = colors.mutedText or {0.63, 0.67, 0.73}
-    local extActive = (rankFilter ~= 'all') or (minLevelFilter ~= nil) or (maxLevelFilter ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
+    local extActive = (effectiveRank ~= 'all') or (effectiveMinLvl ~= nil) or (effectiveMaxLvl ~= nil) or (inactivityFilter ~= 'all') or (settings and settings.sort == 'lastOnline')
     if rosterFrame.filtersButton then
         local lbl = type(rosterFrame.filtersButton.GetFontString) == 'function' and rosterFrame.filtersButton:GetFontString()
         if lbl and type(lbl.SetTextColor) == 'function' then
@@ -2726,7 +3419,8 @@ local function UpdateFilterButtonLabels()
     end
     if rosterFrame.resetButton then
         local anyFilter = extActive
-            or (settings and ((settings.search or '') ~= '' or settings.status ~= 'all' or settings.class ~= 'ALL'))
+            or (statsDrilldown ~= nil)
+            or (settings and ((settings.search or '') ~= '' or effectiveStatus ~= 'all' or effectiveClass ~= 'ALL'))
             or addonFilter ~= 'all'
         local lbl = type(rosterFrame.resetButton.GetFontString) == 'function' and rosterFrame.resetButton:GetFontString()
         if lbl and type(lbl.SetTextColor) == 'function' then
@@ -2752,27 +3446,32 @@ local function MatchesFilters(member)
         end
     end
 
-    if settings.status == "online" and not member.isOnline then
+    local effectiveStatus = (statsDrilldown and statsDrilldown.status) or settings.status
+    if effectiveStatus == "online" and not member.isOnline then
         return false
-    elseif settings.status == "offline" and member.isOnline then
-        return false
-    end
-
-    if settings.class ~= "ALL" and member.classFile ~= settings.class then
+    elseif effectiveStatus == "offline" and member.isOnline then
         return false
     end
 
-    if rankFilter ~= 'all' then
+    local effectiveClass = statsDrilldown and (statsDrilldown.class or "ALL") or settings.class
+    if effectiveClass ~= "ALL" and member.classFile ~= effectiveClass then
+        return false
+    end
+
+    local effectiveRank = statsDrilldown and statsDrilldown.rank or (rankFilter ~= 'all' and rankFilter or nil)
+    if effectiveRank then
         local memberRankKey = member.rankIndex ~= nil and ('i:' .. tostring(member.rankIndex)) or (member.rank and ('n:' .. member.rank) or nil)
-        if memberRankKey ~= rankFilter then
+        if memberRankKey ~= effectiveRank then
             return false
         end
     end
 
-    if minLevelFilter and (tonumber(member.level) or 0) < minLevelFilter then
+    local effectiveMinLvl = statsDrilldown and statsDrilldown.minLevel or minLevelFilter
+    local effectiveMaxLvl = statsDrilldown and statsDrilldown.maxLevel or maxLevelFilter
+    if effectiveMinLvl and (tonumber(member.level) or 0) < effectiveMinLvl then
         return false
     end
-    if maxLevelFilter and (tonumber(member.level) or 0) > maxLevelFilter then
+    if effectiveMaxLvl and (tonumber(member.level) or 0) > effectiveMaxLvl then
         return false
     end
 
@@ -2885,6 +3584,7 @@ local function CreateColumnHeader(parent, label, key, x, width)
         arrow:Hide()
         button.sortArrow = arrow
         button:SetScript("OnClick", function()
+            statsDrilldown = nil
             if settings.sort == key then
                 settings.ascending = not settings.ascending
             else
@@ -2989,57 +3689,95 @@ local function CreateRosterWindow(parent)
     frame.totalChip:ClearAllPoints()
     frame.totalChip:SetPoint("TOPRIGHT", frame.onlineChip, "TOPLEFT", -8, 0)
 
-    if OldKraken.UIStyle and OldKraken.UIStyle.Chip and OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function" then
-        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 116, height = 26, center = true})
+    if OldKraken.UIStyle and OldKraken.UIStyle.Chip then
+        local rosterSubTab = OldKraken.UIStyle.Chip(frame, T("Склад гільдії"), {rounded = true, width = 100, height = 26, center = true})
         rosterSubTab:SetPoint("TOPLEFT", frame, "TOPLEFT", 160, 0)
         rosterSubTab:SetActive(true)
 
-        local historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 116, height = 26, center = true})
-        historySubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
-        historySubTab:SetActive(false)
+        local statsSubTab = OldKraken.UIStyle.Chip(frame, T("Статистика"), {rounded = true, width = 90, height = 26, center = true})
+        statsSubTab:SetPoint("TOPLEFT", rosterSubTab, "TOPRIGHT", 8, 0)
+        statsSubTab:SetActive(false)
+
+        local hasHistory = OldKraken.GuildRosterHistory and type(OldKraken.GuildRosterHistory.CreateEmbedded) == "function"
+        local historySubTab
+        if hasHistory then
+            historySubTab = OldKraken.UIStyle.Chip(frame, T("Журнал змін"), {rounded = true, width = 98, height = 26, center = true})
+            historySubTab:SetPoint("TOPLEFT", statsSubTab, "TOPRIGHT", 8, 0)
+            historySubTab:SetActive(false)
+        end
 
         local function showRosterTab()
             if CloseMemberProfile then CloseMemberProfile() end
             if frame.historyPanel then frame.historyPanel:Hide() end
+            if frame.statsPanel then frame.statsPanel:Hide() end
             if frame.massRankPanel then frame.massRankPanel:Hide() end
             rosterSubTab:SetActive(true)
-            historySubTab:SetActive(false)
+            if historySubTab then historySubTab:SetActive(false) end
+            statsSubTab:SetActive(false)
             if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
-        local function showHistoryTab()
+        local function showHistoryTab(skipRequest)
             if CloseMemberProfile then CloseMemberProfile() end
             if frame.filtersPopover then frame.filtersPopover:Hide() end
+            if frame.statsPanel then frame.statsPanel:Hide() end
             if frame.massRankPanel then frame.massRankPanel:Hide() end
             if frame.historyPanel then
                 frame.historyPanel:Show()
-                OldKraken.GuildRosterHistory:RequestLog()
+                if skipRequest ~= true then
+                    OldKraken.GuildRosterHistory:RequestLog()
+                end
                 OldKraken.GuildRosterHistory:RenderUI()
             end
             rosterSubTab:SetActive(false)
-            historySubTab:SetActive(true)
+            if historySubTab then historySubTab:SetActive(true) end
+            statsSubTab:SetActive(false)
             if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
         end
-        frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, showHistoryTab)
-        rosterSubTab:SetScript("OnClick", showRosterTab)
-        historySubTab:SetScript("OnClick", showHistoryTab)
-        frame.rosterSubTab = rosterSubTab
-        frame.historySubTab = historySubTab
+        local function showStatsTab()
+            if CloseMemberProfile then CloseMemberProfile() end
+            if frame.filtersPopover then frame.filtersPopover:Hide() end
+            if frame.historyPanel then frame.historyPanel:Hide() end
+            if frame.massRankPanel then frame.massRankPanel:Hide() end
+            if not frame.statsPanel then
+                frame.statsPanel = createStatsPanel(frame)
+            end
+            frame.statsPanel:Show()
+            if statsDirty or frame.statsPanel.lastScope ~= statsScope or not frame.statsPanel.lastStats then
+                renderStatsPanel()
+            end
+            rosterSubTab:SetActive(false)
+            if historySubTab then historySubTab:SetActive(false) end
+            statsSubTab:SetActive(true)
+            if frame.massRankSubTab then frame.massRankSubTab:SetActive(false) end
+        end
 
-        local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 116, height = 26, center = true})
+        if hasHistory then
+            frame.historyPanel = OldKraken.GuildRosterHistory:CreateEmbedded(frame, function() showHistoryTab(false) end)
+            historySubTab:SetScript("OnClick", function() showHistoryTab(false) end)
+            frame.historySubTab = historySubTab
+        end
+        rosterSubTab:SetScript("OnClick", showRosterTab)
+        statsSubTab:SetScript("OnClick", showStatsTab)
+        frame.rosterSubTab = rosterSubTab
+        frame.statsSubTab = statsSubTab
+
+        local massRankSubTab = OldKraken.UIStyle.Chip(frame, T("Масові ранги"), {rounded = true, width = 100, height = 26, center = true})
         if type(massRankSubTab) == 'table' then
-            massRankSubTab:SetPoint("TOPLEFT", historySubTab, "TOPRIGHT", 8, 0)
+            massRankSubTab:SetPoint("TOPLEFT", historySubTab or statsSubTab, "TOPRIGHT", 8, 0)
             if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(false) end
             local function showMassRankTab()
                 if CloseMemberProfile then CloseMemberProfile() end
                 if frame.filtersPopover then frame.filtersPopover:Hide() end
                 if frame.historyPanel then frame.historyPanel:Hide() end
+                if frame.statsPanel then frame.statsPanel:Hide() end
                 if not frame.massRankPanel then
                     frame.massRankPanel = createMassRankPanel(frame)
                 end
                 frame.massRankPanel:Show()
                 renderMassRankPanel()
                 rosterSubTab:SetActive(false)
-                historySubTab:SetActive(false)
+                if historySubTab then historySubTab:SetActive(false) end
+                statsSubTab:SetActive(false)
                 if type(massRankSubTab.SetActive) == 'function' then massRankSubTab:SetActive(true) end
             end
             massRankSubTab:SetScript("OnClick", showMassRankTab)
@@ -3049,6 +3787,8 @@ local function CreateRosterWindow(parent)
             frame.massRankSubTab = massRankSubTab
         end
         frame.showRosterTab = showRosterTab
+        frame.showStatsTab = showStatsTab
+        frame.showHistoryTab = showHistoryTab
     end
 
     local searchBox = CreateFrame("EditBox", "OldKrakenRosterSearchBox", frame, "InputBoxTemplate")
@@ -3124,7 +3864,7 @@ local function CreateRosterWindow(parent)
             local info = UIDropDownMenu_CreateInfo()
             info.text, info.value = T("Статус: ") .. STATUS_LABELS[status], status
             info.checked = settings.status == status
-            info.func = function() settings.status = status; Roster:Render() end
+            info.func = function() statsDrilldown = nil; settings.status = status; Roster:Render() end
             UIDropDownMenu_AddButton(info, level)
         end
     end)
@@ -3141,6 +3881,7 @@ local function CreateRosterWindow(parent)
         info.value = "ALL"
         info.checked = settings.class == "ALL"
         info.func = function()
+            statsDrilldown = nil
             settings.class = "ALL"
             Roster:Render()
         end
@@ -3153,6 +3894,7 @@ local function CreateRosterWindow(parent)
             classInfo.value = token
             classInfo.checked = settings.class == token
             classInfo.func = function()
+                statsDrilldown = nil
                 settings.class = token
                 Roster:Render()
             end
@@ -3171,7 +3913,7 @@ local function CreateRosterWindow(parent)
             local value, label = entry[1], entry[2]
             local info = UIDropDownMenu_CreateInfo()
             info.text = label; info.value = value; info.checked = addonFilter == value
-            info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, label); Roster:Render() end
+            info.func = function() statsDrilldown = nil; addonFilter = value; UIDropDownMenu_SetText(filter, label); Roster:Render() end
             UIDropDownMenu_AddButton(info, level)
         end
         if IsAlphaVersionFilterEnabled() then
@@ -3181,7 +3923,7 @@ local function CreateRosterWindow(parent)
                 info.text = string.format('%s (%d)', entry.version, entry.count)
                 info.value = value
                 info.checked = addonFilter == value
-                info.func = function() addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
+                info.func = function() statsDrilldown = nil; addonFilter = value; UIDropDownMenu_SetText(filter, AddonFilterLabel(value)); Roster:Render() end
                 UIDropDownMenu_AddButton(info, level)
             end
         end
@@ -3326,6 +4068,7 @@ local function CreateRosterWindow(parent)
         allInfo.value = "all"
         allInfo.checked = rankFilter == "all"
         allInfo.func = function()
+            statsDrilldown = nil
             rankFilter = "all"
             Roster:Render()
         end
@@ -3338,6 +4081,7 @@ local function CreateRosterWindow(parent)
             info.value = rk.key
             info.checked = rankFilter == rk.key
             info.func = function()
+                statsDrilldown = nil
                 rankFilter = rk.key
                 Roster:Render()
             end
@@ -3385,6 +4129,7 @@ local function CreateRosterWindow(parent)
     minLevelBox:SetScript("OnEditFocusGained", function() minHint:Hide() end)
     minLevelBox:SetScript("OnEditFocusLost", function() syncLevelHints() end)
     minLevelBox:SetScript("OnTextChanged", function(self)
+        if not drawing then statsDrilldown = nil end
         minLevelFilter = parseLevelBound(self)
         syncLevelHints()
         if not drawing then Roster:Render() end
@@ -3418,6 +4163,7 @@ local function CreateRosterWindow(parent)
     maxLevelBox:SetScript("OnEditFocusGained", function() maxHint:Hide() end)
     maxLevelBox:SetScript("OnEditFocusLost", function() syncLevelHints() end)
     maxLevelBox:SetScript("OnTextChanged", function(self)
+        if not drawing then statsDrilldown = nil end
         maxLevelFilter = parseLevelBound(self)
         syncLevelHints()
         if not drawing then Roster:Render() end
@@ -3456,6 +4202,7 @@ local function CreateRosterWindow(parent)
             info.value = value
             info.checked = inactivityFilter == value
             info.func = function()
+                statsDrilldown = nil
                 inactivityFilter = value
                 Roster:Render()
             end
@@ -3479,6 +4226,7 @@ local function CreateRosterWindow(parent)
     UIDropDownMenu_Initialize(sortDropdown, function(_, level)
         local sortModes = {
             { "column", T("За колонкою"), function()
+                statsDrilldown = nil
                 if settings.sort == "lastOnline" then
                     settings.sort = "level"
                     settings.ascending = true
@@ -3486,11 +4234,13 @@ local function CreateRosterWindow(parent)
                 Roster:Render()
             end, settings.sort ~= "lastOnline" },
             { "lastOnlineDesc", T("Останній вхід (найдавніші)"), function()
+                statsDrilldown = nil
                 settings.sort = "lastOnline"
                 settings.ascending = false
                 Roster:Render()
             end, settings.sort == "lastOnline" and not settings.ascending },
             { "lastOnlineAsc", T("Останній вхід (найновіші)"), function()
+                statsDrilldown = nil
                 settings.sort = "lastOnline"
                 settings.ascending = true
                 Roster:Render()
@@ -3587,6 +4337,17 @@ local function CreateRosterWindow(parent)
     end)
     frame.exportButton = exportButton
 
+    local backToStatsButton = CreateFrame("Button", "OldKrakenRosterBackToStatsButton", frame, "UIPanelButtonTemplate")
+    OldKraken.UIStyle.Button(backToStatsButton, nil, {rounded = true})
+    backToStatsButton:SetSize(136, 26)
+    backToStatsButton:SetPoint("RIGHT", exportButton, "LEFT", -8, 0)
+    backToStatsButton:SetText(T("← До Статистики"))
+    backToStatsButton:SetScript("OnClick", function()
+        if frame.showStatsTab then frame.showStatsTab() end
+    end)
+    backToStatsButton:Hide()
+    frame.backToStatsButton = backToStatsButton
+
     local resetButton = CreateFrame("Button", "OldKrakenRosterResetButton", frame, "UIPanelButtonTemplate")
     OldKraken.UIStyle.Button(resetButton, nil, {rounded = true})
     resetButton:SetSize(74, 32)
@@ -3596,6 +4357,7 @@ local function CreateRosterWindow(parent)
     local resetLabel = resetButton:GetFontString()
     if resetLabel and muted then resetLabel:SetTextColor(muted[1], muted[2], muted[3]) end
     resetButton:SetScript("OnClick", function()
+        statsDrilldown = nil
         settings.search = ""
         settings.status = "all"
         settings.class = "ALL"
@@ -3618,7 +4380,9 @@ local function CreateRosterWindow(parent)
 
     local summary = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     summary:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -582)
+    summary:SetPoint("RIGHT", exportButton, "LEFT", -8, 0)
     summary:SetJustifyH("LEFT")
+    if summary.SetWordWrap then summary:SetWordWrap(false) end
     if OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.mutedText then
         local m = OldKraken.UIStyle.Colors.mutedText
         summary:SetTextColor(m[1], m[2], m[3])
@@ -4486,13 +5250,16 @@ end
 
 local function ActiveFilterDescription()
     local parts = {}
+    if statsDrilldown and statsDrilldown.label then
+        parts[#parts + 1] = T("Статистика: ") .. statsDrilldown.label
+    end
     if (settings.search or "") ~= "" then
         parts[#parts + 1] = T("пошук: ") .. settings.search
     end
-    if settings.status and settings.status ~= "all" then
+    if not statsDrilldown and settings.status and settings.status ~= "all" then
         parts[#parts + 1] = STATUS_LABELS[settings.status] or settings.status
     end
-    if settings.class and settings.class ~= "ALL" then
+    if not statsDrilldown and settings.class and settings.class ~= "ALL" then
         parts[#parts + 1] = ClassLabel(settings.class)
     end
     if addonFilter == "yes" then
@@ -4527,6 +5294,20 @@ local function UpdateSummary()
         rosterFrame.shownChip:SetLabel(string.format(T("Показано %d"), #filteredData))
     end
 
+    local hasDrilldown = statsDrilldown ~= nil
+    if rosterFrame.backToStatsButton then
+        rosterFrame.backToStatsButton:SetShown(hasDrilldown)
+    end
+    if rosterFrame.summaryText then
+        rosterFrame.summaryText:ClearAllPoints()
+        rosterFrame.summaryText:SetPoint("TOPLEFT", rosterFrame, "TOPLEFT", 14, -582)
+        if hasDrilldown and rosterFrame.backToStatsButton then
+            rosterFrame.summaryText:SetPoint("RIGHT", rosterFrame.backToStatsButton, "LEFT", -8, 0)
+        elseif rosterFrame.exportButton then
+            rosterFrame.summaryText:SetPoint("RIGHT", rosterFrame.exportButton, "LEFT", -8, 0)
+        end
+    end
+
     local activeFilter = ActiveFilterDescription()
     if activeFilter then
         rosterFrame.summaryText:SetText(string.format(
@@ -4556,11 +5337,11 @@ local function runRender(self)
     local tFilter = perf and debugprofilestop() or nil
     local query = utf8Lower(settings.search or "")
     local hasQuery = query ~= ""
-    local statusFilter = settings.status
-    local classFilter = settings.class
-    local activeRank = rankFilter ~= 'all' and rankFilter or nil
-    local minLvl = minLevelFilter
-    local maxLvl = maxLevelFilter
+    local statusFilter = (statsDrilldown and statsDrilldown.status) or settings.status
+    local classFilter = statsDrilldown and (statsDrilldown.class or "ALL") or settings.class
+    local activeRank = statsDrilldown and statsDrilldown.rank or (rankFilter ~= 'all' and rankFilter or nil)
+    local minLvl = statsDrilldown and statsDrilldown.minLevel or minLevelFilter
+    local maxLvl = statsDrilldown and statsDrilldown.maxLevel or maxLevelFilter
     local activeInactivity = inactivityFilter ~= 'all' and inactivityFilter or nil
     local activeAddon = addonFilter ~= 'all' and addonFilter or nil
     local addonVer = activeAddon and activeAddon:sub(1, 4) == 'ver:' and activeAddon:sub(5) or nil
@@ -4639,6 +5420,9 @@ local function runRender(self)
     end
 
     self:RenderVisible()
+    if statsPanel and type(statsPanel.IsShown) == 'function' and statsPanel:IsShown() then
+        renderStatsPanel()
+    end
 end
 
 local function sanitizeTsvCell(value)
@@ -4882,6 +5666,36 @@ end
 
 local function Pack(...) return {n = select('#', ...), ...} end
 
+local seenLevelGuild = nil
+local seenLevels = {}
+local notifiedLevel60 = {}
+
+local function checkLevel60Transition(guildName, name, lvl, classFileName)
+    if type(name) ~= 'string' or name == '' or type(lvl) ~= 'number' or lvl <= 0 then return end
+    if guildName ~= seenLevelGuild then
+        seenLevelGuild = guildName
+        seenLevels = {}
+        notifiedLevel60 = {}
+    end
+    local prevLevel = seenLevels[name]
+    if prevLevel and prevLevel > 0 and prevLevel < 60 and lvl == 60 and not notifiedLevel60[name] then
+        notifiedLevel60[name] = true
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' or settings.guildLevel60Alerts ~= false then
+            local emblem = OldKraken.UIStyle and type(OldKraken.UIStyle.EmblemPath) == 'function' and OldKraken.UIStyle.EmblemPath()
+                or 'Interface\\AddOns\\OldKraken\\Media\\OldKrakenEmblem.tga'
+            local classColor = type(classFileName) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFileName]
+            local shortName = name:match('^([^%-]+)') or name
+            local coloredName = (classColor and classColor.r and classColor.g and classColor.b)
+                and string.format('|cff%02x%02x%02x%s|r', math.floor(classColor.r * 255), math.floor(classColor.g * 255), math.floor(classColor.b * 255), shortName)
+                or shortName
+            local msg = string.format('|T%s:14:14:0:0|t %s', emblem, string.format(T('Вітаємо! %s досяг(ла) |cffe0b05260|r рівня!'), coloredName))
+            if OldKraken.Print then OldKraken:Print(msg) end
+        end
+    end
+    seenLevels[name] = lvl
+end
+
 function Roster:Load()
     local t0 = OldKraken and OldKraken.perfEnabled and type(debugprofilestop) == 'function' and debugprofilestop() or nil
     pendingLoad, pendingRender = false, false
@@ -4892,6 +5706,7 @@ function Roster:Load()
     rosterData = {}
     cachedGuildRanks = nil
     local completeScan = total > 0
+    local currentGuildName = type(GetGuildInfo) == 'function' and GetGuildInfo('player') or nil
 
     for index = 1, total do
         local name, rankName, rankIndex, level, className, zone,
@@ -4923,13 +5738,15 @@ function Roster:Load()
             local safePublicNote = isAccessibleString(publicNote) and publicNote or ""
             local canOfficer = type(CanViewOfficerNote) == 'function' and CanViewOfficerNote() == true
             local safeOfficerNote = (canOfficer and isAccessibleString(officerNote)) and officerNote or nil
+            local parsedLevel = tonumber(level) or 0
+            checkLevel60Transition(currentGuildName, name, parsedLevel, classFileName)
             rosterData[#rosterData + 1] = {
                 name = name,
                 nameLower = utf8Lower(name),
                 rank = rankName,
                 rankLower = utf8Lower(rankName or ""),
                 rankIndex = parsedRank,
-                level = tonumber(level) or 0,
+                level = parsedLevel,
                 class = className or classFileName,
                 classFile = classFileName,
                 zone = zone,
@@ -4946,7 +5763,10 @@ function Roster:Load()
     end
 
     local comm = OldKraken.Communication
-    if comm and type(comm.PruneRosterPresence) == 'function' and completeScan and #rosterData == total then
+    scanTotal = total
+    scanComplete = completeScan and (#rosterData == total) and total > 0
+    statsDirty = true
+    if comm and type(comm.PruneRosterPresence) == 'function' and scanComplete then
         comm:PruneRosterPresence(rosterData)
     end
 
@@ -4985,6 +5805,60 @@ function Roster:ShowList()
         CloseMemberProfile()
     end
     self:Show()
+end
+
+function Roster:ShowListReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if type(CloseMemberProfile) == "function" then
+        CloseMemberProfile()
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showRosterTab) == "function" then
+        rosterFrame.showRosterTab()
+    end
+    if #rosterData > 0 and rosterFrame and type(self.Render) == "function" then
+        self:Render()
+    end
+end
+
+function Roster:ShowStats()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showStatsTab) == "function" then
+        rosterFrame.showStatsTab()
+    end
+end
+
+function Roster:ShowHistoryReadOnly()
+    if not GetSettings() then
+        chatError(T("|cff2ec4b6Old Kraken|r: база даних ще не ініціалізована."))
+        return
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage("roster")
+    else
+        local frame = CreateRosterWindow()
+        frame:Show()
+    end
+    if rosterFrame and type(rosterFrame.showHistoryTab) == "function" then
+        rosterFrame.showHistoryTab(true)
+    end
 end
 
 function Roster:Show()
@@ -5093,6 +5967,14 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     end
 
     if OldKraken.HandlePerfCommand and OldKraken:HandlePerfCommand(command) then
+        return
+    end
+
+    if OldKraken.HandleHolidayCommand and OldKraken:HandleHolidayCommand(command) then
+        return
+    end
+
+    if OldKraken.GuildPulse and OldKraken.GuildPulse.HandleCommand and OldKraken.GuildPulse:HandleCommand(command) then
         return
     end
 

@@ -584,6 +584,142 @@ def test_12_dynamic_nine_ranks_and_reset_focus_guard():
     ''')
 
 
+def test_13_level_sort_indicator_missing_last_and_preserves_state():
+    lua = setup_mass_rank_env()
+    lua.execute('''
+        rosterMembers = {
+            { 'Self Player', 'GM', 0, 60, 'Паладин', 'Stormwind', '', '', true, nil, 'PALADIN' },
+            { 'Zara', 'Initiate', 7, 20, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'Alpha', 'Initiate', 7, 60, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'Beta', 'Initiate', 7, 20, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlNil', 'Initiate', 7, nil, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlZero', 'Initiate', 7, 0, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlNeg', 'Initiate', 7, -5, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlFrac', 'Initiate', 7, 0.5, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlStr', 'Initiate', 7, 'abc', 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'Mid', 'Initiate', 7, '45', 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'Low', 'Initiate', 7, 5, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'OtherRank', 'Member', 3, 1, 'Воїн', 'SW', '', '', true, nil, 'WARRIOR' },
+            { 'NoLvlAlt', 'Initiate', 7, 0 / 0, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+            { 'NoLvlInf', 'Initiate', 7, math.huge, 'Маг', 'SW', '', '', true, nil, 'MAGE' },
+        }
+        OldKraken.GuildRosterAlts = {
+            GetMemberGroup = function(_, name)
+                if name == 'NoLvlNil' or name == 'Mid' or name == 'Low' or name == 'Alpha' or name == 'Beta' or name == 'Zara' then
+                    return { main = 'Alpha', members = { 'Alpha', 'Beta', 'Low', 'Mid', 'NoLvlNil', 'Zara' } }
+                end
+                return nil
+            end,
+        }
+        OldKraken.DB.settings.roster.sort = 'name'
+        OldKraken.DB.settings.roster.ascending = false
+
+        local p = openMassRankPanel()
+        local btn = p.levelHeaderButton
+        assert(btn and btn.label and btn.label.text == 'РІВ.', 'interactive level header button must exist')
+        -- Before the first click a neutral (muted) sortable indicator is shown on the left of the label
+        assert(btn.sortArrow:IsShown(), 'neutral level sort indicator must be visible before first click')
+        assert(btn.w == 45, 'level header button width must be 45, got ' .. tostring(btn.w))
+
+        -- Apply active filters: fromRank=7, roleFilter='alt', targetRank=6
+        selectTargetRank(p, 6)
+        ToggleDropDownMenu(1, nil, p.fromDropdown)
+        for _, item in ipairs(dropdownItems) do
+            if item.value == '7' then item.func(); break end
+        end
+        ToggleDropDownMenu(1, nil, p.roleDropdown)
+        for _, item in ipairs(dropdownItems) do
+            if item.value == 'alt' then item.func(); break end
+        end
+        -- Check two members including a missing-level member (NoLvlNil and Mid)
+        for _, row in ipairs(p.rows) do
+            if row.entry and (row.entry.member.name == 'NoLvlNil' or row.entry.member.name == 'Mid') then
+                row.checkBtn:SetChecked(true)
+                row.checkBtn.scripts.OnClick(row.checkBtn)
+            end
+        end
+
+        local function visibleNames()
+            local out = {}
+            for _, e in ipairs(p.visibleCache or {}) do out[#out + 1] = e.member.name end
+            return table.concat(out, ',')
+        end
+        local function barWidths()
+            local w = {}
+            for i = 1, 3 do w[i] = btn.sortArrow.bars[i].w end
+            return table.concat(w, ',')
+        end
+        local function checkedSet()
+            local out = {}
+            for _, row in ipairs(p.rows) do
+                if row:IsShown() and row.entry and row.checkBtn:GetChecked() then
+                    out[#out + 1] = row.entry.member.name
+                end
+            end
+            table.sort(out)
+            return table.concat(out, ',')
+        end
+
+        assert(barWidths() == '1,3,1', 'expected neutral indicator widths 1,3,1, got ' .. barWidths())
+
+        -- 1st click: sort ascending by level; missing level (even though checked!) must stay at the end
+        btn.scripts.OnClick(btn)
+        assert(btn.sortArrow:IsShown(), 'arrow must show on ascending sort')
+        assert(barWidths() == '1,3,5', 'expected ascending arrow widths 1,3,5, got ' .. barWidths())
+        assert(visibleNames() == 'Low,Beta,Zara,Mid,NoLvlNil',
+            'expected asc order with missing last and alpha tie-break, got ' .. visibleNames())
+        assert(checkedSet() == 'Mid,NoLvlNil', 'selection must be preserved after asc sort: ' .. checkedSet())
+        assert(p.countLabel.text:find('Показано: 5', 1, true), 'filters must stay active after asc sort')
+        assert(OldKraken.DB.settings.roster.sort == 'name' and OldKraken.DB.settings.roster.ascending == false,
+            'main roster sort settings must not be modified')
+
+        -- 2nd click: sort descending by level; missing level still at the end
+        btn.scripts.OnClick(btn)
+        assert(btn.sortArrow:IsShown(), 'arrow must stay shown on descending sort')
+        assert(barWidths() == '5,3,1', 'expected descending arrow widths 5,3,1, got ' .. barWidths())
+        assert(visibleNames() == 'Mid,Beta,Zara,Low,NoLvlNil',
+            'expected desc order with missing last and alpha tie-break, got ' .. visibleNames())
+        assert(checkedSet() == 'Mid,NoLvlNil', 'selection must be preserved after desc sort: ' .. checkedSet())
+        assert(p.countLabel.text:find('Показано: 5', 1, true), 'filters must stay active after desc sort')
+
+        -- 3rd click: toggles back to ascending
+        btn.scripts.OnClick(btn)
+        assert(barWidths() == '1,3,5', 'expected 3rd click to toggle back to ascending')
+        assert(visibleNames() == 'Low,Beta,Zara,Mid,NoLvlNil', 'expected asc order on 3rd click')
+
+        -- Also verify all invalid level values display '—' and stay at end with roleFilter='all'
+        ToggleDropDownMenu(1, nil, p.roleDropdown)
+        for _, item in ipairs(dropdownItems) do
+            if item.value == 'all' then item.func(); break end
+        end
+        local function checkInvalidAtEnd(label)
+            local seenMissing = false
+            for _, e in ipairs(p.visibleCache or {}) do
+                local isMissing = e.member.name:sub(1, 5) == 'NoLvl'
+                if isMissing then
+                    seenMissing = true
+                elseif seenMissing then
+                    error(label .. ': valid level ' .. e.member.name .. ' appeared after missing level')
+                end
+            end
+            assert(seenMissing, label .. ': expected missing level rows in visibleCache')
+        end
+        checkInvalidAtEnd('asc-all')
+        btn.scripts.OnClick(btn) -- desc
+        checkInvalidAtEnd('desc-all')
+        for _, row in ipairs(p.rows) do
+            if row:IsShown() and row.entry and row.entry.member.name:sub(1, 5) == 'NoLvl' then
+                assert(row.levelText.text == '—', 'invalid level must display —, got ' .. tostring(row.levelText.text))
+            end
+        end
+
+        -- Wave execution remains alphabetically ordered and unaffected by level sort
+        clickSecureButton(p.executeButton)
+        assert(macroExecutions[1] == '/gpromote Mid\\n/gpromote NoLvlNil',
+            'mass rank wave order must stay alphabetical, got ' .. tostring(macroExecutions[1]))
+    ''')
+
+
 if __name__ == '__main__':
     test_1_wave_byte_packing_and_multibyte_names()
     test_2_immutable_snapshot_and_deterministic_order()
@@ -596,4 +732,5 @@ if __name__ == '__main__':
     test_10_lookup_caching_and_scroll_hot_path_and_enus_localization()
     test_11_fail_closed_when_self_missing_from_live_snapshot()
     test_12_dynamic_nine_ranks_and_reset_focus_guard()
+    test_13_level_sort_indicator_missing_last_and_preserves_state()
     print('Roster mass rank checks passed')

@@ -367,6 +367,20 @@ function History:GetEntries(scopeOverride)
     return copy
 end
 
+function History:GetEntriesCached(scopeOverride)
+    local scopeKey = scopeOverride or getScopeKey()
+    if not scopeKey or not OldKraken.DB then return {} end
+    local roster = OldKraken.DB.roster
+    if type(roster) ~= "table" or type(roster.history) ~= "table" then return {} end
+    local bucket = roster.history[scopeKey]
+    if type(bucket) ~= "table" or type(bucket.entries) ~= "table" then return {} end
+    local copy = {}
+    for i = 1, #bucket.entries do
+        copy[i] = bucket.entries[i]
+    end
+    return copy
+end
+
 function History:RequestLog()
     local scopeKey = getScopeKey()
     local bucket = getBucket(scopeKey)

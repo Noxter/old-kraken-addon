@@ -1,8 +1,40 @@
-# Перевірка Old Kraken — stable та історичні регресійні сценарії
+# Перевірка Old Kraken — актуальна alpha та історичні регресійні сценарії
 
-Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71427)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Версії та SavedVariables-схеми для конкретного тестового запуску перевіряйте у `OldKraken.toc` і коді відповідної гілки; не використовуйте цей документ як джерело поточної версії. Розділи з позначкою `0.5.12`–`0.5.14` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
+Документ описує ручні та автоматизовані перевірки Old Kraken для поточного цільового клієнта WoW Forever `1.60.1 (71427)`. Історичні записи Live QA нижче зберігають фактичні build, на яких проводилися перевірки (зокрема 70938). Стабільний реліз `main` має версію `0.5.18` (`SavedVariables` `v7`), гілка `alpha` — `0.5.19-alpha.1` зі схемою `SavedVariables` `v7` (`roster.observations`). Розділи з позначкою `0.5.12`–`0.5.14` нижче — історичні сценарії перевірки тих версій, а не опис поточного набору функцій. У `0.5.9` (за результатами Live QA автора на клієнті Forever `1.60.1 (70938)`, 28 листопада 2026) прийнято: Group Finder Auto-close у підземеллі, WHISPER bounce / fallback (10 с вікно) та `UIStyle.Toggle`. У `0.5.10` випущено історію ростера й гільдійного чату, локалізацію назв предметів, довідку та вікно «Що нового». Внутрішній hotfix `0.5.10.1` (чотиричастинна версія та secret-value guards) не публікувався окремо й інтегрований у `0.5.11`. На обох клієнтах має бути однакова версія аддона та персонажі однієї гільдії.
 
-Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Перевіряйте схему SavedVariables у відповідній гілці перед оновленням; не припускайте, що stable і alpha завжди мають однакову схему. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+Перед встановленням збережіть копії поточної папки `OldKraken` за межами `Interface/AddOns` та файлу SavedVariables `OldKraken.lua` у `WTF` (або всієї папки `WTF`). Версії `0.5.18` та `0.5.19-alpha.1` використовують схему SavedVariables `v7`. Скопіюйте всі файли з релізного архіву всередину `Interface/AddOns/OldKraken`, зберігши назву папки та файл `OldKraken.toc`. Не встановлюйте архів поверх незбережених локальних змін Git.
+
+## Alpha 0.5.19-alpha.1 — поточні додаткові перевірки
+
+### §60 — Guild Pulse / «00 Огляд»
+
+- Автоматизована перевірка: `python3 tests/test_guild_pulse.py`.
+- Перевірити активний стан: картки груп/LFG, замовлень майстерні, найближчих івентів, статиків і онлайн-зведення; переходи з рядків у відповідні сторінки.
+- Перевірити тихий стан, коли немає відкритих груп/LFG, майбутніх івентів і відкритих замовлень: компактні CTA, статики, останні події ростера та онлайн-склад.
+- У тихому блоці онлайну відображаються 9 чипів класів (сітка 3×3) і до 8 рядків персонажів; у блоці історії ростера — до 6 останніх подій без `invite` із часом.
+- Демо: `/okr pulse quiet` примусово вмикає тихий стан; `/okr pulse auto` повертає автоматичний режим.
+- Модуль read-only: використовує cached API та внутрішні події; не додає мережевих повідомлень, таймерів/polling або SavedVariables. Тест перевіряє ці обмеження.
+- Автоматизовані перевірки `test_guild_pulse.py` підтверджують поведінку Guild Pulse; загальний статус CI перевіряйте в актуальному GitHub Actions run, а не зафіксованими тут номерами запусків.
+
+
+### §46 — Статистика ростера
+
+- Автоматизована перевірка: `python3 tests/test_roster_statistics.py`.
+- Перевірити картки класів, діапазонів рівнів і рангів для scope «Увесь ростер» та «Тільки онлайн».
+- Перевірити перехід із рядка статистики до ростера з тимчасовим фільтром і повернення до статистики.
+- За повного скану індикатор і попередження приховані; за неповного — показуються статус і попередження, доступна кнопка оновлення.
+
+### §62 — Нагадування про початок подій за 15 хвилин
+
+- Автоматизована перевірка: `python3 tests/test_events_reminders.py`.
+- Перевірити, що нагадування отримують учасники зі статусами `accepted` і `reserve`, а інші статуси не отримують.
+- Перевірити показ банера та повідомлення в чаті за 15 хвилин до початку; прострочені/неповні записи не повинні породжувати хибні нагадування.
+
+### Святкове оформлення
+
+- Автоматизована перевірка контракту перемикача: `python3 tests/test_festive_decor.py`.
+- Для ручного прев'ю використати `/okr holiday winter`, `/okr holiday halloween`, `/okr holiday independence` та `/okr holiday easter`; `/okr holiday auto` повертає визначення за реальною датою.
+- Перевірити контракт перемикача: `festiveDecor=false` прибирає лише верхній банер UIHub (сніг / павутиння й glow / весняні гілки / стрічки). Сезонна емблема та зимова шапка на емблемі залишаються; зимова шапка на кнопці мінімапи також залишається лише під час `winter`. В інші свята мінімапа не змінюється. Повторне ввімкнення повертає тільки верхній банер. UIHub, базова емблема поза сезонними святами та кнопка мінімапи завжди залишаються доступними.
 
 ## Реліз 0.5.18 (раніше 0.5.18-alpha.1) — функції §57–59
 
@@ -40,7 +72,7 @@
 
 - У вікні РЛа перевірити переведення учасників між основним складом і резервом із коректним перерахунком зайнятих місць та потреб у ролях.
 - За заповненого основного складу перевірити прийняття нової заявки одразу до резерву.
-- На стабільному `0.5.18` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` ці production-прапорці лишаються вимкненими.
+- На стабільному `0.5.18` (`main`) активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`, `PROTOCOL_ENFORCEMENT_ENABLED = true`, `USE_GLOBAL_GATE_FLOOR = true` (`MIN_PROTOCOL_VERSION = nil`). На `alpha` (`0.5.19-alpha.1`) production enforcement/publisher лишаються у standby: `COMPATIBILITY_GATE_ENABLED = false`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`, `MIN_PROTOCOL_VERSION = nil`.
 - Автоматизована перевірка: `python3 tests/test_statics_reserve_and_compat.py`.
 
 ## Вікно «Що нового» (`0.5.15`)
@@ -238,7 +270,7 @@ live-тест маршрутизації не є перевіркою цього
 
 ## Автоматизоване покриття
 
-Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 98 тестових файлів. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
+Автоматизований набір запускається локально командою вище на Lua 5.1 runtime (`lupa 2.8`). Він містить 103 тестових файли. Ця кількість не означає, що всі тести пройшли в останньому запуску: актуальний результат перевіряйте у GitHub Actions. Приклади покриття: `test_guild_statics.py`, `test_workshop_reagent_prices.py`, `test_workshop_recipe_links.py`, `test_guild_roster_alts.py`, `test_guild_chat.py`, `test_item_link_locale.py`, `test_ui_toggle.py`, `test_group_dungeon_autoclose.py`, `test_realm_scope.py`, `test_roster_version_filter.py`, `test_events_edit.py`, `test_events_assistants.py`, `test_events_reannounce.py`, `test_events_reminders.py`, `test_level60_alerts.py`, `test_events_attendance_notes.py`, `test_version_awareness.py`, `test_group_finder_chat.py`, `test_group_finder_activation.py`, `test_inline_player_profile.py`, `test_blackrock_spire_wings.py`, `test_group_alert_level_range.py`, `test_workshop_pending_learned.py`, `test_workshop_orders_localization_and_picker.py`, `test_audit_0512_fixes.py`, `test_chat_layout_switcher.py`, `test_perf_diagnostics.py`, `test_protocol_compat_matrix.py`, `test_workshop_orders_compat.py`:
 
 | Область | Що перевіряється автоматично |
 |---|---|
@@ -248,7 +280,7 @@ live-тест маршрутизації не є перевіркою цього
 | Group Finder UI/API | Основні UI-сценарії, живе оновлення складу в банері, блокування зайнятих слотів, життєвий цикл дошки LFG (`test_lfg_board.py` на Lua 5.1 `lupa.lua51.LuaRuntime`) і read-only діагностика нативного LFG API |
 | Guild roster | Рендеринг ростера й доступні дії запрошення |
 | Guild Events | Відображення календаря, сторінки, деталі, підтвердження видалення, ізоляція прямого/ретрансльованого стану, блокування дій і сповіщень із relay |
-| UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі та ізоляція `DropDownList1`/`DropDownList2` |
+| UI Hub/Core | Реєстрація сторінок, перемикання, базові UI-компоненти/стилі, ізоляція `DropDownList1`/`DropDownList2` та контракт сезонного декору |
 | Smart Notifications | Налаштування за замовчуванням і перемикач у UIHub, інстанс/бойова фільтрація, відкладення `request` під час бою, агрегація після `PLAYER_REGEN_ENABLED`, `PreviewAlert` і навігація |
 | Workshop recipes | Фільтрація рецептів за типом і слотами броні, інтерактивний вибір майстра, підрахунок реагентів у сумках/банку, Shift-клік посилань і необов'язкові оцінки цін через TSM/Auctionator |
 | Workshop orders | Життєвий цикл замовлення, призначення майстра, передача стану через посередника, авторитет замовника, відновлення стану |

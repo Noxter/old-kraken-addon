@@ -95,7 +95,7 @@
 
 ### Legacy / presence (не `GF2`)
 
-`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.18` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`; статичний ingress guard використовує глобальний Gate floor `0.5.16` через `USE_GLOBAL_GATE_FLOOR = true`. У `alpha` production enforcement і publisher вимкнені; пасивний `GATE_RECEIVER_ENABLED` сам по собі не блокує клієнтів. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
+`TEST^id^name^name`, `ACK^id^target^me`, `OKP^QUERY`, `OKP^HERE^<version>`, `OKP^GATE^<senderVersion>^<minSupported>` — розбираються через `strsplit("^")` (або `match` для `OKP^GATE^`). У стабільному `0.5.18` активні `COMPATIBILITY_GATE_ENABLED = true`, `GATE_RECEIVER_ENABLED = true`, `GATE_PUBLISHER_ENABLED = true`, `MIN_SUPPORTED_VERSION = '0.5.16'`; статичний ingress guard використовує глобальний Gate floor `0.5.16` через `USE_GLOBAL_GATE_FLOOR = true`. У `alpha` (`0.5.19-alpha.1`) production enforcement і publisher вимкнені (`COMPATIBILITY_GATE_ENABLED = false`, `GATE_PUBLISHER_ENABLED = false`, `MIN_SUPPORTED_VERSION = nil`, `PROTOCOL_ENFORCEMENT_ENABLED = false`, `USE_GLOBAL_GATE_FLOOR = false`); пасивний `GATE_RECEIVER_ENABLED = true` сам по собі не блокує клієнтів. Старі випуски `0.5.12–0.5.14` не застосовують отриману Gate-політику до свого UI.
 
 ### Ідентичність — найризикованіше місце
 
@@ -158,6 +158,7 @@
 - **Рольова здатність** кодується 3-бітним рядком `^[01][01][01]$` (`RoleCapabilityCode`). `UnitGroupRolesAssigned` **не використовується ніде** — не вводь його.
 - Запрошення: `C_PartyInfo.InviteUnit`, `C_PartyInfo.ConvertToRaid`, під гейтами `UnitIsGroupLeader`/`UnitIsGroupAssistant` + `InCombatLockdown`. Памп 0,8 с в `OnUpdate`, перезапуск по `GROUP_ROSTER_UPDATE`. Пакет `raidInvites` спливає через 300 с.
 - Каденс: `CEVQUERY` кожні 180 с, одна «брудна» подія на тік, релей пересилається поки `#comm.queue <= 8`.
+- **Нагадування за 15 хв:** `checkEventReminders(serverNow, monoNow)` працює всередині наявного `runEventsTick()` (без нових таймерів і мережі, throttle `30` с, вікно `0 < e.when - serverNow <= 15 * 60`). Для учасників зі статусом `accepted`/`reserve` у нескасованій події один раз на `key .. ':' .. e.when` генерується локальна подія `GUILD_EVENTS_REMINDER`; ключ очищається під час prune застарілих подій (`172800` с). Обробник у `GroupFinderUI.lua` поважає `eventAlertsEnabled()`, виводить одне чат-повідомлення через `OldKraken:Print(...)` і викликає `showAlert(..., 'event', ..., true)` (`suppressChatFallback`), щоб `smartNotifications` не дублював чат через `logAlert()`; `event.when` перевіряється на `number`, `event.owner` — на непорожній рядок, `subtitle` збирається через `table.concat(..., ' · ')`.
 - **Діагностика:** `/run OldKraken.GuildEvents:PrintRelayDiagnostics()` (є також `GetRelayDiagnostics()`).
 
 ---
@@ -198,18 +199,31 @@
 ### UIHub
 
 - `UIHub:RegisterPage(key, title, shortcut, create)` — реєстрація **на file scope**, порядок = порядок TOC.
-- Сторінки: `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
-- Головне вікно: `OldKrakenHubFrame` 1140×660, у `UISpecialFrames` (закривається по Esc).
-- Сторінки створюються **ліниво** (при першому показі). Бренд-марка 52×52, лінійка 884 px.
+- Сторінки: `pulse` (`GuildPulse.lua`), `roster` (`GuildRoster.lua`), `chat` (`GuildChat.lua`), `groups` (`GroupFinderUI.lua`), `events` (`GuildEvents.lua`), `workshop` (`Workshop.lua`), `statics` (`GuildStaticsUI.lua`), `settings` (`UIHub.lua`), `help` (`UIHub.lua`) — кожна реєструється викликом `UIHub:RegisterPage` на file scope свого файлу.
+- Головне вікно: `OldKrakenHubFrame` 1140×680, у `UISpecialFrames` (закривається по Esc).
+- Сторінки створюються **ліниво** (при першому показі). Бренд-марка 40×40, лінійка заголовка 900 px.
 
 - **Discord гільдії (§59):** кнопка в нижній частині сайдбара показується лише за наявності ввімкненої конфігурації з непорожнім URL; клік відкриває діалог копіювання. Панель налаштувань у Settings видима лише ГМу. Конфігурація синхронізується через `GCFG`/`GCFGQ` у `Communication.lua` і зберігається в `DB.settings.guildDiscord[realm\\001guild]`; редагування та приймання конфігурації обмежені ГМом.
+- **Святкове оформлення:** `Core.lua` визначає зимовий сезон (15.12–15.01), Геловін (18.10–02.11), День Незалежності України (22–26.08, крім `enUS`) та православний Великдень (±3 дні). `DB.settings.festiveDecor` керує **лише верхніми банерами UIHub**: `WinterSnow.tga`, `HalloweenWebs.tga` + `HalloweenGlow.tga`, `SpringBlossom.tga`, `IndependenceRibbon.tga`. Сезонні емблеми (`HalloweenKraken.tga`, `EasterKraken.tga`, `TridentBadge.tga`) та зимова шапка на емблемі (`SantaHat.tga`) завжди активні у відповідне свято незалежно від перемикача. Шапка на кнопці мінімапи показується лише під час `winter` і також не залежить від перемикача; в інші свята мінімапа не змінюється. UIHub, базова емблема поза сезонною заміною та кнопка мінімапи не зникають. Цей контракт не змінювати без прямого запиту власника. Для прев'ю доступна `/okr holiday [winter|halloween|independence|easter|off|auto]`.
+- **Вітання з 60 рівнем (§16.7):** `checkLevel60Transition()` у `GuildRoster.lua` (`Roster:Load()`) фіксує лише перехід `prevLevel < 60 → 60` у поточній сесії (дедуплікація в `notifiedLevel60`, скидання при зміні гільдії, без мережі й міграцій БД). Виводить одне чат-повідомлення з `OldKraken.UIStyle.EmblemPath()`, збереженням двослівних імен (відрізається лише `-Realm`) та клас-кольором; керується `DB.settings.guildLevel60Alerts` (дефолт `true`).
+- **Прозорість у русі:** `UIHub.lua` слухає `PLAYER_STARTED_MOVING` / `PLAYER_STOPPED_MOVING` (через `pcall`, без `OnUpdate`) і ставить `frame:SetAlpha(0.55)` під час руху (і повертає `1` при зупинці або `OnHide`). Наведення миші не скасовує прозорість, щоб вікно не блимало при кліках на ходу. Керується `DB.settings.fadeHubWhileMoving` (дефолт `true`).
+
+### Guild Pulse (`GuildPulse.lua`, §60)
+
+- Файл вантажиться відразу після `UIHub.lua` у `OldKraken.toc` і реєструє першу сторінку `pulse` з shortcut `00`.
+- Модуль є read-only оглядом. Для даних використовує cached API `GroupFinder:GetPulseSummaryCached`, `GuildEvents:GetUpcomingCached`, `WorkshopOrders:GetOpenCountsCached`, `GuildStatics:ListStaticsCached`, `GuildRoster:GetOnlineMembersCached` / `GetStatistics` та `GuildRosterHistory:GetEntriesCached`.
+- Перебудова виконується на `OnShow` і за внутрішніми подіями `GROUP_FINDER_CHANGED`, `GROUP_FINDER_OFFLINE_CHANGED`, `GUILD_EVENTS_CHANGED`, `GUILD_STATICS_CHANGED`, `ROSTER_ADDON_CHANGED`, `GUILD_ROSTER_ALTS_UPDATED`, `WORKSHOP_ORDERS_CHANGED`, лише коли сторінка видима.
+- Не додає протокольних типів, addon-message викликів, таймерів, polling або SavedVariables.
+- Тихий режим вмикається, коли немає груп/LFG, майбутніх подій і відкритих замовлень. У його онлайн-картці створюються 9 class chips (сітка 3×3) і до 8 рядків учасників; у блоці історії — до 6 останніх подій ростера без `invite` із часом (`formatHistoryTime`).
+- Локальне прев'ю: `/okr pulse quiet` та `/okr pulse auto` (обробник команди в `GuildPulse:HandleCommand`, виклик маршрутизується через slash handler у `Core.lua`).
 
 ### Ростер (`GuildRoster.lua`)
 
 - Фільтри: статус, клас, ранг, мін/макс рівень, наявність аддона (`addonFilter`), давність останнього входу (усі / понад 30 / 60 / 90 / 180 днів), пошук (ім'я, зона, ранг, нотатка), плюс експорт `BuildExportTSV` (`Експорт TSV`). Сортування: `name|level|class|rank|zone|lastOnline`; для `lastOnline` онлайн-персонажі першими, offline з даними за тривалістю, nil — унизу. Пороги фільтра приблизні, бо `GetGuildRosterLastOnline` повертає компоненти тривалості, а не абсолютну дату.
-- **Сортування за локацією — регістронезалежне** (попри те, що каже `README.md`).
+- **Сортування за локацією — регістронезалежне.**
 - Addon-фільтр ростера **не персиститься**.
-- Кнопки «Оновити» в ростері **не існує** (розділ про ростер у `README.md` помиляється); оновлення — через `/okr refresh`.
+- У головному списку ростера кнопки «Оновити» **немає**; оновлення — через `/okr refresh`. Окрема кнопка оновлення є лише в попередженні підвкладки статистики, коли скан неповний.
+- **Статистика ростера:** підвкладка після основного списку; `Roster:GetStatistics(scope)` рахує локально завантажений `rosterData` для всього ростера або онлайн-учасників. Три картки показують класи, діапазони рівнів і ранги; рядки відкривають ростер із тимчасовим відповідним фільтром. Агрегація виконується при відкритті/оновленні статистики; окремого мережевого протоколу чи SavedVariables для неї немає. Повний скан не показує статусний напис; неповний — показує попередження та доступне оновлення.
 - Пулінг рядків: 500 членів → ≤ 21 рядок; події ростера коалесцуються; скан професій — чанки по 25.
 - Це ж файл-хост команд `/okr` (див. §11).
 
@@ -250,8 +264,9 @@ SLASH_OLDKRAKEN1 = "/okr"        SLASH_OLDKRAKEN2 = "/oldkraken"
 1. `OldKraken.Communication:HandleCommand(command)` — `comm status`, `comm test`, `comm traffic [reset]`. Повертає `true` → вихід.
 2. `OldKraken.GroupFinderAPI:HandleCommand(command)` — лише `group api`.
 3. `OldKraken:HandlePerfCommand(command)` — `perf [on|off|reset|report]`.
-4. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `statics`|`static`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`; `group api` обробляється окремим read-only probe.
-5. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
+4. `OldKraken:HandleHolidayCommand(command)` — `holiday [winter|halloween|independence|easter|off|auto]`.
+5. Локальні підкоманди: `new`|`whatsnew`, `chat`, `chat clear`, `roster history`, `recipes`, `orders`, `workshop`|`craft`, `statics`|`static`, `events`|`calendar`, `alerts group|request|event|workshop`, `group status`, `group sync`, `group`|`groups`, `pulse quiet|auto`; `group api` обробляється окремим read-only probe.
+6. Фолбеки: `refresh` → `Roster:RequestUpdate()`; **будь-яка невідома команда → відкриває ростер**.
 
 **Немає help-виводу.** Невідома команда тихо відкриває ростер. Якщо додаєш підкоманду — вписуй її **перед** фолбеком `else` і пам'ятай, що `Communication` перевіряється першим (не називай підкоманду `comm …`, якщо не хочеш перехоплення).
 

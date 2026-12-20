@@ -150,6 +150,7 @@ local function me()
 end
 local changedPending=false
 local function changed()
+    if type(OldKraken.Fire)=='function' then OldKraken:Fire('WORKSHOP_ORDERS_CHANGED') end
     if changedPending then return end
     if not (window and window:IsShown()) then return end
     local function flush()
@@ -1947,6 +1948,50 @@ function Orders:GetOpenCounts()
         end
     end
     return openCount,availableCount
+end
+function Orders:GetOpenCountsCached(limit)
+    if not active then return 0,0,{} end
+    local maxItems=tonumber(limit) or 4
+    local openCount,availableCount=0,0
+    local list={}
+    for _,source in ipairs({own,observed}) do
+        for k,o in pairs(source) do
+            if type(o)=='table' and o.status~='deleted' then
+                local st=displayStatus(o)
+                if st=='open' or st=='assigned' then
+                    local mine=o.owner==identity
+                    local craftable=(st=='open' and not mine) and canCraft(o) or false
+                    openCount=openCount+1
+                    if st=='open' and craftable then availableCount=availableCount+1 end
+                    list[#list+1]={
+                        key=k,
+                        owner=o.owner,
+                        isMine=mine,
+                        status=st,
+                        item=displayOrderItem(o),
+                        itemID=o.itemID,
+                        profession=o.profession,
+                        professionName=professionNames[o.profession] and T(professionNames[o.profession]) or '',
+                        quantity=tonumber(o.quantity) or 1,
+                        reward=tonumber(o.reward) or 0,
+                        rewardSilver=tonumber(o.rewardSilver) or 0,
+                        deadline=tonumber(o.deadline) or 0,
+                        canCraft=craftable,
+                    }
+                end
+            end
+        end
+    end
+    table.sort(list,function(a,b)
+        local ra=(a.status=='open' and a.canCraft) and 0 or (a.status=='open' and 1 or 2)
+        local rb=(b.status=='open' and b.canCraft) and 0 or (b.status=='open' and 1 or 2)
+        if ra~=rb then return ra<rb end
+        if a.deadline~=b.deadline then return a.deadline<b.deadline end
+        return tostring(a.item or '')<tostring(b.item or '')
+    end)
+    local out={}
+    for i=1,math.min(#list,maxItems) do out[i]=list[i] end
+    return openCount,availableCount,out
 end
 function Orders:ShowRecipe(r,owner)
     if type(r)~='table' or not professionNames[r.profession] or not int(r.recipe,1,100000000) or not int(r.item,0,100000000) then

@@ -2,7 +2,7 @@ local ADDON_NAME = ...
 
 OldKraken = OldKraken or {}
 OldKraken.name = ADDON_NAME
-OldKraken.version = "0.5.18"
+OldKraken.version = "0.5.19"
 local metadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
 if type(metadata)=='function' and type(ADDON_NAME)=='string' then
     local ok,version=pcall(metadata,ADDON_NAME,'Version')
@@ -68,21 +68,82 @@ function OldKraken.UIStyle.EmblemPath()
     return 'Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\OldKrakenKraken.tga'
 end
 
-function OldKraken.UIStyle.IsWinterSeason()
-    if type(date) ~= 'function' then return false end
+local VALID_HOLIDAYS = {
+    winter = true,
+    halloween = true,
+    independence = true,
+    easter = true,
+}
+
+local function orthodoxEasterTimestamp(year)
+    if type(time) ~= 'function' or type(year) ~= 'number' then return nil end
+    local a = year % 4
+    local b = year % 7
+    local c = year % 19
+    local d = (19 * c + 15) % 30
+    local e = (2 * a + 4 * b - d + 34) % 7
+    local m = math.floor((d + e + 114) / 31)
+    local day = ((d + e + 114) % 31) + 1
+    local delta = math.floor(year / 100) - math.floor(year / 400) - 2
+    local julianTs = time({ year = year, month = m, day = day, hour = 12 })
+    if not julianTs then return nil end
+    return julianTs + delta * 86400
+end
+
+local HOLIDAY_ACCESSORIES = {
+    winter = 'SantaHat.tga',
+}
+
+function OldKraken.UIStyle.GetActiveHoliday()
+    local ov = OldKraken.UIStyle._holidayOverride
+    if ov == 'none' then return nil end
+    if ov and VALID_HOLIDAYS[ov] then return ov end
+    if type(date) ~= 'function' then return nil end
     local dt = date('*t')
-    if type(dt) ~= 'table' then return false end
-    return (dt.month == 12 and dt.day >= 15) or (dt.month == 1 and dt.day <= 15)
+    if type(dt) ~= 'table' then return nil end
+    local m, d = dt.month, dt.day
+    if (m == 12 and d >= 15) or (m == 1 and d <= 15) then return 'winter' end
+    if (m == 10 and d >= 18) or (m == 11 and d <= 2) then return 'halloween' end
+    if m == 8 and d >= 22 and d <= 26 then
+        local settings = OldKraken.DB and OldKraken.DB.settings
+        if type(settings) ~= 'table' or settings.language ~= 'enUS' then
+            return 'independence'
+        end
+    end
+    local estTs = orthodoxEasterTimestamp(dt.year)
+    if estTs and type(time) == 'function' then
+        local curTs = time({ year = dt.year, month = m, day = d, hour = 12 })
+        if curTs and math.abs(curTs - estTs) <= 3 * 86400 then
+            return 'easter'
+        end
+    end
+    return nil
+end
+
+function OldKraken.UIStyle.IsWinterSeason()
+    return OldKraken.UIStyle.GetActiveHoliday() == 'winter'
+end
+
+function OldKraken.UIStyle.IsFestiveEnabled()
+    if not OldKraken.UIStyle.GetActiveHoliday() then return false end
+    local settings = OldKraken.DB and OldKraken.DB.settings
+    return type(settings) ~= 'table' or settings.festiveDecor ~= false
+end
+
+function OldKraken.UIStyle.GetHolidayAccessoryPath(holiday)
+    local file = HOLIDAY_ACCESSORIES[holiday or 'winter'] or 'SantaHat.tga'
+    return 'Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\' .. file
 end
 
 function OldKraken.UIStyle.ApplySantaHat(parent, anchor, size, offsetX, offsetY)
-    if not OldKraken.UIStyle.IsWinterSeason() or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
+    local holiday = OldKraken.UIStyle.GetActiveHoliday()
+    if holiday ~= 'winter' or not parent or type(parent.CreateTexture) ~= 'function' then return nil end
     local hat = parent:CreateTexture(nil, 'OVERLAY', nil, 4)
     if not hat then return nil end
     local s = size or 40
     hat:SetSize(s, s)
     hat:SetPoint('CENTER', anchor or parent, 'CENTER', offsetX or 4, offsetY or math.floor(s * 0.38))
-    hat:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\SantaHat.tga')
+    hat:SetTexture(OldKraken.UIStyle.GetHolidayAccessoryPath(holiday))
     return hat
 end
 
@@ -255,6 +316,11 @@ function OldKraken.UIStyle.Window(frame)
                 fill:SetColorTexture(unpack(colors.button))
                 setCrossColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
             end)
+            if type(close.SetScript) == 'function' then
+                close:SetScript('OnClick', function()
+                    if type(frame.Hide) == 'function' then frame:Hide() end
+                end)
+            end
             close.oldKrakenStyled = true
         end
     end
@@ -1536,6 +1602,32 @@ function OldKraken:HandlePerfCommand(command)
     else
         self:Print(T("Використання: /okr perf [on|off|reset|report]"))
     end
+    return true
+end
+
+function OldKraken:HandleHolidayCommand(command)
+    if type(command) ~= "string" then return false end
+    local sub = command:match("^holiday%s*(.*)$")
+    if not sub then return false end
+    sub = (sub:gsub("^%s+", ""):gsub("%s+$", ""))
+    if sub == "" or sub == "status" then
+        local active = self.UIStyle.GetActiveHoliday() or "none"
+        self:Print("Свято: |cffe0b052" .. active .. "|r — |cff8ccfff/okr holiday|r |cffb0baca<winter, halloween, independence, easter, off, auto>|r")
+        return true
+    elseif sub == "auto" or sub == "reset" then
+        self.UIStyle._holidayOverride = nil
+        self:Print("Святкове оформлення повернуто до реальної дати.")
+    elseif sub == "off" or sub == "none" then
+        self.UIStyle._holidayOverride = "none"
+        self:Print("Демо-режим свят вимкнено.")
+    elseif VALID_HOLIDAYS[sub] then
+        self.UIStyle._holidayOverride = sub
+        self:Print("Демо-свято: " .. sub)
+    else
+        self:Print("Використання: /okr holiday [winter||halloween||independence||easter||off||auto]")
+        return true
+    end
+    if type(self.Fire) == "function" then self:Fire("FESTIVE_DECOR_SETTING") end
     return true
 end
 

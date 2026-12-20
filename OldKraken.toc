@@ -2,7 +2,7 @@
 ## Title: Old Kraken Guild Addon
 ## Notes: Guild management tools for WoW Forever
 ## Author: Noxter
-## Version: 0.5.18
+## Version: 0.5.19
 ## IconTexture: Interface\AddOns\OldKraken\Media\OldKrakenKraken.tga
 ## SavedVariables: OldKrakenDB
 ## OptionalDeps: LibDataBroker-1.1, LibDBIcon-1.0
@@ -11,6 +11,7 @@ Database.lua
 Locale.lua
 Core.lua
 UIHub.lua
+GuildPulse.lua
 Communication.lua
 GuildRoster.lua
 GuildRosterHistory.lua

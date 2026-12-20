@@ -180,6 +180,75 @@ end
 function Finder:IsGroupHiddenByOfflineOwner(key, group)
     return isGroupHiddenByOfflineOwner(key, group)
 end
+function Finder:GetPulseSummaryCached(groupLimit, lfgLimit)
+    local out = { groupsCount = 0, lfgCount = 0, groups = {}, lfg = {} }
+    if not self.active then return out end
+    local maxGroups = tonumber(groupLimit) or 3
+    local maxLfg = tonumber(lfgLimit) or 2
+    local groups, lfg = {}, {}
+    if type(self.groups) == 'table' then
+        for key, group in pairs(self.groups) do
+            if type(group) == 'table' and not group.closed and not group.hidden then
+                local members = type(group.members) == 'table' and #group.members or 0
+                local maxSize = tonumber(group.maxSize) or 0
+                if maxSize > 0 and members < maxSize and not isGroupHiddenByOfflineOwner(key, group) then
+                    out.groupsCount = out.groupsCount + 1
+                    local slots = (group.category == 'dungeon' and maxSize == 5 and type(self.DungeonSlots) == 'function')
+                        and self:DungeonSlots(group) or nil
+                    local ownerRec = ownerRecord(group.owner)
+                    groups[#groups + 1] = {
+                        key = key,
+                        title = displayGroupTitle(group),
+                        category = group.category,
+                        dungeon = group.dungeon,
+                        owner = group.owner,
+                        classFile = group.classFile or (ownerRec and ownerRec.class) or nil,
+                        members = members,
+                        maxSize = maxSize,
+                        minLevel = tonumber(group.minLevel) or 1,
+                        maxLevel = tonumber(group.maxLevel) or 60,
+                        slots = slots,
+                        seenAt = tonumber(group.seenAt) or 0,
+                    }
+                end
+            end
+        end
+    end
+    table.sort(groups, function(a, b)
+        if a.seenAt ~= b.seenAt then return a.seenAt > b.seenAt end
+        return tostring(a.title or '') < tostring(b.title or '')
+    end)
+    for i = 1, math.min(#groups, maxGroups) do
+        out.groups[i] = groups[i]
+    end
+    if type(self.lfgCards) == 'table' then
+        for owner, card in pairs(self.lfgCards) do
+            if type(card) == 'table' and (owner == self.identity or not isOwnerOffline(owner)) then
+                out.lfgCount = out.lfgCount + 1
+                local dList = type(card.dungeons) == 'table' and card.dungeons or {}
+                local firstId = dList[1]
+                local ownerRec = ownerRecord(owner)
+                lfg[#lfg + 1] = {
+                    owner = owner,
+                    level = tonumber(card.level) or 0,
+                    classFile = card.classFile or (ownerRec and ownerRec.class) or nil,
+                    roles = type(card.roles) == 'table' and card.roles or nil,
+                    firstDungeonLabel = firstId and (dungeonLabels[firstId] or firstId) or '',
+                    dungeonCount = #dList,
+                    updatedAt = tonumber(card.updatedAt) or 0,
+                }
+            end
+        end
+    end
+    table.sort(lfg, function(a, b)
+        if a.updatedAt ~= b.updatedAt then return a.updatedAt > b.updatedAt end
+        return tostring(a.owner or '') < tostring(b.owner or '')
+    end)
+    for i = 1, math.min(#lfg, maxLfg) do
+        out.lfg[i] = lfg[i]
+    end
+    return out
+end
 local function pruneOfflineApplications()
     if not guildRosterLoaded then
         for key in pairs(ownerOfflineSince) do ownerOfflineSince[key] = nil end
@@ -845,15 +914,31 @@ local function ensureGroupCard(f, index)
     end
     f.rows[index] = card
     local remove = CreateFrame('Button', nil, card)
-    OldKraken.UIStyle.Button(remove)
-    remove:SetSize(26, 26)
-    remove:SetPoint('BOTTOMRIGHT', card, 'BOTTOMRIGHT', -94, 10)
-    remove:SetHitRectInsets(-2, -2, -2, -2)
+    remove:SetSize(19, 19)
+    remove:SetPoint('RIGHT', card.statusPill or card.statusBackground, 'LEFT', -5, 0)
+    remove:SetHitRectInsets(-3, -3, -3, -3)
+    local trashMedia = 'Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\'
+    remove.fill = remove:CreateTexture(nil, 'BACKGROUND')
+    remove.fill:SetAllPoints(remove)
+    remove.fill:SetTexture(trashMedia .. 'PillFill.tga')
+    remove.fill:SetVertexColor(0.16, 0.05, 0.05, 0.92)
+    remove.border = remove:CreateTexture(nil, 'BORDER')
+    remove.border:SetAllPoints(remove)
+    remove.border:SetTexture(trashMedia .. 'PillRing.tga')
+    remove.border:SetVertexColor(0.75, 0.28, 0.26, 0.68)
     remove.glyph = remove:CreateTexture(nil, 'ARTWORK')
-    remove.glyph:SetTexture('Interface\\AddOns\\' .. OldKraken.name .. '\\Media\\IconTrash.tga')
-    remove.glyph:SetSize(16, 16)
+    remove.glyph:SetTexture(trashMedia .. 'IconTrash.tga')
+    remove.glyph:SetSize(12, 12)
     remove.glyph:SetPoint('CENTER', remove, 'CENTER', 0, 0)
-    remove.glyph:SetVertexColor(0.9, 0.32, 0.3, 1)
+    remove.glyph:SetVertexColor(0.92, 0.34, 0.32, 1)
+    remove:HookScript('OnEnter', function(self)
+        if self.fill then self.fill:SetVertexColor(0.28, 0.08, 0.08, 0.98) end
+        if self.border then self.border:SetVertexColor(0.95, 0.36, 0.34, 0.95) end
+    end)
+    remove:HookScript('OnLeave', function(self)
+        if self.fill then self.fill:SetVertexColor(0.16, 0.05, 0.05, 0.92) end
+        if self.border then self.border:SetVertexColor(0.75, 0.28, 0.26, 0.68) end
+    end)
     remove:SetScript('OnClick', function()
         local entry = card.entry or (f.visible and f.visible[index])
         local group = entry and Finder.groups[entry.key]
@@ -888,7 +973,7 @@ local function ensureGroupCard(f, index)
     return card
 end
 
-refresh=function()
+refresh=function(readOnly)
     if not window or not window:IsShown() then return end
     local compactMine = tab == 'mine' or tab == 'applications'
     local contentTop = compactMine and -103 or -179
@@ -918,8 +1003,10 @@ refresh=function()
     if window.maxLevelHint then window.maxLevelHint:SetShown(maxText == '') end
     local searchText = window.searchFilter:GetText() or ''
     if window.searchHint then window.searchHint:SetShown(searchText == '') end
-    refreshPeople()
-    pruneOfflineApplications()
+    if not readOnly then
+        refreshPeople()
+        pruneOfflineApplications()
+    end
     local query = string.lower(searchText)
     local lines = {}
     local totalOpenGroups = 0
@@ -1106,17 +1193,18 @@ refresh=function()
                     local mutedEdge = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.buttonEdge) or {0.20, 0.23, 0.29, 0.85}
                     local fillColor, edgeColor = roleSlotColor(nil, false), mutedEdge
                     if member then
-                        fillColor = roleIconIndex[memberRole] and roleSlotColor(memberRole, true) or SLOT_NEUTRAL
-                        edgeColor = fillColor
+                        local baseCol = roleIconIndex[memberRole] and roleSlotColor(memberRole, true) or SLOT_NEUTRAL
+                        fillColor = {baseCol[1] * 0.22, baseCol[2] * 0.22, baseCol[3] * 0.22, 0.96}
+                        edgeColor = {baseCol[1], baseCol[2], baseCol[3], 0.88}
                     end
-                    if slot.fill then slot.fill:SetVertexColor(fillColor[1], fillColor[2], fillColor[3], 1) end
-                    if slot.border then slot.border:SetVertexColor(edgeColor[1], edgeColor[2], edgeColor[3], 1) end
+                    if slot.fill then slot.fill:SetVertexColor(fillColor[1], fillColor[2], fillColor[3], fillColor[4] or 1) end
+                    if slot.border then slot.border:SetVertexColor(edgeColor[1], edgeColor[2], edgeColor[3], edgeColor[4] or 1) end
                     slot.ring:Hide()
                     if member then
                         local isReserved = member ~= g.owner and g.partyObserved and not g.partyObserved[member]
                         slot.text:Hide()
                         if roleIconIndex[memberRole] then
-                            setRoleIcon(slot.icon, memberRole); slot.icon:SetVertexColor(ROLE_ICON_DARK[1], ROLE_ICON_DARK[2], ROLE_ICON_DARK[3], 1)
+                            setRoleIcon(slot.icon, memberRole); slot.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
                             slot.icon:SetAlpha(isReserved and 0.45 or 1); slot.icon:Show()
                         else
                             slot.icon:Hide(); slot.text:SetText('?'); slot.text:Show()
@@ -1643,8 +1731,8 @@ local function createLfgView(f)
     local roleChoices = {
         {value = '', label = T('Роль: усі')},
         {value = 'tank', label = T('Танк')},
-        {value = 'healer', label = T('Хілер')},
-        {value = 'dps', label = T('Боєць (DPS)')},
+        {value = 'healer', label = T('Лікар')},
+        {value = 'dps', label = T('DPS')},
     }
     local roleDrop = CreateFrame('Frame', 'OldKrakenLfgRoleFilter', filterPanel, 'UIDropDownMenuTemplate')
     OldKraken.UIStyle.Dropdown(roleDrop, {rounded = true})
@@ -1813,10 +1901,11 @@ local function createLfgView(f)
     end
 
     local rolePillDefs = {
-        { key = 'tank', label = T('Танк'), width = 48, color = {0.40, 0.70, 1.0} },
-        { key = 'healer', label = T('Хілер'), width = 50, color = {0.41, 0.86, 0.55} },
-        { key = 'dps', label = 'DPS', width = 40, color = {1.0, 0.48, 0.43} },
+        { key = 'tank', label = T('Танк'), width = 22, color = {0.40, 0.70, 1.0} },
+        { key = 'healer', label = T('Лікар'), width = 22, color = {0.41, 0.86, 0.55} },
+        { key = 'dps', label = 'DPS', width = 22, color = {1.0, 0.48, 0.43} },
     }
+    local lfgMediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
 
     local lfgRows = {}
     for i = 1, LFG_ROWS_PER_PAGE do
@@ -1841,28 +1930,30 @@ local function createLfgView(f)
 
         row.rolePills = {}
         for _, def in ipairs(rolePillDefs) do
-            local pill
-            if OldKraken.UIStyle.PillBadge then
-                pill = OldKraken.UIStyle.PillBadge(row, def.label, 'neutral', {
-                    width = def.width, height = 20, fontSize = 11, rounded = true,
-                    customColors = { neutral = {def.color[1], def.color[2], def.color[3], 1} },
-                })
-            else
-                pill = CreateFrame('Frame', nil, row)
-                pill:SetSize(def.width, 20)
-                local txt = pill:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-                txt:SetPoint('CENTER'); txt:SetText(def.label)
-                txt:SetTextColor(def.color[1], def.color[2], def.color[3])
-            end
-            if type(pill.fillParts) == 'table' then
-                for _, t in ipairs(pill.fillParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.10) end
-            end
-            if type(pill.ringParts) == 'table' then
-                for _, t in ipairs(pill.ringParts) do t:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.45) end
-            end
-            if pill.label and type(pill.label.SetTextColor) == 'function' then
-                pill.label:SetTextColor(def.color[1], def.color[2], def.color[3])
-            end
+            local pill = CreateFrame('Frame', nil, row)
+            pill:SetSize(def.width, def.width)
+            pill.fill = pill:CreateTexture(nil, 'BACKGROUND')
+            pill.fill:SetAllPoints(pill)
+            pill.fill:SetTexture(lfgMediaBase .. 'PillFill.tga')
+            pill.fill:SetVertexColor(def.color[1] * 0.22, def.color[2] * 0.22, def.color[3] * 0.22, 0.96)
+            pill.border = pill:CreateTexture(nil, 'BORDER')
+            pill.border:SetAllPoints(pill)
+            pill.border:SetTexture(lfgMediaBase .. 'PillRing.tga')
+            pill.border:SetVertexColor(def.color[1], def.color[2], def.color[3], 0.88)
+            pill.icon = pill:CreateTexture(nil, 'OVERLAY')
+            pill.icon:SetPoint('CENTER')
+            pill.icon:SetSize(13, 13)
+            setRoleIcon(pill.icon, def.key)
+            pill.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+            pill:EnableMouse(true)
+            local roleTooltip = def.label
+            pill:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(roleTooltip)
+                GameTooltip:Show()
+            end)
+            pill:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
             pill:Hide()
             row.rolePills[def.key] = { frame = pill, width = def.width }
         end
@@ -1967,8 +2058,8 @@ local function createLfgView(f)
     local roleX = 16
     for _, item in ipairs({
         {key = 'tank', label = T('Танк'), color = {0.40, 0.70, 1.0}},
-        {key = 'healer', label = T('Хілер'), color = {0.41, 0.86, 0.55}},
-        {key = 'dps', label = T('Боєць (DPS)'), color = {1.0, 0.48, 0.43}},
+        {key = 'healer', label = T('Лікар'), color = {0.41, 0.86, 0.55}},
+        {key = 'dps', label = T('DPS'), color = {1.0, 0.48, 0.43}},
     }) do
         local rKey = item.key
         local cb = CreateFrame('CheckButton', nil, modal, 'UICheckButtonTemplate')
@@ -3228,6 +3319,38 @@ function Finder:Show(requestedTab)
     refresh()
 end
 
+function Finder:OpenLfgSignup()
+    self:Show('lfg')
+    if window and type(window.openLfgModal) == 'function' then
+        window.openLfgModal()
+    end
+end
+
+-- Navigation used by the read-only overview page: switches tab and shows the
+-- page from cached state only (no Connect, no people refresh, no network).
+function Finder:ShowReadOnly(requestedTab)
+    if self.active and (requestedTab == 'lfg' or requestedTab == 'all' or requestedTab == 'mine' or requestedTab == 'applications' or requestedTab == 'create') then
+        tab = requestedTab
+        selected = nil
+        offset = 0
+        requestOffset = 0
+    end
+    if OldKraken.UIHub then
+        OldKraken.UIHub:ShowPage('groups')
+    elseif self.active then
+        if not window then window = createWindow() end
+        window:Show()
+    end
+    if self.active then refresh(true) end
+end
+
+function Finder:OpenLfgSignupReadOnly()
+    self:ShowReadOnly('lfg')
+    if self.active and window and type(window.openLfgModal) == 'function' then
+        window.openLfgModal()
+    end
+end
+
 function Finder:Toggle()
     if OldKraken.UIHub and OldKraken.UIHub.frame and OldKraken.UIHub.frame:IsShown()
         and OldKraken.UIHub.currentPage == 'groups' then
@@ -3357,16 +3480,19 @@ local function paintAlertRoster(group)
             slots[i]={member=member,role='flex',memberRole=member and (i==1 and group.role or (group.memberRoles and group.memberRoles[member]) or '')}
         end
     end
-    local atlas={tank={0,67/256,67/256,134/256},healer={67/256,134/256,0,67/256},dps={67/256,134/256,67/256,134/256}}
+    local mediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
+    local mutedEdge = (OldKraken.UIStyle.Colors and OldKraken.UIStyle.Colors.buttonEdge) or {0.20, 0.23, 0.29, 0.85}
     for i=1,5 do
         local slot=slots[i]
         local control=groupAlert.roleSlots[i]
         if slot and not control then
             control=CreateFrame('Button',nil,groupAlert)
             control:SetSize(92,91); control:SetPoint('TOPLEFT',groupAlert,'TOPLEFT',116+(i-1)*98,-61)
-            control.ring=control:CreateTexture(nil,'BACKGROUND'); control.ring:SetSize(46,46); control.ring:SetPoint('TOP',control,'TOP',0,0)
-            control.ring:SetTexture('Interface\\AddOns\\OldKraken\\Media\\RoleSlot.tga')
-            control.icon=control:CreateTexture(nil,'ARTWORK'); control.icon:SetSize(36,36); control.icon:SetPoint('CENTER',control.ring,'CENTER',0,0)
+            control.fill=control:CreateTexture(nil,'BACKGROUND'); control.fill:SetSize(46,46); control.fill:SetPoint('TOP',control,'TOP',0,0)
+            control.fill:SetTexture(mediaBase .. 'PillFill.tga')
+            control.ring=control:CreateTexture(nil,'BORDER'); control.ring:SetSize(46,46); control.ring:SetPoint('TOP',control,'TOP',0,0)
+            control.ring:SetTexture(mediaBase .. 'PillRing.tga')
+            control.icon=control:CreateTexture(nil,'OVERLAY'); control.icon:SetSize(24,24); control.icon:SetPoint('CENTER',control.ring,'CENTER',0,0)
             control.label=control:CreateFontString(nil,'OVERLAY','GameFontHighlight')
             if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(control.label, 13, false) end
             control.label:SetShadowColor(0,0,0,1); control.label:SetShadowOffset(1,-1)
@@ -3428,18 +3554,44 @@ local function paintAlertRoster(group)
             if slot then
                 local member=slot.member
                 local displayedRole=member and (slot.memberRole or '') or slot.role
-                local coords=atlas[displayedRole]
+                local knownRole=roleIconIndex[displayedRole]~=nil
                 control.memberName=member; control.role=displayedRole; control.occupied=member~=nil; control.slotIndex=i
                 control:SetEnabled(member==nil and Finder:CanPerformRole(Finder.identity,displayedRole))
-                control.icon:SetTexture(coords and 'Interface\\LFGFrame\\UI-LFG-ICON-ROLES' or 'Interface\\Icons\\INV_Misc_QuestionMark')
-                if coords then control.icon:SetTexCoord(unpack(coords)) else control.icon:SetTexCoord(0,1,0,1) end
-                control.icon:SetDesaturated(not member); control.icon:SetAlpha(member and 1 or 0.4)
+                if knownRole then
+                    setRoleIcon(control.icon, displayedRole)
+                    control.icon:SetDesaturated(false)
+                    if member then
+                        local isReserved = member ~= group.owner and group.partyObserved and not group.partyObserved[member]
+                        control.icon:SetVertexColor(0.95, 0.96, 0.98, 1)
+                        control.icon:SetAlpha(isReserved and 0.55 or 1)
+                    else
+                        control.icon:SetVertexColor(0.63, 0.67, 0.73, 1)
+                        control.icon:SetAlpha(0.45)
+                    end
+                else
+                    control.icon:SetTexture('Interface\\Icons\\INV_Misc_QuestionMark')
+                    control.icon:SetTexCoord(0,1,0,1)
+                    control.icon:SetVertexColor(1,1,1,1)
+                    control.icon:SetDesaturated(not member)
+                    control.icon:SetAlpha(member and 1 or 0.4)
+                end
                 local state=not member and T('Вільне місце') or (member==group.owner and T('Автор збору') or (group.partyObserved and (group.partyObserved[member] and T('У групі') or T('Резерв')) or T('Стан групи невідомий')))
                 local isOwner = member ~= nil and member == group.owner
-                if not member then control.ring:SetVertexColor(0.4,0.44,0.5)
-                elseif isOwner then control.ring:SetVertexColor(1,0.82,0.25)
-                elseif group.partyObserved and not group.partyObserved[member] then control.ring:SetVertexColor(1,0.72,0.25)
-                else control.ring:SetVertexColor(0.3,1,0.55) end
+                if not member then
+                    local emptyFill = roleSlotColor(nil, false)
+                    control.fill:SetVertexColor(emptyFill[1], emptyFill[2], emptyFill[3], 0.92)
+                    control.ring:SetVertexColor(mutedEdge[1], mutedEdge[2], mutedEdge[3], 0.90)
+                else
+                    local baseCol = knownRole and roleSlotColor(displayedRole, true) or SLOT_NEUTRAL
+                    control.fill:SetVertexColor(baseCol[1] * 0.22, baseCol[2] * 0.22, baseCol[3] * 0.22, 0.96)
+                    if isOwner then
+                        control.ring:SetVertexColor(1, 0.82, 0.25, 0.95)
+                    elseif group.partyObserved and not group.partyObserved[member] then
+                        control.ring:SetVertexColor(1, 0.72, 0.25, 0.90)
+                    else
+                        control.ring:SetVertexColor(baseCol[1], baseCol[2], baseCol[3], 0.92)
+                    end
+                end
                 local info = member and ownerRecord(member)
                 local classColor = info and type(info.class) == 'string' and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.class]
                 local coloredMember = member
@@ -3587,11 +3739,11 @@ local function playAlertSound()
     end
 end
 
-local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isPreview)
+local function showAlert(title, subtitle, kind, key, dungeonId, rosterGroup, isPreview, suppressChatFallback)
     local isEvent = kind == 'event' or kind == 'event_signup'
     local isWorkshop = kind == 'workshop'
     if not shouldShowAlertBanner(kind, isPreview) then
-        if kind ~= 'group' and kind ~= 'request' then
+        if not suppressChatFallback and kind ~= 'group' and kind ~= 'request' then
             logAlert(title, subtitle, kind)
         end
         return
@@ -3849,6 +4001,29 @@ end)
 OldKraken:On('GUILD_EVENTS_CANCELLED', function(key, event)
     if not eventAlertsEnabled() then return end
     showAlert(T('Подію скасовано'), displayEventTitle(event) .. T(' · Автор: ') .. event.owner, 'event_signup', key, event.activity)
+end)
+OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
+    if not eventAlertsEnabled() or type(event) ~= 'table' then return end
+    local minutes = math.max(1, tonumber(mins) or 15)
+    local eventTitle = displayEventTitle(event)
+    local timeText = (type(event.when) == 'number' and type(date) == 'function') and date('%H:%M', event.when) or ''
+    local chatText
+    if timeText ~= '' then
+        chatText = string.format(T('Подія через %d хв: %s (%s)'), minutes, eventTitle, timeText)
+    else
+        chatText = string.format(T('Через %d хв: %s'), minutes, eventTitle)
+    end
+    if status == 'reserve' then chatText = chatText .. ' · ' .. T('Резерв') end
+    if OldKraken and type(OldKraken.Print) == 'function' then
+        OldKraken:Print(chatText)
+    end
+    local ownerText = (type(event.owner) == 'string' and event.owner ~= '') and event.owner or nil
+    local subtitleParts = {}
+    if status == 'reserve' then subtitleParts[#subtitleParts + 1] = T('Резерв') end
+    if timeText ~= '' then subtitleParts[#subtitleParts + 1] = timeText end
+    if ownerText then subtitleParts[#subtitleParts + 1] = ownerText end
+    local subtitle = table.concat(subtitleParts, ' · ')
+    showAlert(string.format(T('Через %d хв: %s'), minutes, eventTitle), subtitle, 'event', key, event.activity, nil, nil, true)
 end)
 OldKraken:On('GUILD_EVENTS_ALERT_SETTING', function()
     Finder:SyncAlertVisibility('event')
