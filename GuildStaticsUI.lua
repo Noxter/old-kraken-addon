@@ -3934,15 +3934,16 @@ local function renderRotation()
     previewLblHdr:SetText(T('Попередній перегляд експорту (Discord)'))
 
     local previewBody = makeLabel(previewPanel, 11, false, c.text)
-    previewBody:SetPoint('TOPLEFT', previewPanel, 'TOPLEFT', 10, -24)
+    previewBody:SetPoint('TOPLEFT', previewPanel, 'TOPLEFT', 10, -28)
     previewBody:SetWidth(CONTENT_W - 20)
     previewBody:SetJustifyH('LEFT')
     previewBody:SetJustifyV('TOP')
+    if previewBody.SetSpacing then previewBody:SetSpacing(4) end
     if previewBody.SetWordWrap then previewBody:SetWordWrap(true) end
     previewBody:SetText(previewText)
 
     local wrappedH = (previewBody.GetStringHeight and previewBody:GetStringHeight()) or 0
-    previewH = math.max(previewH, math.ceil(wrappedH) + 34)
+    previewH = math.max(previewH, math.ceil(wrappedH) + 38)
     previewPanel:SetSize(CONTENT_W, previewH)
 
     scrollChild:SetHeight(math.abs(previewY) + previewH + 20)

@@ -38,7 +38,7 @@
 
 ### `RaidCooldowns.lua` — Пасивний трекер кулдаунів рейду
 
-- Автоматизована перевірка: `python3 tests/test_raid_cooldowns.py` (TOC, відсутність legacy CLEU / `UnitGroupRolesAssigned` / заборонених маркерів, `RecordCast` для базового ID та альтернативного рангу за назвою, ігнор невідстежуваного спела, `IsEnabled`/`SetEnabled`, `ToggleLock`, `ToggleLayout`, `SetScale` clamping і `Reset`, wiring `/okr cd*`, Settings toggle та порядового тултіпа).
+- Автоматизована перевірка: `python3 tests/test_raid_cooldowns.py` (TOC, відсутність legacy CLEU / `UnitGroupRolesAssigned` / заборонених маркерів / глобального імені фрейму, `RecordCast` для базового ID та альтернативного рангу за назвою, ігнор невідстежуваного спела, `IsEnabled`/`SetEnabled`, `ToggleLock`, `ToggleLayout`, `SetScale` clamping і `Reset`, `RegisterEvent('UNIT_SPELLCAST_SUCCEEDED')` із фільтрацією `player`/`raid1`/`raid20`/`party4` і відсіюванням `target`/`raid1target`/`raid41`/`nameplate1`, ізоляція `ShowSample()` від `cfg.enabled` і очищення демо-таймерів при вході в реальний рейд, зняття `UNIT_SPELLCAST_SUCCEEDED` і `OnUpdate` на `Hide()`, wiring `/okr cd*`, Settings toggle та порядового тултіпа).
 - Локальна ручна перевірка у WoW Forever `1.60.1`: підтверджено `UNIT_SPELLCAST_SUCCEEDED` на `player` (`number spellID`), `C_Spell.GetSpellInfo`, перемикання `/okr cd test20` та `3C`/`1C`, `Lock`/`Free`, EN-переклад через `OldKraken.Translate`, масштабування `Ctrl + колесо миші` та нову сітку **Налаштувань** (`Інтерфейс та інструменти`, тултіп на `Розумні сповіщення`). Жива перевірка кастів від `raid1..raid40` у бою ще попереду.
 
 ### §64 — Закриті івенти зі статика та відкриття донабору

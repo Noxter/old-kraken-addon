@@ -482,7 +482,7 @@ local function createWidget()
     if type(CreateFrame) ~= 'function' then return nil end
     local UIStyle = OldKraken.UIStyle
     local c = (UIStyle and UIStyle.Colors) or {}
-    local f = CreateFrame('Frame', 'OldKrakenRaidCooldownsFrame', UIParent, 'BackdropTemplate')
+    local f = CreateFrame('Frame', nil, UIParent, 'BackdropTemplate')
     f:SetSize(PANEL_W, 60)
     f:SetFrameStrata('MEDIUM')
     f:SetMovable(true)
@@ -779,20 +779,33 @@ local function refreshRosterCache()
     end
 end
 
-local function registerGroupCastEvents()
-    if not eventFrame or type(eventFrame.RegisterUnitEvent) ~= 'function' then return end
-    if type(eventFrame.UnregisterEvent) == 'function' then
-        pcall(eventFrame.UnregisterEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED')
+local function isTrackedCastUnit(unit)
+    if type(unit) ~= 'string' then return false end
+    if unit == 'player' then return true end
+    local rIdx = unit:match('^raid(%d+)$')
+    if rIdx then
+        local n = tonumber(rIdx)
+        return n ~= nil and n >= 1 and n <= 40
     end
-    pcall(eventFrame.RegisterUnitEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player')
-    if type(IsInRaid) == 'function' and IsInRaid() then
-        local count = (type(GetNumGroupMembers) == 'function' and GetNumGroupMembers()) or 0
-        for i = 1, math.min(count, 40) do
-            pcall(eventFrame.RegisterUnitEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid' .. i)
+    local pIdx = unit:match('^party(%d+)$')
+    if pIdx then
+        local n = tonumber(pIdx)
+        return n ~= nil and n >= 1 and n <= 4
+    end
+    return false
+end
+
+local function registerGroupCastEvents()
+    if not eventFrame then return end
+    local cfg = getSettings()
+    local shouldTrack = (cfg and cfg.enabled == true) and not RC._sampleShown
+    if shouldTrack then
+        if type(eventFrame.RegisterEvent) == 'function' then
+            pcall(eventFrame.RegisterEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED')
         end
-    elseif type(IsInGroup) == 'function' and IsInGroup() then
-        for i = 1, 4 do
-            pcall(eventFrame.RegisterUnitEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'party' .. i)
+    else
+        if type(eventFrame.UnregisterEvent) == 'function' then
+            pcall(eventFrame.UnregisterEvent, eventFrame, 'UNIT_SPELLCAST_SUCCEEDED')
         end
     end
 end
@@ -841,7 +854,10 @@ function RC:Show()
     if cfg then cfg.enabled = true end
     local f = createWidget()
     if not f then return false end
-    self._sampleShown = false
+    if self._sampleShown then
+        activeTimers = {}
+        self._sampleShown = false
+    end
     refreshRosterCache()
     registerGroupCastEvents()
     f:Show()
@@ -852,7 +868,11 @@ end
 function RC:Hide()
     local cfg = getSettings()
     if cfg then cfg.enabled = false end
-    self._sampleShown = false
+    if self._sampleShown then
+        activeTimers = {}
+        self._sampleShown = false
+    end
+    registerGroupCastEvents()
     if widget then widget:Hide() end
     return true
 end
@@ -991,12 +1011,10 @@ function RC:ShowSample(mode)
             expiresAt = now + sm.rem,
         }
     end
-    local cfg = getSettings()
-    if cfg then cfg.enabled = true end
     local f = createWidget()
     if not f then return false end
-    registerGroupCastEvents()
     self._sampleShown = true
+    registerGroupCastEvents()
     f:Show()
     self:RefreshUI()
     return true
@@ -1008,24 +1026,44 @@ function RC:Initialize()
     eventFrame = CreateFrame('Frame')
     eventFrame:SetScript('OnEvent', function(_, event, unit, _, spellId)
         if event == 'GROUP_ROSTER_UPDATE' or event == 'PLAYER_ENTERING_WORLD' then
+            local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+            local cfg = getSettings()
+            if RC._sampleShown then
+                if not inRaid then return end
+                activeTimers = {}
+                RC._sampleShown = false
+                refreshRosterCache()
+                registerGroupCastEvents()
+                if cfg and cfg.enabled == true then
+                    if not (widget and widget:IsShown()) then
+                        local f = createWidget()
+                        if f then f:Show() end
+                    end
+                    if widget and widget:IsShown() then RC:RefreshUI() end
+                elseif widget and widget:IsShown() then
+                    widget:Hide()
+                end
+                return
+            end
             refreshRosterCache()
             registerGroupCastEvents()
-            local cfg = getSettings()
             if cfg and cfg.enabled == true then
-                local inRaid = type(IsInRaid) == 'function' and IsInRaid()
                 if inRaid then
                     if not (widget and widget:IsShown()) then
                         local f = createWidget()
                         if f then f:Show() end
                     end
                     if widget and widget:IsShown() then RC:RefreshUI() end
-                elseif widget and widget:IsShown() and not RC._sampleShown then
+                elseif widget and widget:IsShown() then
                     widget:Hide()
                 end
             elseif widget and widget:IsShown() then
                 RC:RefreshUI()
             end
         elseif event == 'UNIT_SPELLCAST_SUCCEEDED' then
+            local cfg = getSettings()
+            if RC._sampleShown or not (cfg and cfg.enabled == true) then return end
+            if not isTrackedCastUnit(unit) then return end
             RC:RecordCast(unit, spellId)
         end
     end)
