@@ -6004,19 +6004,6 @@ SlashCmdList["OLDKRAKEN"] = function(message)
     elseif command == 'cd reset' then
         if OldKraken.RaidCooldowns then OldKraken.RaidCooldowns:Reset() end
         return
-    elseif command == 'cd layout' or command == 'cd mode' then
-        if OldKraken.RaidCooldowns then
-            local mode = OldKraken.RaidCooldowns:ToggleLayout()
-            chatInfo(mode == 'columns' and T('Кулдауни рейду: 3 колонки (Варіант Б).') or T('Кулдауни рейду: компактні іконки (Варіант А).'))
-        end
-        return
-    elseif command:match('^cd scale%s+[%d%.]+$') then
-        local val = tonumber(command:match('^cd scale%s+([%d%.]+)$'))
-        if OldKraken.RaidCooldowns and val then
-            local applied = OldKraken.RaidCooldowns:SetScale(val)
-            chatInfo(string.format(T('Кулдауни рейду: масштаб %d%%.'), math.floor(applied * 100 + 0.5)))
-        end
-        return
     elseif command == 'new' or command == 'whatsnew' then
         if OldKraken.WhatsNew then OldKraken.WhatsNew:Show(true) end
         return

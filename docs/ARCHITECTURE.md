@@ -363,9 +363,9 @@ for test in tests/test_*.py; do python "$test" || exit 1; done
 - Тимчасовий preview (`/okr cd test` / `/okr cd test20`) **не змінює** постійний `cfg.enabled`, ігнорує реальні касти й автоматично очищається (разом із демо-таймерами) при переході в реальний рейд (`GROUP_ROSTER_UPDATE`) або виклику `Show()`/`Hide()`. Віджет створюється безіменним (`CreateFrame('Frame', nil, ...)`), щоб не додавати глобальних імен.
 - Відстежує 13 базових КД (Druid: `Rebirth`, `Innervate`, `Tranquility`; Warrior: `Shield Wall`, `Last Stand`, `Challenging Shout`; Paladin: `Lay on Hands`, `Divine Shield`, `Blessing of Protection`, `Divine Intervention`; Shaman: `Mana Tide Totem`; Priest: `Power Infusion`; Warlock: `Soulstone`).
 - Два режими відображення в одному перетягуваному віджеті: `compact` (панель іконок із лічильником готових + тултіп по одному ніку на рядок + активні смужки) та `columns` (3 колонки: `Сейви`, `Хіл / Мана`, `БР / Утиліті`).
-- Кнопки заголовка: `3C`/`1C` (перемикач режиму), `Lock`/`Free` (блокування перетягування), `×` (закриття). Масштабування `0.75–1.35` (`Ctrl + колесо миші` або `/okr cd scale`).
+- Кнопки заголовка: `3C`/`1C` (перемикач режиму), `Lock`/`Free` (блокування перетягування), `×` (закриття). Масштабування `0.75–1.35` (`Ctrl + колесо миші`).
 - Opt-in автопоказ у рейді (`DB.settings.raidCooldowns.enabled`, за замовчуванням `false`) через блок **«Інтерфейс та інструменти»** на реорганізованій сторінці **Налаштування** (`UIHub.lua`: 3 панелі в лівій колонці — *Мова інтерфейсу*, *Сповіщення* із тултіпом на *Розумні сповіщення*, *Інтерфейс та інструменти* — без перекриття GM-блоку *Discord гільдії*).
-- Команди: `/okr cd`, `/okr cd test`, `/okr cd test20`, `/okr cd layout`, `/okr cd scale <0.75..1.35>`, `/okr cd reset`. `OnUpdate` активний лише коли панель показана і є активні таймери (throttle `0.25` с).
+- Команди: `/okr cd`, `/okr cd test`, `/okr cd test20`, `/okr cd reset`. `OnUpdate` активний лише коли панель показана і є активні таймери (throttle `0.25` с).
 
 ---
 
