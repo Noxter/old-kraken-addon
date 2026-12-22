@@ -1161,6 +1161,50 @@ def test_workshop_orders_worelay_suppression():
     ''')
 
 
+def test_workshop_orders_woresr_third_party_suppression_and_actor_query():
+    mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
+    make_client = mod['client']
+    relay = make_client('Bob')
+    relay.execute('''
+        local pack = OldKraken.GroupFinder._pack
+        local orderId = '100-1'
+        local matching = pack({ 'Alice Mon', orderId, 'Carol Mon', 'offer', '10', '0', 'ok', '2' })
+        local wrongVersion = pack({ 'Alice Mon', orderId, 'Carol Mon', 'offer', '9', '0', 'ok', '2' })
+        local lowerRev = pack({ 'Alice Mon', orderId, 'Carol Mon', 'offer', '10', '0', 'ok', '1' })
+
+        -- 1. Receive WORESULT for Carol -> schedules WORESR relay
+        outgoing = {}
+        handlers.WORESULT('Alice Mon', 'GUILD', matching)
+
+        -- Mismatched third-party WORESR (wrong version / lower rev) must NOT cancel queued relay
+        handlers.WORESR('Dave Mon', 'GUILD', wrongVersion)
+        handlers.WORESR('Eve Mon', 'GUILD', lowerRev)
+        clock = clock + 25; for _, f in ipairs(timers) do f() end
+        local sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WORESR' then sent = sent + 1 end end
+        assert(sent == 1, 'mismatched third-party WORESR must not suppress queued relay, got ' .. sent)
+
+        -- 2. Re-queue via WOQUERY from Carol, then identical third-party WORESR cancels it
+        clock = clock + 35
+        outgoing = {}
+        handlers.WOQUERY('Carol Mon', 'GUILD', '')
+        handlers.WORESR('Dave Mon', 'GUILD', matching)
+        clock = clock + 25; for _, f in ipairs(timers) do f() end
+        sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WORESR' then sent = sent + 1 end end
+        assert(sent == 0, 'identical third-party WORESR must cancel queued relay, got ' .. sent)
+
+        -- 3. Explicit WOQUERY from Carol right after (< 30s) MUST still reschedule WORESR
+        clock = clock + 5
+        outgoing = {}
+        handlers.WOQUERY('Carol Mon', 'GUILD', '')
+        clock = clock + 25; for _, f in ipairs(timers) do f() end
+        sent = 0
+        for _, p in ipairs(outgoing) do if p[1] == 'WORESR' then sent = sent + 1 end end
+        assert(sent == 1, 'explicit WOQUERY from actor must still schedule WORESR, got ' .. sent)
+    ''')
+
+
 def test_workshop_recipes_first_open_perf_labels():
     mod = runpy.run_path(str(ROOT / 'tests/test_workshop_orders.py'))
     make_client = mod['client']
@@ -3501,6 +3545,7 @@ if __name__ == '__main__':
     test_group_finder_people_party_only_and_index_reuse()
     test_comm_traffic_counters_and_commands()
     test_workshop_orders_worelay_suppression()
+    test_workshop_orders_woresr_third_party_suppression_and_actor_query()
     test_workshop_wkrelay_suppression()
     test_workshop_orders_roster_burst_coalescing()
     test_workshop_recipes_first_open_perf_labels()
