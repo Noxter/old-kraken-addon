@@ -9,9 +9,9 @@ local HISTORY_TAB = 'history'
 local CARDS = {
     {
         title = 'Планувальник ротації',
-        desc = 'Пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та кнопка «Застосувати» в рейді.',
+        desc = 'Для РЛів: пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
         icon = 'Interface\\Icons\\INV_Misc_GroupLooking',
-        tab = 'statics',
+        tab = 'rotation',
         showOpenButton = true,
     },
     {
@@ -46,10 +46,28 @@ function WhatsNew:GetCards()
     return CARDS
 end
 
+local function findOwnedStaticId()
+    local statics = OldKraken.GuildStatics
+    if not statics or type(statics.GetPlayerIdentity) ~= 'function' or type(statics.ListStatics) ~= 'function' then
+        return nil
+    end
+    local me = statics:GetPlayerIdentity()
+    if not me or me == '' then return nil end
+    for _, item in ipairs(statics:ListStatics() or {}) do
+        if item and item.rl == me and item.id then
+            return item.id
+        end
+    end
+    return nil
+end
+
 function WhatsNew:CanOpenTab(tabKey)
     if tabKey == 'settings' then
         local comm = OldKraken.Communication
         return comm and type(comm.CanEditGuildDiscord) == 'function' and comm:CanEditGuildDiscord() == true
+    elseif tabKey == 'rotation' then
+        local statics = OldKraken.GuildStatics
+        return statics and type(statics.OpenRotation) == 'function' and findOwnedStaticId() ~= nil
     elseif tabKey == 'freeAgents' then
         local statics = OldKraken.GuildStatics
         return statics and type(statics.ShowFreeAgents) == 'function'
@@ -131,6 +149,8 @@ local function openTab(tabKey)
         OldKraken.GuildRoster:ShowList()
     elseif tabKey == 'groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
         OldKraken.GroupFinder:Show('lfg')
+    elseif tabKey == 'rotation' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenRotation) == 'function' then
+        OldKraken.GuildStatics:OpenRotation(findOwnedStaticId())
     elseif tabKey == 'freeAgents' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.ShowFreeAgents) == 'function' then
         OldKraken.GuildStatics:ShowFreeAgents()
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then

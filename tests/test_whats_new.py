@@ -146,7 +146,20 @@ lua.execute('''
         },
     }
     OldKraken.GroupFinder = { Show = function(self, requestedTab) groupFinderRequestedTab = requestedTab end }
-    OldKraken.GuildStatics = { ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end }
+    ownsStatic = true
+    openedRotationId = nil
+    OldKraken.GuildStatics = {
+        ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end,
+        GetPlayerIdentity = function() return 'Leader' end,
+        ListStatics = function()
+            if ownsStatic then return { { id = 'st_rl_1', rl = 'Leader' } } end
+            return { { id = 'st_other', rl = 'OtherRL' } }
+        end,
+        OpenRotation = function(self, staticId)
+            openedRotationId = staticId
+            OldKraken.UIHub:ShowPage('statics')
+        end,
+    }
     discordCanEdit = false
     OldKraken.Communication = { CanEditGuildDiscord = function() return discordCanEdit end }
     OldKraken.GuildRosterHistory:CreateEmbedded(nil, activateHistoryTab)
@@ -215,10 +228,10 @@ lua.execute('''
     local expected = {
         {
             title = 'Планувальник ротації',
-            desc = 'Пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та кнопка «Застосувати» в рейді.',
+            desc = 'Для РЛів: пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
             enTitle = 'Rotation Planner',
-            enDesc = 'Boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
-            tab = 'statics',
+            enDesc = 'For raid leaders: boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            tab = 'rotation',
             showOpenButton = true,
         },
         {
@@ -281,7 +294,14 @@ lua.execute('''
         end
     end
     openButtons[1].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'statics', 'rotation planner card must open the Statics page')
+    assert(openedRotationId == 'st_rl_1', 'rotation planner card must open the RL static directly on Rotation')
+    assert(shownPages[#shownPages] == 'statics', 'OpenRotation must open the Statics page')
+
+    -- Rotation shortcut is hidden when player does not lead a static.
+    ownsStatic = false
+    assert(wn:CanOpenTab('rotation') == false, 'non-RL must not see the rotation planner shortcut')
+    ownsStatic = true
+    assert(wn:CanOpenTab('rotation') == true, 'RL with static must see the rotation planner shortcut')
 
     -- Roster management shortcut is hidden without rank permission.
     canManageRoster = false
