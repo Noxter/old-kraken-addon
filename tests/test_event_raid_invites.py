@@ -151,6 +151,40 @@ gameRoles={tank=true,healer=true,dps=false}
 assert(events:Signup(key,'tank') and events:Signup(key,'healer'))
 assert(not events:Signup(key,'dps'))
 assert(events:Signup(key,'leave'))
-e.cancelled=true; assert(not events:InviteAll(key))
+-- Single invite failure must warn once and continue inviting remaining accepted players.
+do
+    local origInvite = C_PartyInfo.InviteUnit
+    local failedOnce = {}
+    local retryInvites = {}
+    local chatErrors = 0
+    local origPrint = DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage
+    local errHook = print
+    _G.print = function(msg)
+        if type(msg) == 'string' and msg:find('не вдалося надіслати запрошення', 1, true) then
+            chatErrors = chatErrors + 1
+        else
+            errHook(msg)
+        end
+    end
+    e.cancelled = false
+    inRaid = true
+    size = 2
+    C_PartyInfo.InviteUnit = function(name)
+        if name == 'Accepted 1' and not failedOnce[name] then
+            failedOnce[name] = true
+            return false
+        end
+        retryInvites[#retryInvites + 1] = name
+        return true
+    end
+    assert(events:InviteAll(key))
+    for i = 1, 10 do events:PumpRaidInvites() end
+    _G.print = errHook
+    C_PartyInfo.InviteUnit = origInvite
+    assert(failedOnce['Accepted 1'], 'expected Accepted 1 to be attempted and fail once')
+    assert(#retryInvites == 5, 'remaining accepted players must still be invited after single failure, got ' .. #retryInvites)
+    e.cancelled = true
+end
+assert(not events:InviteAll(key))
 ''')
 print('PASS: raid selection auto-title, owner controls, accepted-only individual/batch invitations, existing-member skips, solo party limits, raid conversion, combat and permission guards')

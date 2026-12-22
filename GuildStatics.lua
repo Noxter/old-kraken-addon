@@ -465,9 +465,90 @@ local function countItems(tbl)
     return n
 end
 
-local function isMemberOnline(name)
+local function buildOnlineLookup()
+    local lookup = { mode = 'fallback', byName = {}, byFull = {}, noRealm = {}, roster = nil }
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        local ok, total = pcall(GetNumGuildMembers)
+        if ok and type(total) == 'number' and total > 0 then
+            lookup.mode = 'guild'
+            local byName, byFull, noRealm = lookup.byName, lookup.byFull, lookup.noRealm
+            for i = 1, total do
+                local success, member, _, _, _, _, _, _, _, isOnline = pcall(GetGuildRosterInfo, i)
+                if success and not isSecret(member) and type(member) == 'string' then
+                    local memberName, memberRealm = member:match('^([^%s%-]+)[%s%-](.+)$')
+                    memberName = memberName or member
+                    if memberRealm then memberRealm = memberRealm:gsub('%-', ' ') end
+                    local online = not isSecret(isOnline) and isOnline == true
+                    local entry = byName[memberName]
+                    if entry then
+                        entry.count = entry.count + 1
+                        entry.online = online
+                    else
+                        byName[memberName] = { count = 1, online = online }
+                    end
+                    if memberRealm then
+                        local fullKey = memberName .. '\001' .. memberRealm
+                        local fEntry = byFull[fullKey]
+                        if fEntry then
+                            fEntry.count = fEntry.count + 1
+                            fEntry.online = online
+                        else
+                            byFull[fullKey] = { count = 1, online = online }
+                        end
+                    else
+                        local nEntry = noRealm[memberName]
+                        if nEntry then
+                            nEntry.count = nEntry.count + 1
+                            nEntry.online = online
+                        else
+                            noRealm[memberName] = { count = 1, online = online }
+                        end
+                    end
+                end
+            end
+            return lookup
+        end
+    end
+    if OldKraken.Roster and type(OldKraken.Roster.members) == 'table' then
+        local roster = {}
+        for _, m in ipairs(OldKraken.Roster.members) do
+            if m.name and roster[m.name] == nil then
+                roster[m.name] = (m.online == true)
+            end
+        end
+        lookup.roster = roster
+    end
+    return lookup
+end
+
+local function isMemberOnline(name, lookup)
     if type(name) ~= 'string' or name == '' then return false end
     if identity and name == identity then return true end
+    if lookup then
+        if lookup.mode == 'guild' then
+            local wantedName, wantedRealm = name:match('^([^%s%-]+)[%s%-](.+)$')
+            wantedName = wantedName or name
+            if wantedRealm then wantedRealm = wantedRealm:gsub('%-', ' ') end
+            if not wantedRealm then
+                local entry = lookup.byName[wantedName]
+                return entry ~= nil and entry.count == 1 and entry.online
+            end
+            local fEntry = lookup.byFull[wantedName .. '\001' .. wantedRealm]
+            local nEntry = lookup.noRealm[wantedName]
+            local matches = (fEntry and fEntry.count or 0) + (nEntry and nEntry.count or 0)
+            if matches ~= 1 then return false end
+            if fEntry and fEntry.count == 1 then return fEntry.online end
+            return nEntry ~= nil and nEntry.online
+        end
+        if lookup.roster then
+            local r = lookup.roster[name]
+            if r ~= nil then return r end
+        end
+        if comm and type(comm.HasRosterAddon) == 'function' and comm:HasRosterAddon(name) then
+            return true
+        end
+        return false
+    end
     if type(GetNumGuildMembers)=='function' and type(GetGuildRosterInfo)=='function' then
         local ok,total=pcall(GetNumGuildMembers)
         if ok and type(total)=='number' and total>0 then
@@ -1547,11 +1628,11 @@ local function isInStaticRoster(s, name)
     return false
 end
 
-local function isInvitableMember(s, name)
+local function isInvitableMember(s, name, lookup)
     return isInStaticRoster(s, name)
         and identity ~= nil
         and name ~= identity
-        and isMemberOnline(name)
+        and isMemberOnline(name, lookup)
         and not alreadyGrouped(name)
 end
 
@@ -1559,8 +1640,9 @@ function Statics:HasInvitableMembers(staticId)
     if not ensureStorage() or not identity or type(staticId) ~= 'string' then return false end
     local s = storage.items[staticId]
     if not s or s.rl ~= identity or type(s.roster) ~= 'table' then return false end
+    local lookup = buildOnlineLookup()
     for _, m in ipairs(s.roster) do
-        if m.reserve ~= true and m.name and m.name ~= identity and isMemberOnline(m.name) and not alreadyGrouped(m.name) then
+        if m.reserve ~= true and m.name and m.name ~= identity and isMemberOnline(m.name, lookup) and not alreadyGrouped(m.name) then
             return true
         end
     end
@@ -1572,10 +1654,11 @@ function Statics:GetInvitableMembers(staticId)
     if not ensureStorage() or not identity or type(staticId) ~= 'string' then return out end
     local s = storage.items[staticId]
     if not s or s.rl ~= identity or type(s.roster) ~= 'table' then return out end
+    local lookup = buildOnlineLookup()
     local seen = {}
     for _, m in ipairs(s.roster) do
         local name = m.name
-        if m.reserve ~= true and name and not seen[name] and name ~= identity and isMemberOnline(name) and not alreadyGrouped(name) then
+        if m.reserve ~= true and name and not seen[name] and name ~= identity and isMemberOnline(name, lookup) and not alreadyGrouped(name) then
             seen[name] = true
             out[#out + 1] = name
         end
@@ -1583,9 +1666,9 @@ function Statics:GetInvitableMembers(staticId)
     return out
 end
 
-local function hasRemainingInvitable(s, job)
+local function hasRemainingInvitable(s, job, lookup)
     for i = job.index, #job.names do
-        if isInvitableMember(s, job.names[i]) then
+        if isInvitableMember(s, job.names[i], lookup) then
             return true
         end
     end
@@ -1604,7 +1687,8 @@ function Statics:PumpInvites()
         inviteJob = nil
         return
     end
-    if not hasRemainingInvitable(s, job) then
+    local lookup = buildOnlineLookup()
+    if not hasRemainingInvitable(s, job, lookup) then
         inviteJob = nil
         return
     end
@@ -1646,7 +1730,7 @@ function Statics:PumpInvites()
     while job.index <= #job.names do
         local name = job.names[job.index]
         job.index = job.index + 1
-        if isInvitableMember(s, name) then
+        if isInvitableMember(s, name, lookup) then
             local invite = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
             if type(invite) ~= 'function' then
                 inviteJob = nil
@@ -1655,12 +1739,18 @@ function Statics:PumpInvites()
             end
             local ok, result = pcall(invite, name)
             if not ok or result == false then
-                inviteJob = nil
-                chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
+                job.failed = (job.failed or 0) + 1
+                if not job.warnedFail then
+                    job.warnedFail = true
+                    chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
+                end
+                if not hasRemainingInvitable(s, job, lookup) then
+                    inviteJob = nil
+                end
                 return
             end
             if not inRaid then job.sentSolo = job.sentSolo + 1 end
-            if not hasRemainingInvitable(s, job) then
+            if not hasRemainingInvitable(s, job, lookup) then
                 inviteJob = nil
             end
             return
@@ -1686,10 +1776,11 @@ function Statics:InviteAll(staticId)
     if not inviteJob then
         inviteJob = { staticId = staticId, names = {}, seen = {}, index = 1, sentSolo = 0, expires = monotonicTime() + 300 }
     end
+    local lookup = buildOnlineLookup()
     local added = 0
     for _, m in ipairs(s.roster or {}) do
         local name = m.name
-        if name and isInvitableMember(s, name) and not inviteJob.seen[name] then
+        if name and isInvitableMember(s, name, lookup) and not inviteJob.seen[name] then
             inviteJob.names[#inviteJob.names + 1] = name
             inviteJob.seen[name] = true
             added = added + 1

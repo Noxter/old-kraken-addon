@@ -985,7 +985,15 @@ function Events:PumpRaidInvites()
             local invite=C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
             if type(invite)~='function' then raidInvites=nil; chatError(T('Old Kraken: API запрошень недоступний.')); return end
             local ok,result=pcall(invite,name)
-            if not ok or result==false then raidInvites=nil; chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.')); return end
+            if not ok or result==false then
+                job.failed=(job.failed or 0)+1
+                if not job.warnedFail then
+                    job.warnedFail=true
+                    chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
+                end
+                if job.index>#job.names and inRaid then raidInvites=nil end
+                return
+            end
             if not inRaid then job.sentSolo=job.sentSolo+1 end
             return
         end

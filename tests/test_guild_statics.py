@@ -1078,6 +1078,60 @@ def test_mass_invite_small_queue_finishes_without_raid_convert():
     ''')
 
 
+def test_mass_invite_single_failure_continues_and_caches_roster():
+    lua = make_invite_env('Лидер')
+    lua.execute('''
+        local S = OldKraken.GuildStatics
+        local frames = _G._GetCreatedFrames()
+        local pumpFrame = frames[#frames]
+
+        -- Single GetGuildRosterInfo scan per PumpInvites pass (not O(N*G))
+        local rosterCalls = 0
+        local guild = {
+            { 'Лидер-Forever', true },
+            { 'Гравець1-Forever', true },
+            { 'Гравець2-Forever', true },
+            { 'Гравець3-Forever', true },
+            { 'Гравець4-Forever', true },
+            { 'Гравець5-Forever', true },
+            { 'Гравець6-Forever', true },
+        }
+        _G.GetNumGuildMembers = function() return #guild end
+        _G.GetGuildRosterInfo = function(i)
+            rosterCalls = rosterCalls + 1
+            local row = guild[i]
+            if not row then return nil end
+            return row[1], nil, nil, nil, nil, nil, nil, nil, row[2]
+        end
+
+        _G._IN_RAID = true
+        _G._GROUP_COUNT = 2
+        local origInvite = C_PartyInfo.InviteUnit
+        C_PartyInfo.InviteUnit = function(name)
+            if name == 'Гравець2' then return false end
+            if name == 'Гравець4' then error('transient error') end
+            return origInvite(name)
+        end
+
+        rosterCalls = 0
+        assert(S:InviteAll(_G._SID) == true)
+        -- InviteAll scans once (#guild) + PumpInvites scans once (#guild)
+        assert(rosterCalls == #guild * 2, 'Expected 1 guild scan per pass, got ' .. tostring(rosterCalls))
+
+        for i = 1, 8 do
+            pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        end
+        assert(#_G._INVITES == 4, 'Remaining 4 players must still be invited despite 2 failures, got ' .. #_G._INVITES)
+        assert(#_G._CHAT_ERRORS == 1, 'Error must be warned once per job, got ' .. #_G._CHAT_ERRORS)
+        assert(pumpFrame.shown == false, 'Frame must hide once queue is exhausted')
+
+        -- Verify realm ambiguity semantics are preserved in cached lookup
+        guild[#guild + 1] = { 'Гравець1-OtherRealm', true }
+        assert(S:IsPlayerOnline('Гравець1') == false)
+        assert(S:IsPlayerOnline('Гравець1-Forever') == true)
+    ''')
+
+
 def test_free_agents_relay_and_tombstone_protection():
     lua = make_env(player_name='Noxter')
     lua.execute('''
@@ -2366,6 +2420,7 @@ if __name__ == '__main__':
     test_mass_invite_convert_cooldown_combat_and_permissions()
     test_mass_invite_raid_cap_40_and_expiry()
     test_mass_invite_small_queue_finishes_without_raid_convert()
+    test_mass_invite_single_failure_continues_and_caches_roster()
     test_free_agents_relay_and_tombstone_protection()
     test_free_agents_alt_ownership_and_publish_guard()
     test_free_agents_invite_security_idempotency_drop_and_throttle()
