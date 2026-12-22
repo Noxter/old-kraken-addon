@@ -356,5 +356,15 @@ for test in tests/test_*.py; do python "$test" || exit 1; done
 
 **`validate-pr.yml` і packaging-воркфлоу парсять TOC через `awk`** — файл, доданий у TOC і відсутній на диску, валить CI або пакування. Alpha ZIP не є частиною звичайного циклу інтеграції: власник оновлює локальну копію `alpha` через Git і розгортає її локальним deploy-скриптом. Ручне пакування залишається доступним для зовнішніх тестувальників або передачі ZIP без Git.
 
+## 14. RaidCooldowns.lua (пасивний трекер кулдаунів рейду)
+
+- Окремий легкий модуль (`OldKraken.RaidCooldowns`), підключений у `OldKraken.toc` одразу після `GuildStaticsUI.lua`. Без мережевого трафіку, XML, зовнішніх бібліотек і `SCHEMA_VERSION` міграцій.
+- Через відсутність legacy CLEU API у WoW Forever `1.60.1` (`CombatLogGetCurrentEventInfo == nil`) використовує `RegisterUnitEvent('UNIT_SPELLCAST_SUCCEEDED', unit)` (`player`, `party1..4`, `raid1..40`) + `C_Spell.GetSpellInfo` (матчинг за `spellID` і локалізованою назвою для всіх рангів). `UnitGroupRolesAssigned` не використовується.
+- Відстежує 13 базових КД (Druid: `Rebirth`, `Innervate`, `Tranquility`; Warrior: `Shield Wall`, `Last Stand`, `Challenging Shout`; Paladin: `Lay on Hands`, `Divine Shield`, `Blessing of Protection`, `Divine Intervention`; Shaman: `Mana Tide Totem`; Priest: `Power Infusion`; Warlock: `Soulstone`).
+- Два режими відображення в одному перетягуваному віджеті: `compact` (панель іконок із лічильником готових + тултіп по одному ніку на рядок + активні смужки) та `columns` (3 колонки: `Сейви`, `Хіл / Мана`, `БР / Утиліті`).
+- Кнопки заголовка: `3C`/`1C` (перемикач режиму), `Lock`/`Free` (блокування перетягування), `×` (закриття). Масштабування `0.75–1.35` (`Ctrl + колесо миші` або `/okr cd scale`).
+- Opt-in автопоказ у рейді (`DB.settings.raidCooldowns.enabled`, за замовчуванням `false`) через блок **«Інтерфейс та інструменти»** на реорганізованій сторінці **Налаштування** (`UIHub.lua`: 3 панелі в лівій колонці — *Мова інтерфейсу*, *Сповіщення* із тултіпом на *Розумні сповіщення*, *Інтерфейс та інструменти* — без перекриття GM-блоку *Discord гільдії*).
+- Команди: `/okr cd`, `/okr cd test`, `/okr cd test20`, `/okr cd layout`, `/okr cd scale <0.75..1.35>`, `/okr cd reset`. `OnUpdate` активний лише коли панель показана і є активні таймери (throttle `0.25` с).
+
 ---
 

@@ -33,6 +33,7 @@ WorkshopOrders.lua
 WorkshopDeliveries.lua
 GuildStatics.lua
 GuildStaticsUI.lua
+RaidCooldowns.lua
 Minimap.lua
 ChatLayoutSwitcher.lua
 WhatsNew.lua

@@ -3273,7 +3273,7 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
         local applyBtn = makeButton(box, 'primary', { rounded = true })
         applyBtn:SetSize(134, 26)
         applyBtn:SetPoint('BOTTOMRIGHT', box, 'BOTTOMRIGHT', -14, 8)
-        applyBtn:SetText(T('Застосувати імпорт'))
+        applyBtn:SetText(T('Імпортувати'))
         applyBtn:Hide()
         hint:SetPoint('RIGHT', applyBtn, 'LEFT', -10, 0)
         applyBtn:SetScript('OnClick', function()
@@ -3301,7 +3301,7 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
             if mode == 'import' then
                 box.editBox:SetHeight(280)
                 box.editBox:SetText('')
-                box.hint:SetText(T('Вставте TSV із Google Таблиць / Excel (A5:D..., Ctrl+V або Shift+Insert) і натисніть «Застосувати імпорт».'))
+                box.hint:SetText(T('Вставте TSV із Google Таблиць / Excel (A5:D..., Ctrl+V або Shift+Insert) і натисніть «Імпортувати».'))
                 box.applyBtn:Show()
                 if box.editBox.SetCursorPosition then box.editBox:SetCursorPosition(0) end
                 if box.editBox.SetFocus then box.editBox:SetFocus() end
@@ -3508,6 +3508,7 @@ local function renderRotation()
             canApply, applyReason = Statics:CanApplyRotation()
         end
         setBtnEnabled(applyBtn, canApply)
+        if applyBtn.SetMotionScriptsWhileDisabled then applyBtn:SetMotionScriptsWhileDisabled(true) end
         local APPLY_REASON_TEXT = {
             not_in_raid = T('Доступно лише у рейді.'),
             no_permission = T('Потрібні права лідера або помічника рейду.'),
@@ -3560,6 +3561,7 @@ local function renderRotation()
         syncRaidBtn:SetText(T('+ Із рейду'))
         local canSyncRaid = type(IsInRaid) == 'function' and IsInRaid() and type(GetRaidRosterInfo) == 'function'
         setBtnEnabled(syncRaidBtn, canSyncRaid)
+        if syncRaidBtn.SetMotionScriptsWhileDisabled then syncRaidBtn:SetMotionScriptsWhileDisabled(true) end
         syncRaidBtn:SetScript('OnEnter', function(self)
             if not GameTooltip then return end
             GameTooltip:SetOwner(self, 'ANCHOR_TOP')
