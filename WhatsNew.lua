@@ -8,28 +8,28 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Огляд гільдії',
-        desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
-        icon = 'Interface\\Icons\\INV_Misc_Map_01',
-        tab = 'pulse',
+        title = 'Планувальник ротації',
+        desc = 'Пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та кнопка «Застосувати» в рейді.',
+        icon = 'Interface\\Icons\\INV_Misc_GroupLooking',
+        tab = 'statics',
         showOpenButton = true,
     },
     {
-        title = 'Статистика гільдії',
-        desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
-        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        title = 'Закриті події зі статика',
+        desc = 'Створення події зі статика з доступом лише для його складу та перемикачем «Відкрити донабір» для РЛа.',
+        icon = 'Interface\\Icons\\INV_Misc_Key_14',
         showOpenButton = false,
     },
     {
-        title = 'Нагадування про події',
-        desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
-        icon = 'Interface\\Icons\\Spell_Holy_BorrowedTime',
+        title = 'Кулдауни рейду',
+        desc = 'Опційний пасивний трекер 13 КД у рейді: два режими (компактний і 3 колонки), блокування та масштаб Ctrl + скрол.',
+        icon = 'Interface\\Icons\\Spell_Holy_PowerInfusion',
         showOpenButton = false,
     },
     {
-        title = 'Сезонне оформлення',
-        desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
-        icon = 'Interface\\AddOns\\OldKraken\\Media\\SantaHat.tga',
+        title = 'Налаштування та майстерня',
+        desc = 'Упорядковані блоки Налаштувань із підказкою для розумних сповіщень і кириличний шрифт у підказках замовлень.',
+        icon = 'Interface\\Icons\\INV_Misc_Gear_01',
         showOpenButton = false,
     },
 }

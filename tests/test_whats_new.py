@@ -214,38 +214,39 @@ lua.execute('''
     -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Огляд гільдії',
-            desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
-            enTitle = 'Guild Overview',
-            enDesc = 'New 00 Overview home page showing active groups, events, orders, statics, and online roster.',
-            tab = 'pulse',
+            title = 'Планувальник ротації',
+            desc = 'Пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та кнопка «Застосувати» в рейді.',
+            enTitle = 'Rotation Planner',
+            enDesc = 'Boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            tab = 'statics',
             showOpenButton = true,
         },
         {
-            title = 'Статистика гільдії',
-            desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
-            enTitle = 'Guild Statistics',
-            enDesc = 'New Statistics subtab in Roster showing class, level, and activity breakdowns.',
+            title = 'Закриті події зі статика',
+            desc = 'Створення події зі статика з доступом лише для його складу та перемикачем «Відкрити донабір» для РЛа.',
+            enTitle = 'Static-Only Events',
+            enDesc = 'Create events from a static restricted to its roster, with a Reopen signups toggle for the raid leader.',
             showOpenButton = false,
         },
         {
-            title = 'Нагадування про події',
-            desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
-            enTitle = 'Event Reminders',
-            enDesc = 'Accepted and reserve signups receive a banner and chat reminder 15 minutes before an event starts.',
+            title = 'Кулдауни рейду',
+            desc = 'Опційний пасивний трекер 13 КД у рейді: два режими (компактний і 3 колонки), блокування та масштаб Ctrl + скрол.',
+            enTitle = 'Raid Cooldowns',
+            enDesc = 'Optional passive tracker for 13 raid cooldowns with compact and 3-column layouts, lock toggle, and Ctrl + scroll scale.',
             showOpenButton = false,
         },
         {
-            title = 'Сезонне оформлення',
-            desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
-            enTitle = 'Seasonal Decor',
-            enDesc = 'Holiday themes for Winter, Easter, Halloween, and Independence Day with a dedicated banner toggle.',
+            title = 'Налаштування та майстерня',
+            desc = 'Упорядковані блоки Налаштувань із підказкою для розумних сповіщень і кириличний шрифт у підказках замовлень.',
+            enTitle = 'Settings & Workshop',
+            enDesc = 'Reorganized Settings panels with a tooltip for smart notifications and Cyrillic font fix in order tooltips.',
             showOpenButton = false,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 4 and #expected == 4, '0.5.19 must show the four 0.5.19 cards')
+    assert(#cards == 4 and #expected == 4, '0.5.20 must show the four 0.5.20 cards')
     local stale = {
+        'Огляд гільдії', 'Статистика гільдії', 'Нагадування про події', 'Сезонне оформлення',
         'Дошка пошуку груп', 'Рівень предметів (ilvl)', 'Посилання на Discord гільдії',
         'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
         'Зміна рангів учасників', 'Керування резервом статика',
@@ -273,14 +274,14 @@ lua.execute('''
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 1, 'only overview card shows an open button')
+    assert(#openButtons == 1, 'only rotation planner card shows an open button')
     for i, card in ipairs(cards) do
         if card.showOpenButton then
             assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
         end
     end
     openButtons[1].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'pulse', 'overview card must open the Guild Overview page')
+    assert(shownPages[#shownPages] == 'statics', 'rotation planner card must open the Statics page')
 
     -- Roster management shortcut is hidden without rank permission.
     canManageRoster = false

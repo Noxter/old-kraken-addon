@@ -24,7 +24,7 @@
 
 ### Розмір коду
 
-29 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
+30 Lua-файлів у поточному `OldKraken.toc`. Найбільші за обсягом модулі: `GroupFinderUI.lua`, `WorkshopRecipes.lua`, `GuildEvents.lua`, `GuildRoster.lua`, `Communication.lua`, `Core.lua` та `WorkshopOrders.lua`. Не покладайся на фіксовані лічильники рядків — вони швидко застарівають.
 
 ---
 
@@ -76,8 +76,8 @@ GroupFinder.lua       GroupFinderIntegration.lua   GroupFinderChat.lua
 ItemLinkLocale.lua    GroupFinderUI.lua     GroupFinderAPI.lua
 GuildEvents.lua       Workshop.lua          WorkshopRecipes.lua
 WorkshopSync.lua      WorkshopOrders.lua    WorkshopDeliveries.lua
-GuildStatics.lua      GuildStaticsUI.lua    Minimap.lua
-ChatLayoutSwitcher.lua WhatsNew.lua
+GuildStatics.lua      GuildStaticsUI.lua    RaidCooldowns.lua
+Minimap.lua           ChatLayoutSwitcher.lua WhatsNew.lua
 ```
 
 Наслідки, які не можна порушувати:
