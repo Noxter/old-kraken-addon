@@ -962,32 +962,32 @@ function RC:ShowSample(mode)
     if mode == '20' then
         -- Realistic 20-man raid roster: EVERY class gets ALL of its real cooldowns (36 total)
         local raid20 = {
-            { name = 'Таркан Вітровій',  classFile = 'WARRIOR' },
-            { name = 'Кедр Дуболам',     classFile = 'WARRIOR' },
-            { name = 'Скеля Твердобій',  classFile = 'WARRIOR' },
-            { name = 'Зоря Світлоносна', classFile = 'PALADIN' },
-            { name = 'Промінь Яснозір',  classFile = 'PALADIN' },
-            { name = 'Щит Златоуст',    classFile = 'PALADIN' },
-            { name = 'Листя Зеленодуб',  classFile = 'DRUID'   },
-            { name = 'Сонце Ранкова',    classFile = 'DRUID'   },
-            { name = 'Щебет Луговий',    classFile = 'DRUID'   },
-            { name = 'Боріс Темнозорий', classFile = 'PRIEST'  },
-            { name = 'Тиша Білопера',    classFile = 'PRIEST'  },
-            { name = 'Вітер Сивогрив',   classFile = 'SHAMAN'  },
-            { name = 'Грім Буревій',     classFile = 'SHAMAN'  },
-            { name = 'Вугіль Димич',     classFile = 'WARLOCK' },
-            { name = 'Ворон Темноперий', classFile = 'WARLOCK' },
+            { name = 'Tarkan Windfury',  classFile = 'WARRIOR' },
+            { name = 'Bran Oakbreaker',  classFile = 'WARRIOR' },
+            { name = 'Garrick Ironfist', classFile = 'WARRIOR' },
+            { name = 'Zoria Lightborn',  classFile = 'PALADIN' },
+            { name = 'Alden Sunward',    classFile = 'PALADIN' },
+            { name = 'Maren Dawnshield', classFile = 'PALADIN' },
+            { name = 'Lyra Greenleaf',   classFile = 'DRUID'   },
+            { name = 'Sylvi Morningdew', classFile = 'DRUID'   },
+            { name = 'Rowan Mossbark',   classFile = 'DRUID'   },
+            { name = 'Bram Duskweaver',  classFile = 'PRIEST'  },
+            { name = 'Sera Whitefeather',classFile = 'PRIEST'  },
+            { name = 'Vael Graymane',    classFile = 'SHAMAN'  },
+            { name = 'Torin Stormcall',  classFile = 'SHAMAN'  },
+            { name = 'Kael Ashbinder',   classFile = 'WARLOCK' },
+            { name = 'Corvus Nightwing', classFile = 'WARLOCK' },
         }
         for _, m in ipairs(raid20) do
             addUnitSpells(m.name, m.classFile)
         end
         activeSamples = {
-            { name = 'Таркан Вітровій',  classFile = 'WARRIOR', def = defByKey.shield_wall,    rem = 1120 },
-            { name = 'Кедр Дуболам',     classFile = 'WARRIOR', def = defByKey.last_stand,     rem = 245  },
-            { name = 'Листя Зеленодуб',  classFile = 'DRUID',   def = defByKey.rebirth,        rem = 950  },
-            { name = 'Сонце Ранкова',    classFile = 'DRUID',   def = defByKey.innervate,      rem = 142  },
-            { name = 'Боріс Темнозорий', classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 68   },
-            { name = 'Тиша Білопера',    classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 155  }, -- shows 0 ready on icon!
+            { name = 'Tarkan Windfury',  classFile = 'WARRIOR', def = defByKey.shield_wall,    rem = 1120 },
+            { name = 'Bran Oakbreaker',  classFile = 'WARRIOR', def = defByKey.last_stand,     rem = 245  },
+            { name = 'Lyra Greenleaf',   classFile = 'DRUID',   def = defByKey.rebirth,        rem = 950  },
+            { name = 'Sylvi Morningdew', classFile = 'DRUID',   def = defByKey.innervate,      rem = 142  },
+            { name = 'Bram Duskweaver',  classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 68   },
+            { name = 'Sera Whitefeather',classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 155  }, -- shows 0 ready on icon!
         }
     else
         addUnitSpells('TankOne', 'WARRIOR')
