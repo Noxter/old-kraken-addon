@@ -408,10 +408,10 @@ def test_tombstone_sync_ttl_and_prune():
         assert(S:GetStatic({static_id!r}) == nil, 'Stale STSYNC must not resurrect deleted static')
     ''')
 
-    # Past 7-day TTL (604810s total, respecting 10s reply throttle):
+    # Past 7-day TTL (604830s total, respecting 30s reply throttle):
     # STQ must NOT send STDEL and tombstone must be pruned
     rl_lua.execute(f'''
-        AdvanceTime(10)
+        AdvanceTime(30)
         local comm = OldKraken.Communication
         comm.queue = {{}}
         comm.handlers['STQ']('Гравець', '2-3', '')

@@ -59,11 +59,14 @@ end
 local active, scopeKey, storage, identity = false, nil, nil, nil
 local seq = 0
 local lastSyncQueryAt = -SYNC_THROTTLE
-local lastSyncReplyAt = -10
+local lastSyncReplyAt = -30
 local pendingStaticRelays = {}
+local recentStaticRelayAt = {}
 local pendingUnknownSyncSenders = {}
 local nextApplicationAttempt = {}
 local pendingFaRelays = {}
+local recentFaRelayAt = {}
+local RELAY_RECENT_WINDOW = 30
 local nextFaInviteAttempt = {}
 
 Statics.PROTOCOL_ENFORCEMENT_ENABLED = false
@@ -200,7 +203,9 @@ local function ensureStorage()
     if type(bucket.sentFaInvites) ~= 'table' then bucket.sentFaInvites = {} end
     if scopeKey ~= key then
         pendingStaticRelays = {}
+        recentStaticRelayAt = {}
         pendingUnknownSyncSenders = {}
+        recentFaRelayAt = {}
     end
     active = true
     scopeKey = key
@@ -736,6 +741,7 @@ local function applyRelayedStatic(sender, payload)
     local s, isLegacy = decodeStatic(payload)
     if not s or type(sender) ~= 'string' or sender == '' or sender == s.rl then return end
     pendingStaticRelays[s.id] = nil
+    recentStaticRelayAt[s.id] = { rev = s.rev, at = type(GetTime) == 'function' and GetTime() or nowTime() }
     if storage.tombstones[s.id] then return end
     local existing = storage.items[s.id]
     if identity and s.rl == identity then
@@ -795,7 +801,7 @@ end
 local function applyIncomingQuery()
     if not ensureStorage() or not comm then return end
     local now = type(GetTime) == 'function' and GetTime() or nowTime()
-    if (now - lastSyncReplyAt) < 10 then return end
+    if (now - lastSyncReplyAt) < 30 then return end
     if #(comm.queue or {}) > 8 then return end
     lastSyncReplyAt = now
     for _, s in pairs(storage.items) do
@@ -803,6 +809,8 @@ local function applyIncomingQuery()
             local p = encodeStatic(s)
             if p then comm:SendProtocol('STSYNC', p) end
         elseif not s.relayed and C_Timer and type(C_Timer.After) == 'function' and not pendingStaticRelays[s.id] then
+            local rec = recentStaticRelayAt[s.id]
+            if not rec or rec.rev < (s.rev or 0) or (now - rec.at) >= RELAY_RECENT_WINDOW then
             local id, rev, currentScope = s.id, s.rev, scopeKey
             pendingStaticRelays[id] = rev
             local attempts = 0
@@ -818,6 +826,7 @@ local function applyIncomingQuery()
                 if attempts < 6 then C_Timer.After(3, relay) else pendingStaticRelays[id] = nil end
             end
             C_Timer.After(2 + math.random() * 18, relay)
+            end
         end
     end
     local serverNow = nowTime()
@@ -1971,6 +1980,9 @@ function Statics._syncMyFreeAgents(now)
                 sendFreeAgentIlvl(fa)
             end
         elseif not fa.relayed and not isOwnFreeAgent(fa) and C_Timer and type(C_Timer.After) == 'function' and not pendingFaRelays[fa.name] then
+            local monoNow = monotonicTime()
+            local rec = recentFaRelayAt[fa.name]
+            if not rec or rec.rev < (fa.rev or 0) or (monoNow - rec.at) >= RELAY_RECENT_WINDOW then
             local faName, rev, currentScope = fa.name, fa.rev, scopeKey
             pendingFaRelays[faName] = rev
             C_Timer.After(math.random(2, 15), function()
@@ -1986,6 +1998,7 @@ function Statics._syncMyFreeAgents(now)
                     end
                 end
             end)
+            end
         end
     end
     for name, t in pairs(storage.freeAgentTombstones) do
@@ -2076,6 +2089,7 @@ function Statics._applyIncomingFreeAgent(sender, payload, isRelay)
     local existing = storage.freeAgents[fa.name]
     local tomb = storage.freeAgentTombstones[fa.name]
     if isRelay then
+        recentFaRelayAt[fa.name] = { rev = fa.rev or 0, at = monotonicTime() }
         pendingFaRelays[fa.name] = nil
         if tomb then return end
 

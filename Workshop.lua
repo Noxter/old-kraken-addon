@@ -26,6 +26,8 @@ local nativeProfessions={}
 local ownProfessionCache
 local nativeScan, lastNativeScan
 local professionRelayDirty, professionRelaySeen = {}, {}
+local professionRelayRecentAt = {}
+local RELAY_RECENT_WINDOW = 30
 local pending, queryPending, forceBroadcast, lastReply, nextScan = false, false, false, -60, 0
 local scanState
 local scanStarted,dropCandidate=nil,nil
@@ -116,13 +118,16 @@ local function decode(payload)
     return {timestamp=timestamp,list=list,legacyFiltered=(#list==0 and legacyFiltered) or nil}
 end
 local function suppressProfessionRelay(owner, sender, value, relayed)
+    local now = type(GetTime) == 'function' and GetTime() or 0
     if not professionRelayDirty[owner] then return end
     local cached = store.professionRelays[owner] and decode(store.professionRelays[owner])
     if not cached or value.timestamp < cached.timestamp then return end
     if not relayed then
         professionRelayDirty[owner], professionRelaySeen[owner] = nil, nil
+        professionRelayRecentAt[owner] = { ts = value.timestamp, at = now }
     elseif professionRelaySeen[owner] and professionRelaySeen[owner] ~= sender then
         professionRelayDirty[owner], professionRelaySeen[owner] = nil, nil
+        professionRelayRecentAt[owner] = { ts = value.timestamp, at = now }
     elseif sender then
         professionRelaySeen[owner] = sender
     end
@@ -161,7 +166,17 @@ comm:RegisterHandler('WKQUERY',function(sender,_,payload)
     if not active or payload~='' or sender==identity then return end
     local now=GetTime(); if now-lastReply<30 then return end
     lastReply=now; forceBroadcast=true; nextScan=0
-    for owner in pairs(store.professionRelays) do professionRelayDirty[owner]=now+2+math.random()*16; professionRelaySeen[owner]=nil end
+    for owner, cachedPayload in pairs(store.professionRelays) do
+        if not professionRelayDirty[owner] then
+            local rec = professionRelayRecentAt[owner]
+            local skip = false
+            if rec and now - rec.at < RELAY_RECENT_WINDOW then
+                local cached = decode(cachedPayload)
+                if cached and rec.ts >= cached.timestamp then skip = true end
+            end
+            if not skip then professionRelayDirty[owner]=now+2+math.random()*16; professionRelaySeen[owner]=nil end
+        end
+    end
 end)
 
 local function validRealm(realm)
@@ -204,6 +219,7 @@ local function connect()
     if type(scope.professionRelays)~='table' then scope.professionRelays={} end
     active,identity,profile,store,records=true,name,key,scope,scope.records
     professionRelayDirty, professionRelaySeen = {}, {}
+    professionRelayRecentAt = {}
     for owner,payload in pairs(scope.professionRelays) do
         if not usable(owner,'string') or owner=='' or #owner>128 or type(payload)~='string' or not decode(payload) then scope.professionRelays[owner]=nil end
     end
