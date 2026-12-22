@@ -545,8 +545,9 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
             if e.hasMeta or not (type(C_Timer) == 'table' and type(C_Timer.After) == 'function') then
                 OldKraken:Fire('GUILD_EVENTS_NEW',key,e)
             else
-                local expectedKey = key
+                local expectedKey, expectedProfile = key, profile
                 C_Timer.After(1, function()
+                    if not active or profile ~= expectedProfile then return end
                     local latest = events[expectedKey]
                     if latest and not latest.cancelled and latest.owner ~= identity then
                         OldKraken:Fire('GUILD_EVENTS_NEW', expectedKey, latest)

@@ -657,8 +657,11 @@ comm:RegisterHandler('WORESR',function(sender,_,payload)
     local entry=decodeResult(payload)
     if not entry or sender==entry.owner then return end
     if entry.actor~=identity then
-        local rk=key(entry.owner,entry.id)
-        if scope.orderResultRelays[rk] then
+        local rk=relayKey(entry.owner,entry.id,entry.actor)
+        local cached=scope.orderResultRelays[rk]
+        if cached and cached.actor==entry.actor and cached.version==entry.version
+            and cached.action==entry.action and cached.assignment==entry.assignment
+            and cached.result==entry.result and (entry.rev or 0)>=(cached.rev or 0) then
             resultRelayRecentAt[rk]=GetTime()
             resultRelayDirty[rk]=nil
         end

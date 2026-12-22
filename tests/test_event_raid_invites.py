@@ -157,7 +157,6 @@ do
     local failedOnce = {}
     local retryInvites = {}
     local chatErrors = 0
-    local origPrint = DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage
     local errHook = print
     _G.print = function(msg)
         if type(msg) == 'string' and msg:find('не вдалося надіслати запрошення', 1, true) then
@@ -183,6 +182,7 @@ do
     C_PartyInfo.InviteUnit = origInvite
     assert(failedOnce['Accepted 1'], 'expected Accepted 1 to be attempted and fail once')
     assert(#retryInvites == 5, 'remaining accepted players must still be invited after single failure, got ' .. #retryInvites)
+    assert(chatErrors == 1, 'expected exactly one invite failure warning, got ' .. chatErrors)
     e.cancelled = true
 end
 assert(not events:InviteAll(key))
