@@ -1078,14 +1078,16 @@ function Events:SetStaticOnly(key, enabled)
     local e = events[key]
     if not active or not e or e.owner ~= identity or e.cancelled then return false end
     if type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then return false end
+    local prevStaticOnly = e.staticOnly == true
     local nextVal = enabled == true
-    if (e.staticOnly == true) == nextVal then return true end
+    if prevStaticOnly == nextVal then return true end
     e.staticOnly = nextVal and true or nil
     e.staticOrigin = true
     e.rev = e.rev + 1
     dirty[key] = true
-    if hasEventMeta(e) then
-        metaDirty[key] = true
+    metaDirty[key] = true
+    if prevStaticOnly and not nextVal then
+        e.metaNotify = true
     end
     save()
     fire()

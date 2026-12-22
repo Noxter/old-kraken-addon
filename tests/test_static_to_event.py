@@ -233,6 +233,52 @@ def test_static_only_client_sync_and_signup_block():
     """)
     assert synced is True
 
+    # Now leader opens recruitment (true -> false) on a raid event with NO attendance/notes
+    open_pkts = leader.eval("""
+        (function()
+            local key
+            for k, e in pairs(OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned) do
+                if e.title == 'Synced Static' then key = k end
+            end
+            assert(key ~= nil, 'leader event key must exist')
+            OldKraken.Communication.sent = {}
+            assert(OldKraken.GuildEvents:SetStaticOnly(key, false) == true, 'SetStaticOnly(false) must succeed')
+            -- Trigger tick to flush dirty CEVENT and metaDirty/metaNotify CEVMETA
+            for _, fn in ipairs(C_Timer.tickers) do fn() end
+            return OldKraken.Communication.sent
+        end)()
+    """)
+    cevent_payload = None
+    open_meta_payload = None
+    for idx in range(1, len(open_pkts) + 1):
+        pkt = open_pkts[idx]
+        if pkt["kind"] == "CEVENT":
+            cevent_payload = pkt["payload"]
+        elif pkt["kind"] == "CEVMETA":
+            open_meta_payload = pkt["payload"]
+    assert cevent_payload is not None, "CEVENT must be sent when opening recruitment"
+    assert open_meta_payload is not None, "6-field CEVMETA must be sent when toggling staticOnly true -> false"
+
+    outsider.globals()._open_cevent = cevent_payload
+    outsider.globals()._open_meta = open_meta_payload
+    reopened = outsider.eval("""
+        (function()
+            local fields = OldKraken.GroupFinder._unpackFields(_open_meta, 7)
+            assert(fields and #fields == 6, 'reopened CEVMETA must use 6-field format')
+            OldKraken.Communication.handlers['CEVENT']('Leader', 'm3', _open_cevent)
+            OldKraken.Communication.handlers['CEVMETA']('Leader', 'm4', _open_meta)
+            local key, ev
+            for k, e in pairs(OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Outsider'].observed) do
+                if e.title == 'Synced Static' then key, ev = k, e end
+            end
+            assert(ev ~= nil, 'outsider must still observe event')
+            assert(ev.staticOnly == nil, 'outsider must see staticOnly cleared after reopening')
+            assert(OldKraken.GuildEvents:Signup(key, 'dps') == true, 'outsider Signup() must succeed after reopening')
+            return true
+        end)()
+    """)
+    assert reopened is True
+
 
 if __name__ == "__main__":
     test_build_event_seed_and_next_time()
