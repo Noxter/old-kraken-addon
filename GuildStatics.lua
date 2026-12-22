@@ -2572,3 +2572,692 @@ function Statics:BuildEventSeed(staticOrId, refNow)
         reserveCount = reserveCount,
     }
 end
+
+-- Boss rotation planner MVP (local additive data on s.rotations + in-memory demo mode)
+local ROTATION_GROUP_SIZE = 5
+local ROTATION_NAME_MAX_BYTES = 80
+local ROTATION_MAX_PRESETS = 20
+
+local function cloneArray(src)
+    local out = {}
+    if type(src) == 'table' then
+        for i = 1, #src do
+            out[i] = src[i]
+        end
+    end
+    return out
+end
+
+local function cloneRotationPreset(p)
+    if type(p) ~= 'table' then return nil end
+    local groups = {}
+    if type(p.groups) == 'table' then
+        for g = 1, #p.groups do
+            groups[g] = cloneArray(p.groups[g])
+        end
+    end
+    return {
+        id = p.id or ('rot-' .. tostring(math.random(100000, 999999))),
+        name = sanitizeSingleLineUtf8(tostring(p.name or ''), ROTATION_NAME_MAX_BYTES),
+        groups = groups,
+        bench = cloneArray(p.bench),
+    }
+end
+
+local function targetGroupCount(s)
+    local size = tonumber(s and s.size) or 20
+    local count = math.ceil(size / ROTATION_GROUP_SIZE)
+    if count < 2 then count = 2 end
+    if count > 8 then count = 8 end
+    return count
+end
+
+local function buildRotationFromRoster(s, name)
+    local gCount = targetGroupCount(s)
+    local groups = {}
+    for g = 1, gCount do
+        groups[g] = {}
+    end
+    local bench = {}
+    local curG = 1
+    if type(s and s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' then
+                if m.reserve == true then
+                    bench[#bench + 1] = m.name
+                else
+                    while curG <= gCount and #groups[curG] >= ROTATION_GROUP_SIZE do
+                        curG = curG + 1
+                    end
+                    if curG <= gCount then
+                        groups[curG][#groups[curG] + 1] = m.name
+                    else
+                        bench[#bench + 1] = m.name
+                    end
+                end
+            end
+        end
+    end
+    return {
+        id = 'rot-' .. tostring(nowTime()) .. '-' .. tostring(math.random(100, 999)),
+        name = sanitizeSingleLineUtf8(name or T('Базовий склад'), ROTATION_NAME_MAX_BYTES),
+        groups = groups,
+        bench = bench,
+    }
+end
+
+local function resolveRotationTarget(self, staticOrId)
+    if type(staticOrId) == 'table' then return staticOrId end
+    return self:GetStatic(staticOrId)
+end
+
+local function getZoneArray(preset, zone, groupIdx)
+    if type(preset) ~= 'table' then return nil end
+    if zone == 'bench' then
+        if type(preset.bench) ~= 'table' then preset.bench = {} end
+        return preset.bench
+    end
+    if zone == 'group' and type(groupIdx) == 'number' and groupIdx >= 1 then
+        if type(preset.groups) ~= 'table' then preset.groups = {} end
+        if type(preset.groups[groupIdx]) ~= 'table' then preset.groups[groupIdx] = {} end
+        return preset.groups[groupIdx]
+    end
+    return nil
+end
+
+function Statics:GetRotations(staticOrId)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return {} end
+    if type(s.rotations) ~= 'table' then return {} end
+    return s.rotations
+end
+
+function Statics:EnsureDefaultRotation(staticOrId)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return nil, 'not_found' end
+    if type(s.rotations) ~= 'table' then s.rotations = {} end
+    if #s.rotations == 0 then
+        s.rotations[1] = buildRotationFromRoster(s, T('Базовий склад'))
+    end
+    -- Ensure every preset has valid group arrays up to targetGroupCount(s)
+    local gCount = targetGroupCount(s)
+    for _, p in ipairs(s.rotations) do
+        if type(p.groups) ~= 'table' then p.groups = {} end
+        for g = 1, gCount do
+            if type(p.groups[g]) ~= 'table' then p.groups[g] = {} end
+        end
+        if type(p.bench) ~= 'table' then p.bench = {} end
+    end
+    return s.rotations
+end
+
+function Statics:AddRotationPreset(staticOrId, name, copyFromIndex)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return nil, 'not_found' end
+    local list = self:EnsureDefaultRotation(s)
+    if #list >= ROTATION_MAX_PRESETS then return nil, 'limit_reached' end
+    local cleanName = sanitizeSingleLineUtf8(tostring(name or ''), ROTATION_NAME_MAX_BYTES)
+    if cleanName == '' then return nil, 'empty_name' end
+    local preset
+    local src = (type(copyFromIndex) == 'number' and list[copyFromIndex]) or list[#list]
+    if src then
+        preset = cloneRotationPreset(src)
+        preset.id = 'rot-' .. tostring(nowTime()) .. '-' .. tostring(math.random(100, 999))
+        preset.name = cleanName
+    else
+        preset = buildRotationFromRoster(s, cleanName)
+    end
+    list[#list + 1] = preset
+    return preset, #list
+end
+
+function Statics:DeleteRotationPreset(staticOrId, presetIndex)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return false, 'not_found' end
+    if #s.rotations <= 1 then return false, 'last_preset' end
+    if type(presetIndex) ~= 'number' or presetIndex < 1 or presetIndex > #s.rotations then
+        return false, 'invalid_index'
+    end
+    table.remove(s.rotations, presetIndex)
+    return true
+end
+
+function Statics:SwapRotationSlots(staticOrId, presetIndex, srcZone, srcGroup, srcIdx, dstZone, dstGroup, dstIdx)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return false end
+    local preset = s.rotations[presetIndex]
+    if not preset then return false end
+    if srcZone == dstZone and srcGroup == dstGroup and srcIdx == dstIdx then return false end
+    local arrA = getZoneArray(preset, srcZone, srcGroup)
+    local arrB = getZoneArray(preset, dstZone, dstGroup)
+    if not arrA or not arrB then return false end
+    if not arrA[srcIdx] or not arrB[dstIdx] then return false end
+    local tmp = arrA[srcIdx]
+    arrA[srcIdx] = arrB[dstIdx]
+    arrB[dstIdx] = tmp
+    return true
+end
+
+function Statics:MoveRotationEntry(staticOrId, presetIndex, srcZone, srcGroup, srcIdx, dstZone, dstGroup)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return false end
+    local preset = s.rotations[presetIndex]
+    if not preset then return false end
+    if srcZone == dstZone and srcGroup == dstGroup then return false end
+    local arrA = getZoneArray(preset, srcZone, srcGroup)
+    local arrB = getZoneArray(preset, dstZone, dstGroup)
+    if not arrA or not arrB or not arrA[srcIdx] then return false end
+    if dstZone == 'group' and #arrB >= ROTATION_GROUP_SIZE then return false end
+    local moved = table.remove(arrA, srcIdx)
+    arrB[#arrB + 1] = moved
+    return true
+end
+
+function Statics:CountPlayerBenchPresets(staticOrId, playerName)
+    if type(playerName) ~= 'string' or playerName == '' then return 0, 0 end
+    local list = self:GetRotations(staticOrId)
+    local total = #list
+    local count = 0
+    for i = 1, total do
+        local bench = list[i] and list[i].bench
+        if type(bench) == 'table' then
+            for j = 1, #bench do
+                if bench[j] == playerName then
+                    count = count + 1
+                    break
+                end
+            end
+        end
+    end
+    return count, total
+end
+
+function Statics:GetRotationMemberInfo(staticOrId, playerName)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.roster) ~= 'table' then return nil end
+    for _, m in ipairs(s.roster) do
+        if type(m) == 'table' and m.name == playerName then
+            return m
+        end
+    end
+    return nil
+end
+
+function Statics:GetRotationRoleCounts(staticOrId, presetIndex)
+    local s = resolveRotationTarget(self, staticOrId)
+    local counts = { T = 0, H = 0, D = 0, U = 0 }
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return counts end
+    local preset = s.rotations[presetIndex]
+    if not preset or type(preset.groups) ~= 'table' then return counts end
+    for _, grp in ipairs(preset.groups) do
+        if type(grp) == 'table' then
+            for _, name in ipairs(grp) do
+                local info = self:GetRotationMemberInfo(s, name)
+                local role = info and info.role or 'U'
+                if counts[role] ~= nil then
+                    counts[role] = counts[role] + 1
+                else
+                    counts.U = counts.U + 1
+                end
+            end
+        end
+    end
+    return counts
+end
+
+function Statics:FormatRotationDiscord(staticOrId, presetIndex)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return '' end
+    local preset = s.rotations[presetIndex]
+    if not preset then return '' end
+    local lines = { string.format('**%s — %s**', T('План ротації'), tostring(preset.name or '')) }
+    if type(preset.groups) == 'table' then
+        for g = 1, #preset.groups do
+            local grp = preset.groups[g]
+            if type(grp) == 'table' and #grp > 0 then
+                lines[#lines + 1] = string.format('**%s %d:** %s', T('Група'), g, table.concat(grp, ', '))
+            end
+        end
+    end
+    if type(preset.bench) == 'table' and #preset.bench > 0 then
+        lines[#lines + 1] = string.format('**%s:** %s', T('Запас'), table.concat(preset.bench, ', '))
+    end
+    return table.concat(lines, '\n')
+end
+
+function Statics:FormatRotationTSV(staticOrId, onlyPresetIdx)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' or #s.rotations == 0 then return '' end
+    local presets = s.rotations
+    local pStart, pEnd = 1, #presets
+    local singleMode = false
+    if type(onlyPresetIdx) == 'number' and presets[onlyPresetIdx] then
+        pStart, pEnd = onlyPresetIdx, onlyPresetIdx
+        singleMode = true
+    end
+    -- Collect unique players preserving roster order, then any extra names from selected presets
+    local players = {}
+    local seen = {}
+    local function addPlayer(name)
+        if type(name) == 'string' and name ~= '' and not seen[name] then
+            seen[name] = true
+            players[#players + 1] = name
+        end
+    end
+    if type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' then addPlayer(m.name) end
+        end
+    end
+    for pIdx = pStart, pEnd do
+        local p = presets[pIdx]
+        if type(p) == 'table' then
+            if type(p.groups) == 'table' then
+                for g = 1, #p.groups do
+                    if type(p.groups[g]) == 'table' then
+                        for i = 1, #p.groups[g] do addPlayer(p.groups[g][i]) end
+                    end
+                end
+            end
+            if type(p.bench) == 'table' then
+                for i = 1, #p.bench do addPlayer(p.bench[i]) end
+            end
+        end
+    end
+    -- Header row (stable format regardless of client UI language so sheet templates never break)
+    local hdr = { 'Гравець', 'Роль', 'Клас' }
+    for pIdx = pStart, pEnd do
+        hdr[#hdr + 1] = tostring(presets[pIdx].name or ('P' .. pIdx))
+    end
+    if not singleMode then
+        hdr[#hdr + 1] = 'Запас'
+    end
+    local lines = { table.concat(hdr, '\t') }
+    local roleMap = { T = 'Танк', H = 'Лікар', D = 'DPS' }
+    for _, name in ipairs(players) do
+        local info = self:GetRotationMemberInfo(s, name)
+        local roleLabel = (info and roleMap[info.role]) or '—'
+        local classFile = (info and type(info.classFile) == 'string' and info.classFile ~= '') and info.classFile or '—'
+        local row = { name, roleLabel, classFile }
+        local benchTotal = 0
+        for pIdx = pStart, pEnd do
+            local p = presets[pIdx]
+            local cell = '—'
+            if type(p.groups) == 'table' then
+                for g = 1, #p.groups do
+                    local grp = p.groups[g]
+                    if type(grp) == 'table' then
+                        for i = 1, #grp do
+                            if grp[i] == name then
+                                cell = 'Г' .. tostring(g)
+                                break
+                            end
+                        end
+                    end
+                    if cell ~= '—' then break end
+                end
+            end
+            if cell == '—' and type(p.bench) == 'table' then
+                for i = 1, #p.bench do
+                    if p.bench[i] == name then
+                        cell = 'Запас'
+                        benchTotal = benchTotal + 1
+                        break
+                    end
+                end
+            end
+            row[#row + 1] = cell
+        end
+        if not singleMode then
+            row[#row + 1] = string.format('%d/%d', benchTotal, #presets)
+        end
+        lines[#lines + 1] = table.concat(row, '\t')
+    end
+    return table.concat(lines, '\n')
+end
+
+local function splitTabLine(line)
+    local fields = {}
+    local start = 1
+    local len = #line
+    while true do
+        local pos = string.find(line, '\t', start, true)
+        if not pos then
+            fields[#fields + 1] = string.sub(line, start, len)
+            break
+        end
+        fields[#fields + 1] = string.sub(line, start, pos - 1)
+        start = pos + 1
+    end
+    return fields
+end
+
+local function trimSpaces(s)
+    if type(s) ~= 'string' then return '' end
+    return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+end
+
+local SUMMARY_HEADERS = {
+    ['запас'] = true,
+    ['Запас'] = true,
+    ['ЗАПАС'] = true,
+    ['всього запас'] = true,
+    ['Всього запас'] = true,
+    ['запас (tsv)'] = true,
+    ['Запас (TSV)'] = true,
+    ['в основі'] = true,
+    ['В основі'] = true,
+    ['bench'] = true,
+    ['main'] = true,
+    ['total'] = true,
+}
+
+local function isSkipHeader(h)
+    local trimmed = trimSpaces(h)
+    if trimmed == '' then return true end
+    return SUMMARY_HEADERS[trimmed] == true or SUMMARY_HEADERS[string.lower(trimmed)] == true
+end
+
+function Statics:ImportRotationTSV(staticOrId, tsvText)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return false, 'not_found' end
+    if type(tsvText) ~= 'string' or trimSpaces(tsvText) == '' then
+        return false, 'empty_input'
+    end
+
+    local lines = {}
+    local normalized = tsvText:gsub('\r\n', '\n'):gsub('\r', '\n')
+    for line in string.gmatch(normalized .. '\n', '([^\n]*)\n') do
+        if trimSpaces(line) ~= '' then
+            lines[#lines + 1] = line
+        end
+    end
+    if #lines < 2 then return false, 'no_rows' end
+
+    -- Fallback parser for WoW EditBox pastes where literal TABs are converted into spaces
+    if not string.find(lines[1], '\t', 1, true) then
+        local hdrLine = trimSpaces(lines[1])
+        local bossName = hdrLine:match('^Гравець%s+Роль%s+Клас%s+(.+)$')
+            or hdrLine:match('^Player%s+Role%s+Class%s+(.+)$')
+            or hdrLine:match('^Гравець%s+Роль%s+(.+)$')
+            or hdrLine:match('^Player%s+Role%s+(.+)$')
+        if not bossName then return false, 'bad_header' end
+        -- Strip trailing summary headers if pasted
+        bossName = trimSpaces(bossName)
+        bossName = bossName:gsub('%s+Запас%s*%(TSV%)%s*$', '')
+        bossName = bossName:gsub('%s+В%s+основі%s*$', '')
+        bossName = bossName:gsub('%s+Всього%s+запас%s*$', '')
+        bossName = bossName:gsub('%s+Запас%s*$', '')
+        bossName = bossName:gsub('%s+Bench%s*$', '')
+        bossName = sanitizeSingleLineUtf8(trimSpaces(bossName), ROTATION_NAME_MAX_BYTES)
+        if bossName == '' then return false, 'no_bosses' end
+
+        local gCount = targetGroupCount(s)
+        local groups = {}
+        for g = 1, gCount do groups[g] = {} end
+        local incoming = {
+            id = 'rot-' .. tostring(nowTime()) .. '-' .. tostring(math.random(100, 999)),
+            name = bossName,
+            groups = groups,
+            bench = {},
+        }
+        local importedCount = 0
+        for r = 2, #lines do
+            local rowLine = trimSpaces(lines[r])
+            local namePart, assignPart
+            -- Match trailing role + optional class + assignment token
+            namePart, assignPart = rowLine:match('^(.-)%s+Танк%s+%S+%s+(%S+)$')
+            if not namePart then namePart, assignPart = rowLine:match('^(.-)%s+Лікар%s+%S+%s+(%S+)$') end
+            if not namePart then namePart, assignPart = rowLine:match('^(.-)%s+DPS%s+%S+%s+(%S+)$') end
+            if not namePart then namePart, assignPart = rowLine:match('^(.-)%s+Tank%s+%S+%s+(%S+)$') end
+            if not namePart then namePart, assignPart = rowLine:match('^(.-)%s+Healer%s+%S+%s+(%S+)$') end
+            if namePart and assignPart then
+                local pName = trimSpaces(namePart)
+                local cell = trimSpaces(assignPart)
+                local low = string.lower(cell)
+                if pName ~= '' then
+                    importedCount = importedCount + 1
+                    if cell == 'Запас' or cell == 'запас' or low == 'bench' then
+                        incoming.bench[#incoming.bench + 1] = pName
+                    else
+                        local gNum = tonumber(cell:match('^Г(%d+)$') or cell:match('^[Gg](%d+)$'))
+                        if gNum and gNum >= 1 and gNum <= 8 then
+                            while #incoming.groups < gNum do
+                                incoming.groups[#incoming.groups + 1] = {}
+                            end
+                            if #incoming.groups[gNum] < ROTATION_GROUP_SIZE then
+                                incoming.groups[gNum][#incoming.groups[gNum] + 1] = pName
+                            else
+                                incoming.bench[#incoming.bench + 1] = pName
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if importedCount == 0 then return false, 'no_players' end
+        if #incoming.bench == 0 then
+            local anyG = false
+            for g = 1, #incoming.groups do if #incoming.groups[g] > 0 then anyG = true break end end
+            if not anyG then return false, 'no_assignments' end
+        end
+        -- Merge/update by boss name just like single-boss TSV import
+        if type(s.rotations) ~= 'table' then s.rotations = {} end
+        local targetIdx = nil
+        for i = 1, #s.rotations do
+            if s.rotations[i] and s.rotations[i].name == incoming.name then
+                targetIdx = i
+                break
+            end
+        end
+        if targetIdx then
+            s.rotations[targetIdx] = incoming
+        elseif #s.rotations < ROTATION_MAX_PRESETS then
+            s.rotations[#s.rotations + 1] = incoming
+            targetIdx = #s.rotations
+        else
+            return false, 'limit_reached'
+        end
+        return true, 1, importedCount, targetIdx
+    end
+
+    local header = splitTabLine(lines[1])
+    if #header < 3 then return false, 'bad_header' end
+
+    -- Detect boss columns (skip Гравець/Player, Роль/Role, Клас/Class, and trailing summary/formula columns)
+    local bossStartCol = 3
+    local col3Trim = trimSpaces(header[3] or '')
+    local col3Low = string.lower(col3Trim)
+    if col3Trim == 'Клас' or col3Trim == 'клас' or col3Low == 'class' then
+        bossStartCol = 4
+    end
+
+    local bossCols = {}
+    for cIdx = bossStartCol, #header do
+        local title = sanitizeSingleLineUtf8(trimSpaces(header[cIdx]), ROTATION_NAME_MAX_BYTES)
+        if not isSkipHeader(title) then
+            bossCols[#bossCols + 1] = { col = cIdx, name = title }
+            if #bossCols >= ROTATION_MAX_PRESETS then break end
+        end
+    end
+    if #bossCols == 0 then return false, 'no_bosses' end
+
+    local gCount = targetGroupCount(s)
+    local newPresets = {}
+    for b = 1, #bossCols do
+        local groups = {}
+        for g = 1, gCount do groups[g] = {} end
+        newPresets[b] = {
+            id = 'rot-' .. tostring(nowTime()) .. '-' .. tostring(b) .. '-' .. tostring(math.random(100, 999)),
+            name = bossCols[b].name,
+            groups = groups,
+            bench = {},
+        }
+    end
+
+    local importedPlayers = 0
+    for r = 2, #lines do
+        local cols = splitTabLine(lines[r])
+        local pName = trimSpaces(cols[1] or '')
+        if pName ~= '' then
+            importedPlayers = importedPlayers + 1
+            for b = 1, #bossCols do
+                local preset = newPresets[b]
+                local cell = trimSpaces(cols[bossCols[b].col] or '')
+                local low = string.lower(cell)
+                if cell == 'Запас' or cell == 'запас' or low == 'bench' then
+                    preset.bench[#preset.bench + 1] = pName
+                else
+                    local gNum = tonumber(cell:match('^Г(%d+)$') or cell:match('^[Gg](%d+)$'))
+                    if gNum and gNum >= 1 and gNum <= 8 then
+                        -- Expand preset groups if a larger group number appears in TSV
+                        while #preset.groups < gNum do
+                            preset.groups[#preset.groups + 1] = {}
+                        end
+                        if #preset.groups[gNum] < ROTATION_GROUP_SIZE then
+                            preset.groups[gNum][#preset.groups[gNum] + 1] = pName
+                        else
+                            preset.bench[#preset.bench + 1] = pName
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if importedPlayers == 0 then return false, 'no_players' end
+    -- Skip completely empty boss columns so RLs can leave unchanged bosses blank and import only the ones they assigned
+    local nonEmptyPresets = {}
+    for b = 1, #newPresets do
+        local p = newPresets[b]
+        local hasAny = (#p.bench > 0)
+        if not hasAny then
+            for g = 1, #p.groups do
+                if #p.groups[g] > 0 then
+                    hasAny = true
+                    break
+                end
+            end
+        end
+        if hasAny then
+            nonEmptyPresets[#nonEmptyPresets + 1] = p
+        end
+    end
+    if #nonEmptyPresets == 0 then return false, 'no_assignments' end
+    -- When importing a single boss column (A:D from Матриця), merge/update by name instead of wiping other presets
+    if #nonEmptyPresets == 1 and type(s.rotations) == 'table' and #s.rotations > 0 then
+        local incoming = nonEmptyPresets[1]
+        local targetIdx = nil
+        for i = 1, #s.rotations do
+            if s.rotations[i] and s.rotations[i].name == incoming.name then
+                targetIdx = i
+                break
+            end
+        end
+        if targetIdx then
+            s.rotations[targetIdx] = incoming
+        elseif #s.rotations < ROTATION_MAX_PRESETS then
+            s.rotations[#s.rotations + 1] = incoming
+            targetIdx = #s.rotations
+        else
+            return false, 'limit_reached'
+        end
+        return true, 1, importedPlayers, targetIdx
+    end
+    s.rotations = nonEmptyPresets
+    return true, #nonEmptyPresets, importedPlayers, 1
+end
+
+local DEMO_POOL = {
+    { name = 'Таркан Вітровій', classFile = 'WARRIOR', role = 'T' },
+    { name = 'Кедр Дуболам', classFile = 'WARRIOR', role = 'T' },
+    { name = 'Боріс Темнозорий', classFile = 'PRIEST', role = 'H' },
+    { name = 'Зоря Світлоносна', classFile = 'PALADIN', role = 'H' },
+    { name = 'Листя Зеленодуб', classFile = 'DRUID', role = 'H' },
+    { name = 'Тиша Білопера', classFile = 'PRIEST', role = 'H' },
+    { name = 'Промінь Яснозір', classFile = 'PALADIN', role = 'H' },
+    { name = 'Сонце Ранкова', classFile = 'DRUID', role = 'H' },
+    { name = 'Вітер Сивогрив', classFile = 'MAGE', role = 'D' },
+    { name = 'Тінь Нічнокрил', classFile = 'ROGUE', role = 'D' },
+    { name = 'Іскра Полум\'яна', classFile = 'MAGE', role = 'D' },
+    { name = 'Камінь Чорнояр', classFile = 'WARLOCK', role = 'D' },
+    { name = 'Стріла Бистрокіт', classFile = 'HUNTER', role = 'D' },
+    { name = 'Молот Кам\'янобій', classFile = 'WARRIOR', role = 'D' },
+    { name = 'Шторм Громовержець', classFile = 'MAGE', role = 'D' },
+    { name = 'Кіготь Сталелап', classFile = 'ROGUE', role = 'D' },
+    { name = 'Грім Староліс', classFile = 'WARRIOR', role = 'D' },
+    { name = 'Дикий Хмелеяр', classFile = 'HUNTER', role = 'D' },
+    { name = 'Попіл Вогнебородий', classFile = 'WARLOCK', role = 'D' },
+    { name = 'Клин Тіньоход', classFile = 'ROGUE', role = 'D' },
+    -- Bench / reserve for 20-man demo
+    { name = 'Норд Крижаний', classFile = 'MAGE', role = 'D', reserve = true },
+    { name = 'Брук Річковий', classFile = 'ROGUE', role = 'D', reserve = true },
+    { name = 'Астра Місячносяй', classFile = 'PRIEST', role = 'H', reserve = true },
+    { name = 'Верес Степовик', classFile = 'HUNTER', role = 'D', reserve = true },
+    -- Extra members for 40-man demo
+    { name = 'Руслан Верховіт', classFile = 'WARRIOR', role = 'T' },
+    { name = 'Олесь Скелеруб', classFile = 'WARRIOR', role = 'T' },
+    { name = 'Мальва Тиховод', classFile = 'PRIEST', role = 'H' },
+    { name = 'Дзвінка Лісовія', classFile = 'DRUID', role = 'H' },
+    { name = 'Лада Сонячнокрил', classFile = 'PALADIN', role = 'H' },
+    { name = 'Славко Хмарник', classFile = 'PRIEST', role = 'H' },
+    { name = 'Ясен Вільнокрил', classFile = 'MAGE', role = 'D' },
+    { name = 'Кріт Чорнозем', classFile = 'ROGUE', role = 'D' },
+    { name = 'Сокіл Вільноліт', classFile = 'HUNTER', role = 'D' },
+    { name = 'Барвін Синьоцвіт', classFile = 'MAGE', role = 'D' },
+    { name = 'Оса Злотовуста', classFile = 'ROGUE', role = 'D' },
+    { name = 'Дуб Коріннястій', classFile = 'WARRIOR', role = 'D' },
+    { name = 'Вугіль Димич', classFile = 'WARLOCK', role = 'D' },
+    { name = 'Птаха Зореспів', classFile = 'HUNTER', role = 'D' },
+    { name = 'Ворон Темноперий', classFile = 'WARLOCK', role = 'D' },
+    { name = 'Левко Золотогрив', classFile = 'WARRIOR', role = 'D' },
+    { name = 'Щебет Луговий', classFile = 'DRUID', role = 'H' },
+    { name = 'Буря Грозовиця', classFile = 'MAGE', role = 'D' },
+    { name = 'Шершень Бронебій', classFile = 'ROGUE', role = 'D' },
+    { name = 'Роса Світанкова', classFile = 'PRIEST', role = 'H' },
+    { name = 'Скеля Твердобій', classFile = 'WARRIOR', role = 'D', reserve = true },
+    { name = 'Липа Медоцвіт', classFile = 'DRUID', role = 'H', reserve = true },
+}
+
+function Statics:BuildDemoRotationStatic(size)
+    local is40 = (tonumber(size) == 40)
+    local roster = {}
+    local limit = is40 and #DEMO_POOL or 24
+    for i = 1, limit do
+        local src = DEMO_POOL[i]
+        roster[#roster + 1] = {
+            name = src.name,
+            classFile = src.classFile,
+            role = src.role,
+            reserve = (src.reserve == true),
+        }
+    end
+    local demo = {
+        id = is40 and '__demo_40__' or '__demo_20__',
+        name = is40 and T('Демо-рейд (40+6)') or T('Демо-рейд (20+4)'),
+        rl = self:GetPlayerIdentity() or 'DemoRL',
+        size = is40 and 40 or 20,
+        roster = roster,
+        rotations = {},
+    }
+    local p1 = buildRotationFromRoster(demo, 'Люцифрон')
+    demo.rotations[1] = p1
+    local p2 = cloneRotationPreset(p1)
+    p2.id = 'demo-rot-2'
+    p2.name = 'Магмадар'
+    demo.rotations[2] = p2
+    local p3 = cloneRotationPreset(p1)
+    p3.id = 'demo-rot-3'
+    p3.name = 'Барон Геддон'
+    demo.rotations[3] = p3
+    local p4 = cloneRotationPreset(p1)
+    p4.id = 'demo-rot-4'
+    p4.name = 'Рагнарос'
+    demo.rotations[4] = p4
+    -- Sample swaps so fairness badges (Б: X/4) visibly differ right away
+    self:SwapRotationSlots(demo, 2, 'group', 2, 3, 'bench', -1, 1)
+    self:SwapRotationSlots(demo, 2, 'group', 3, 2, 'bench', -1, 3)
+    self:SwapRotationSlots(demo, 3, 'group', 1, 4, 'bench', -1, 2)
+    self:SwapRotationSlots(demo, 4, 'group', 3, 4, 'bench', -1, 1)
+    return demo
+end
