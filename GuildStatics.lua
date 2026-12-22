@@ -811,21 +811,21 @@ local function applyIncomingQuery()
         elseif not s.relayed and C_Timer and type(C_Timer.After) == 'function' and not pendingStaticRelays[s.id] then
             local rec = recentStaticRelayAt[s.id]
             if not rec or rec.rev < (s.rev or 0) or (now - rec.at) >= RELAY_RECENT_WINDOW then
-            local id, rev, currentScope = s.id, s.rev, scopeKey
-            pendingStaticRelays[id] = rev
-            local attempts = 0
-            local function relay()
-                if pendingStaticRelays[id] ~= rev then return end
-                if not ensureStorage() or scopeKey ~= currentScope then pendingStaticRelays[id] = nil; return end
-                local current = storage.items[id]
-                if not current or current.relayed or current.rev ~= rev or storage.tombstones[id] then pendingStaticRelays[id] = nil; return end
-                local p = encodeStatic(current)
-                if not p then pendingStaticRelays[id] = nil; return end
-                if #(comm.queue or {}) <= 8 and comm:SendProtocol('STRELAY', p) then pendingStaticRelays[id] = nil; return end
-                attempts = attempts + 1
-                if attempts < 6 then C_Timer.After(3, relay) else pendingStaticRelays[id] = nil end
-            end
-            C_Timer.After(2 + math.random() * 18, relay)
+                local id, rev, currentScope = s.id, s.rev, scopeKey
+                pendingStaticRelays[id] = rev
+                local attempts = 0
+                local function relay()
+                    if pendingStaticRelays[id] ~= rev then return end
+                    if not ensureStorage() or scopeKey ~= currentScope then pendingStaticRelays[id] = nil; return end
+                    local current = storage.items[id]
+                    if not current or current.relayed or current.rev ~= rev or storage.tombstones[id] then pendingStaticRelays[id] = nil; return end
+                    local p = encodeStatic(current)
+                    if not p then pendingStaticRelays[id] = nil; return end
+                    if #(comm.queue or {}) <= 8 and comm:SendProtocol('STRELAY', p) then pendingStaticRelays[id] = nil; return end
+                    attempts = attempts + 1
+                    if attempts < 6 then C_Timer.After(3, relay) else pendingStaticRelays[id] = nil end
+                end
+                C_Timer.After(2 + math.random() * 18, relay)
             end
         end
     end
@@ -1983,21 +1983,21 @@ function Statics._syncMyFreeAgents(now)
             local monoNow = monotonicTime()
             local rec = recentFaRelayAt[fa.name]
             if not rec or rec.rev < (fa.rev or 0) or (monoNow - rec.at) >= RELAY_RECENT_WINDOW then
-            local faName, rev, currentScope = fa.name, fa.rev, scopeKey
-            pendingFaRelays[faName] = rev
-            C_Timer.After(math.random(2, 15), function()
-                if pendingFaRelays[faName] ~= rev then return end
-                pendingFaRelays[faName] = nil
-                if not ensureStorage() or scopeKey ~= currentScope then return end
-                local cur = storage.freeAgents[faName]
-                if not cur or cur.relayed or cur.rev ~= rev or storage.freeAgentTombstones[faName] then return end
-                local p = encodeFreeAgent(cur, true)
-                if p and #(comm.queue or {}) <= 8 then
-                    if comm:SendProtocol('STFARELAY', p) then
-                        sendFreeAgentIlvl(cur)
+                local faName, rev, currentScope = fa.name, fa.rev, scopeKey
+                pendingFaRelays[faName] = rev
+                C_Timer.After(math.random(2, 15), function()
+                    if pendingFaRelays[faName] ~= rev then return end
+                    pendingFaRelays[faName] = nil
+                    if not ensureStorage() or scopeKey ~= currentScope then return end
+                    local cur = storage.freeAgents[faName]
+                    if not cur or cur.relayed or cur.rev ~= rev or storage.freeAgentTombstones[faName] then return end
+                    local p = encodeFreeAgent(cur, true)
+                    if p and #(comm.queue or {}) <= 8 then
+                        if comm:SendProtocol('STFARELAY', p) then
+                            sendFreeAgentIlvl(cur)
+                        end
                     end
-                end
-            end)
+                end)
             end
         end
     end

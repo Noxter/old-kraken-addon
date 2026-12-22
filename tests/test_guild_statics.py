@@ -1125,8 +1125,16 @@ def test_mass_invite_single_failure_continues_and_caches_roster():
         assert(#_G._CHAT_ERRORS == 1, 'Error must be warned once per job, got ' .. #_G._CHAT_ERRORS)
         assert(pumpFrame.shown == false, 'Frame must hide once queue is exhausted')
 
-        -- Verify realm ambiguity semantics are preserved in cached lookup
+        -- Verify realm ambiguity semantics through the cached buildOnlineLookup() path in InviteAll
         guild[#guild + 1] = { 'Гравець1-OtherRealm', true }
+        _G._INVITES = {}
+        assert(S:InviteAll(_G._SID) == true)
+        for i = 1, 8 do
+            pumpFrame.scripts.OnUpdate(pumpFrame, 0.8)
+        end
+        for _, invited in ipairs(_G._INVITES) do
+            assert(invited ~= 'Гравець1', 'Ambiguous Гравець1 must be skipped by cached buildOnlineLookup()')
+        end
         assert(S:IsPlayerOnline('Гравець1') == false)
         assert(S:IsPlayerOnline('Гравець1-Forever') == true)
     ''')

@@ -21,7 +21,7 @@ local EMBEDDED_ROWS_PER_PAGE=6
 local active,identity,profile,scope,own,observed,intents=false,nil,nil,nil,{}, {}, {}
 local dirty,relayDirty,relaySeen,sequence,nextSync,lastQueries,nextDisplay={}, {}, {},0,0,{},0
 local requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
-local relayRecentAt,resultRelayRecentAt={},{}
+local relayRecentAt={}
 local RELAY_RECENT_WINDOW=30
 local deletionDirty={}
 local nextRelaySweep=0
@@ -261,7 +261,7 @@ local function connect()
     if not name or not textOK(guild,1,128) or not validRealm(realm) or not OldKraken.DB then
         active,identity,profile,scope,own,observed,intents,dirty,relayDirty,relaySeen=false,nil,nil,nil,{}, {}, {}, {}, {}, {}
         requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
-        relayRecentAt,resultRelayRecentAt={},{}
+        relayRecentAt={}
         if window and not OldKraken.UIHub then window:Hide() end; return
     end
     local guildKey=realm..'\001'..guild
@@ -276,7 +276,7 @@ local function connect()
     active,identity,profile=true,name,guildKey
     own,observed,intents,dirty,relayDirty,relaySeen={}, {}, {}, {}, {}, {}
     requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
-    relayRecentAt,resultRelayRecentAt={},{}
+    relayRecentAt={}
     deletionDirty={}
     for k,mark in pairs(scope.orderDeletes) do
         if type(mark)~='table' or not nameOK(mark.owner) or not idOK(mark.id) or not int(mark.created,GetServerTime()-2592000,GetServerTime()+600) or k~=key(mark.owner,mark.id) then scope.orderDeletes[k]=nil
@@ -662,7 +662,6 @@ comm:RegisterHandler('WORESR',function(sender,_,payload)
         if cached and cached.actor==entry.actor and cached.version==entry.version
             and cached.action==entry.action and cached.assignment==entry.assignment
             and cached.result==entry.result and (entry.rev or 0)>=(cached.rev or 0) then
-            resultRelayRecentAt[rk]=GetTime()
             resultRelayDirty[rk]=nil
         end
         return
@@ -705,14 +704,7 @@ comm:RegisterHandler('WOQUERY',function(sender,_,payload)
         end
     end
     for k,entry in pairs(scope.orderResults) do if entry.owner==identity and entry.actor==sender then resultDirty[k]=true end end
-    for k,entry in pairs(scope.orderResultRelays) do
-        if entry.actor==sender then
-            local recAt=resultRelayRecentAt[k]
-            if not recAt or now-recAt>=RELAY_RECENT_WINDOW then
-                scheduleRelay(resultRelayDirty,k)
-            end
-        end
-    end
+    for k,entry in pairs(scope.orderResultRelays) do if entry.actor==sender then scheduleRelay(resultRelayDirty,k) end end
 end)
 
 local listener=CreateFrame('Frame')

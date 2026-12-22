@@ -183,6 +183,26 @@ do
     assert(failedOnce['Accepted 1'], 'expected Accepted 1 to be attempted and fail once')
     assert(#retryInvites == 5, 'remaining accepted players must still be invited after single failure, got ' .. #retryInvites)
     assert(chatErrors == 1, 'expected exactly one invite failure warning, got ' .. chatErrors)
+
+    -- Party-mode (not inRaid): if all remaining invites fail, job must clear so InviteAll can retry.
+    inRaid = false
+    size = 0
+    local partyAttempts = 0
+    C_PartyInfo.InviteUnit = function(name)
+        partyAttempts = partyAttempts + 1
+        return false
+    end
+    assert(events:InviteAll(key))
+    for i = 1, 10 do events:PumpRaidInvites() end
+    assert(partyAttempts == 6, 'expected all 6 accepted players to be attempted in party mode, got ' .. partyAttempts)
+    partyAttempts = 0
+    C_PartyInfo.InviteUnit = function(name)
+        partyAttempts = partyAttempts + 1
+        return true
+    end
+    assert(events:InviteAll(key), 'job must be cleared after last failure in party mode so InviteAll can restart')
+    assert(partyAttempts == 1, 'restarted InviteAll must immediately send first invite, got ' .. partyAttempts)
+    C_PartyInfo.InviteUnit = origInvite
     e.cancelled = true
 end
 assert(not events:InviteAll(key))

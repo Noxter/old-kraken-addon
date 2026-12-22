@@ -1012,14 +1012,14 @@ function Events:PumpRaidInvites()
                     job.warnedFail=true
                     chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
                 end
-                if job.index>#job.names and inRaid then raidInvites=nil end
+                if job.index>#job.names then raidInvites=nil end
                 return
             end
             if not inRaid then job.sentSolo=job.sentSolo+1 end
             return
         end
     end
-    if inRaid then raidInvites=nil end
+    raidInvites=nil
 end
 local raidInviteFrame
 local function queueRaidInvites(key,names)
