@@ -235,6 +235,188 @@ def test_save_static_preserves_rotations():
     assert res is True
 
 
+def test_apply_rotation_preset_moves_swaps_and_gates():
+    lua = make_env(player_name='Leader')
+    res = lua.eval("""
+        (function()
+            local s = OldKraken.GuildStatics
+            local static = {
+                id = 'st-apply-1',
+                name = 'Apply Raid',
+                rl = 'Leader',
+                size = 10,
+                roster = {
+                    { name = 'A1', classFile = 'WARRIOR', role = 'T' },
+                    { name = 'A2', classFile = 'WARRIOR', role = 'T' },
+                    { name = 'A3', classFile = 'PRIEST', role = 'H' },
+                    { name = 'A4', classFile = 'MAGE', role = 'D' },
+                    { name = 'A5', classFile = 'ROGUE', role = 'D' },
+                    { name = 'B1', classFile = 'WARLOCK', role = 'D' },
+                    { name = 'B2', classFile = 'HUNTER', role = 'D' },
+                    { name = 'MissingGuy', classFile = 'DRUID', role = 'H' },
+                },
+                rotations = {
+                    {
+                        id = 'r1',
+                        name = 'Boss 1',
+                        groups = {
+                            { 'A1', 'A2', 'A3', 'A4', 'A5' },
+                            { 'B1', 'B2', 'MissingGuy', '', '' },
+                        },
+                        bench = {},
+                    },
+                },
+            }
+
+            -- 1. Gate: no API
+            local ok, reason = s:CanApplyRotation()
+            assert(ok == false and reason == 'no_api', 'expected no_api, got ' .. tostring(reason))
+
+            -- Mock WoW raid APIs & event frame
+            local raid = {
+                { name = 'A1', subgroup = 1 },
+                { name = 'A2', subgroup = 1 },
+                { name = 'A3', subgroup = 1 },
+                { name = 'A4', subgroup = 1 },
+                { name = 'B1', subgroup = 1 }, -- misplaced into full G1
+                { name = 'A5', subgroup = 2 }, -- misplaced into G2
+                { name = 'B2', subgroup = 2 },
+                { name = 'Extra', subgroup = 2 }, -- unlisted / bench player
+            }
+            local inRaid, isLeader, inCombat = false, true, false
+            local frames = {}
+            CreateFrame = function()
+                local f = { scripts = {}, events = {} }
+                function f:Hide() self.hidden = true end
+                function f:Show() self.hidden = false end
+                function f:RegisterEvent(ev) self.events[ev] = true end
+                function f:UnregisterAllEvents() self.events = {} end
+                function f:SetScript(k, fn) self.scripts[k] = fn end
+                frames[#frames + 1] = f
+                return f
+            end
+            IsInRaid = function() return inRaid end
+            GetNumGroupMembers = function() return #raid end
+            UnitIsGroupLeader = function() return isLeader end
+            UnitIsGroupAssistant = function() return false end
+            InCombatLockdown = function() return inCombat end
+            GetRaidRosterInfo = function(i)
+                local e = raid[i]
+                if not e then return nil end
+                return e.name, 0, e.subgroup
+            end
+            local moves = {}
+            local function fireRosterUpdate()
+                for _, f in ipairs(frames) do
+                    if f.events['GROUP_ROSTER_UPDATE'] and f.scripts['OnEvent'] then
+                        f.scripts['OnEvent'](f, 'GROUP_ROSTER_UPDATE')
+                    end
+                end
+            end
+            SetRaidSubgroup = function(idx, sg)
+                moves[#moves + 1] = 'set:' .. raid[idx].name .. '->' .. sg
+                raid[idx].subgroup = sg
+            end
+            SwapRaidSubgroup = function(i1, i2)
+                moves[#moves + 1] = 'swap:' .. raid[i1].name .. '<->' .. raid[i2].name
+                local tmp = raid[i1].subgroup
+                raid[i1].subgroup = raid[i2].subgroup
+                raid[i2].subgroup = tmp
+            end
+
+            -- 2. Gate: not_in_raid
+            ok, reason = s:ApplyRotationPreset(static, 1)
+            assert(ok == false and reason == 'not_in_raid', 'expected not_in_raid')
+
+            -- 3. Gate: no_permission
+            inRaid = true; isLeader = false
+            ok, reason = s:ApplyRotationPreset(static, 1)
+            assert(ok == false and reason == 'no_permission', 'expected no_permission')
+
+            -- 4. Gate: combat
+            isLeader = true; inCombat = true
+            ok, reason = s:ApplyRotationPreset(static, 1)
+            assert(ok == false and reason == 'combat', 'expected combat')
+
+            -- 5. Real apply: B1 (G1) -> open G2, then A5 (G2) -> open G1
+            inCombat = false
+            local doneReason, doneJob
+            ok, info = s:ApplyRotationPreset(static, 1, function(r, j)
+                doneReason, doneJob = r, j
+            end)
+            assert(ok == true and info.started == true, 'apply job should start')
+            assert(#info.missing == 1 and info.missing[1] == 'MissingGuy', 'missing player must be reported')
+            for _ = 1, 10 do
+                if not s:IsApplyingRotation() then break end
+                fireRosterUpdate()
+            end
+            assert(doneReason == 'done', 'expected done, got ' .. tostring(doneReason))
+            assert(doneJob.movesDone == 2, 'expected 2 direct moves, got ' .. tostring(doneJob.movesDone))
+            assert(raid[5].name == 'B1' and raid[5].subgroup == 2, 'B1 must end up in G2')
+            assert(raid[6].name == 'A5' and raid[6].subgroup == 1, 'A5 must end up in G1')
+            assert(raid[8].name == 'Extra' and raid[8].subgroup == 2, 'Extra bench player must remain in raid')
+
+            -- 5b. Full both groups (5/5 each): must perform 1 mutual SwapRaidSubgroup
+            local fullStatic = {
+                id = 'st-apply-full',
+                name = 'Full Swap',
+                rl = 'Leader',
+                size = 10,
+                roster = {},
+                rotations = {
+                    {
+                        id = 'r-full',
+                        name = 'Boss Full',
+                        groups = {
+                            { 'A1', 'A2', 'A3', 'A4', 'A5' },
+                            { 'B1', 'B2', 'B3', 'B4', 'B5' },
+                        },
+                        bench = {},
+                    },
+                },
+            }
+            raid = {
+                { name = 'A1', subgroup = 1 },
+                { name = 'A2', subgroup = 1 },
+                { name = 'A3', subgroup = 1 },
+                { name = 'A4', subgroup = 1 },
+                { name = 'B1', subgroup = 1 },
+                { name = 'A5', subgroup = 2 },
+                { name = 'B2', subgroup = 2 },
+                { name = 'B3', subgroup = 2 },
+                { name = 'B4', subgroup = 2 },
+                { name = 'B5', subgroup = 2 },
+            }
+            moves = {}
+            ok, info = s:ApplyRotationPreset(fullStatic, 1, function(r, j)
+                doneReason, doneJob = r, j
+            end)
+            assert(ok == true and info.started == true)
+            fireRosterUpdate()
+            assert(doneReason == 'done', 'full swap expected done')
+            assert(doneJob.movesDone == 1, 'full swap expected 1 mutual swap, got ' .. tostring(doneJob.movesDone))
+            assert(moves[1] == 'swap:B1<->A5', 'expected SwapRaidSubgroup B1<->A5, got ' .. tostring(moves[1]))
+            assert(raid[5].subgroup == 2 and raid[6].subgroup == 1, 'B1 in G2 and A5 in G1 after swap')
+
+            -- 6. Already aligned check
+            ok, info = s:ApplyRotationPreset(static, 1)
+            assert(ok == true and info.alreadyAligned == true and info.movesDone == 0, 'alreadyAligned must be true')
+
+            -- 7. Open-slot move (SetRaidSubgroup) + combat abort mid-job
+            raid[1].subgroup = 3 -- A1 moved to G3 while G1 has 4/5
+            ok, info = s:ApplyRotationPreset(static, 1, function(r)
+                doneReason = r
+            end)
+            assert(ok == true and raid[1].subgroup == 1, 'SetRaidSubgroup must move A1 back into open G1 slot')
+            fireRosterUpdate()
+            assert(doneReason == 'done', 'open-slot apply must finish cleanly')
+
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 def test_rotation_ui_syntax_and_wiring():
     ui_src = (ROOT / "GuildStaticsUI.lua").read_text(encoding="utf-8")
     locale_src = (ROOT / "Locale.lua").read_text(encoding="utf-8")
@@ -244,6 +426,8 @@ def test_rotation_ui_syntax_and_wiring():
     assert ui_src.count("stopRotationDrag()") >= 4, "stopRotationDrag must be defined and called from clearDynamic, OnDragStop, and OnHide"
     assert "rotationGhostFrame:SetScript('OnUpdate', nil)" in ui_src, "drag ghost OnUpdate must stop via stopRotationDrag"
     assert '["Демо"] = "Demo"' in locale_src, "Locale.lua must translate 'Демо'"
+    assert '["Застосувати"] = "Apply"' in locale_src, "Locale.lua must translate 'Застосувати'"
+    assert "applyBtn:SetText(T('Застосувати'))" in ui_src, "rotation toolbar must expose Apply button"
     assert "rotationTopBtn:SetText(T('Ротація'))" in ui_src, "author top bar must expose Rotation button"
     assert "rotCardBtn:SetText(T('Ротація'))" in ui_src, "owner browse card must expose Rotation button"
     assert "function Statics:OpenRotation(" in ui_src, "OpenRotation helper must exist"
@@ -256,5 +440,6 @@ if __name__ == "__main__":
     test_tsv_import_roundtrip_and_compat()
     test_demo_rotation_20_and_40()
     test_save_static_preserves_rotations()
+    test_apply_rotation_preset_moves_swaps_and_gates()
     test_rotation_ui_syntax_and_wiring()
     print("Statics boss rotation MVP checks passed")

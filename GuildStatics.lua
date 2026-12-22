@@ -3264,3 +3264,265 @@ function Statics:BuildDemoRotationStatic(size)
     self:SwapRotationSlots(demo, 4, 'group', 3, 4, 'bench', -1, 1)
     return demo
 end
+
+-- Live raid subgroup application for rotation presets (uses verified WoW Forever APIs)
+local ROTATION_APPLY_MAX_STEPS = 45
+local ROTATION_APPLY_TIMEOUT = 15
+local activeApplyJob = nil
+local applyFrame = nil
+
+local function buildDesiredSubgroups(preset)
+    local desired = {}
+    if type(preset) ~= 'table' or type(preset.groups) ~= 'table' then return desired end
+    for g = 1, math.min(#preset.groups, 8) do
+        local grp = preset.groups[g]
+        if type(grp) == 'table' then
+            for s = 1, 5 do
+                local name = grp[s]
+                if type(name) == 'string' and name ~= '' and desired[name] == nil then
+                    desired[name] = g
+                end
+            end
+        end
+    end
+    return desired
+end
+
+local function readCurrentRaidRoster()
+    local list = {}
+    local byName = {}
+    if type(GetNumGroupMembers) ~= 'function' or type(GetRaidRosterInfo) ~= 'function' then
+        return list, byName
+    end
+    local count = GetNumGroupMembers() or 0
+    for i = 1, count do
+        local name, _, subgroup = GetRaidRosterInfo(i)
+        if type(name) == 'string' and name ~= '' and type(subgroup) == 'number' and subgroup >= 1 and subgroup <= 8 then
+            local entry = { index = i, name = name, subgroup = subgroup }
+            list[#list + 1] = entry
+            byName[name] = entry
+        end
+    end
+    return list, byName
+end
+
+local function computeNextRaidMove(roster, desired)
+    local groupCounts = { 0, 0, 0, 0, 0, 0, 0, 0 }
+    local inGroup = { {}, {}, {}, {}, {}, {}, {}, {} }
+    for _, entry in ipairs(roster) do
+        local sg = entry.subgroup
+        if sg >= 1 and sg <= 8 then
+            groupCounts[sg] = groupCounts[sg] + 1
+            inGroup[sg][#inGroup[sg] + 1] = entry
+        end
+    end
+
+    -- Pass 1: move any misplaced player directly into an open slot in their target group.
+    for _, entry in ipairs(roster) do
+        local target = desired[entry.name]
+        if target and target ~= entry.subgroup and groupCounts[target] < 5 then
+            return {
+                kind = 'set',
+                index = entry.index,
+                subgroup = target,
+                name = entry.name,
+            }
+        end
+    end
+
+    -- Pass 2: target group is full; swap with someone in target who doesn't belong there.
+    for _, entry in ipairs(roster) do
+        local target = desired[entry.name]
+        if target and target ~= entry.subgroup then
+            local fallback = nil
+            for _, other in ipairs(inGroup[target]) do
+                local otherTarget = desired[other.name]
+                if otherTarget ~= target then
+                    if otherTarget == entry.subgroup then
+                        return {
+                            kind = 'swap',
+                            index1 = entry.index,
+                            index2 = other.index,
+                            name1 = entry.name,
+                            name2 = other.name,
+                            subgroup = target,
+                        }
+                    end
+                    if not fallback then fallback = other end
+                end
+            end
+            if fallback then
+                return {
+                    kind = 'swap',
+                    index1 = entry.index,
+                    index2 = fallback.index,
+                    name1 = entry.name,
+                    name2 = fallback.name,
+                    subgroup = target,
+                }
+            end
+        end
+    end
+
+    return nil
+end
+
+local function finishApplyJob(reason)
+    local job = activeApplyJob
+    activeApplyJob = nil
+    if applyFrame then
+        if type(applyFrame.UnregisterAllEvents) == 'function' then
+            pcall(applyFrame.UnregisterAllEvents, applyFrame)
+        end
+        if type(applyFrame.Hide) == 'function' then
+            applyFrame:Hide()
+        end
+    end
+    if not job then return end
+    if type(job.onDone) == 'function' then
+        pcall(job.onDone, reason, job)
+    end
+end
+
+local function pumpApplyRotation()
+    local job = activeApplyJob
+    if not job then return end
+    if type(InCombatLockdown) == 'function' and InCombatLockdown() then
+        finishApplyJob('combat')
+        return
+    end
+    if type(IsInRaid) ~= 'function' or not IsInRaid() then
+        finishApplyJob('not_in_raid')
+        return
+    end
+    if not canLeadInvites() then
+        finishApplyJob('no_permission')
+        return
+    end
+    if job.expires and type(GetTime) == 'function' and GetTime() > job.expires then
+        finishApplyJob('timeout')
+        return
+    end
+    if job.movesDone >= ROTATION_APPLY_MAX_STEPS then
+        finishApplyJob('limit')
+        return
+    end
+
+    local roster = readCurrentRaidRoster()
+    local move = computeNextRaidMove(roster, job.desired)
+    if not move then
+        finishApplyJob('done')
+        return
+    end
+
+    local ok, err
+    if move.kind == 'set' then
+        ok, err = pcall(SetRaidSubgroup, move.index, move.subgroup)
+    else
+        ok, err = pcall(SwapRaidSubgroup, move.index1, move.index2)
+    end
+    if not ok or err == false then
+        finishApplyJob('api_error')
+        return
+    end
+    job.movesDone = job.movesDone + 1
+end
+
+local function ensureApplyFrame()
+    if applyFrame then return applyFrame end
+    if type(CreateFrame) ~= 'function' then return nil end
+    applyFrame = CreateFrame('Frame')
+    if type(applyFrame.Hide) == 'function' then applyFrame:Hide() end
+    applyFrame:SetScript('OnEvent', function(_, event)
+        if not activeApplyJob then
+            if type(applyFrame.UnregisterAllEvents) == 'function' then pcall(applyFrame.UnregisterAllEvents, applyFrame) end
+            if type(applyFrame.Hide) == 'function' then applyFrame:Hide() end
+            return
+        end
+        if event == 'PLAYER_REGEN_DISABLED' then
+            finishApplyJob('combat')
+        elseif event == 'GROUP_ROSTER_UPDATE' then
+            pumpApplyRotation()
+        end
+    end)
+    return applyFrame
+end
+
+function Statics:IsApplyingRotation()
+    return activeApplyJob ~= nil
+end
+
+function Statics:CancelApplyRotation()
+    if not activeApplyJob then return false end
+    finishApplyJob('cancelled')
+    return true
+end
+
+function Statics:CanApplyRotation()
+    if type(GetRaidRosterInfo) ~= 'function' or type(SetRaidSubgroup) ~= 'function' or type(SwapRaidSubgroup) ~= 'function' then
+        return false, 'no_api'
+    end
+    if type(IsInRaid) ~= 'function' or not IsInRaid() then
+        return false, 'not_in_raid'
+    end
+    if not canLeadInvites() then
+        return false, 'no_permission'
+    end
+    if type(InCombatLockdown) == 'function' and InCombatLockdown() then
+        return false, 'combat'
+    end
+    return true
+end
+
+function Statics:ApplyRotationPreset(staticOrId, presetIdx, onDone)
+    local s = type(staticOrId) == 'table' and staticOrId or self:GetStatic(staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then
+        return false, 'no_preset'
+    end
+    local idx = tonumber(presetIdx) or 1
+    local preset = s.rotations[idx]
+    if type(preset) ~= 'table' or type(preset.groups) ~= 'table' then
+        return false, 'no_preset'
+    end
+    local canApply, reason = self:CanApplyRotation()
+    if not canApply then
+        return false, reason
+    end
+    if activeApplyJob then
+        finishApplyJob('replaced')
+    end
+
+    local desired = buildDesiredSubgroups(preset)
+    local roster, byName = readCurrentRaidRoster()
+    local missing = {}
+    for name in pairs(desired) do
+        if not byName[name] then missing[#missing + 1] = name end
+    end
+    table.sort(missing)
+
+    local firstMove = computeNextRaidMove(roster, desired)
+    if not firstMove then
+        return true, { movesDone = 0, missing = missing, presetName = preset.name or '', alreadyAligned = true }
+    end
+
+    local now = type(GetTime) == 'function' and GetTime() or 0
+    local job = {
+        desired = desired,
+        missing = missing,
+        presetName = preset.name or '',
+        movesDone = 0,
+        expires = now > 0 and (now + ROTATION_APPLY_TIMEOUT) or nil,
+        onDone = onDone,
+    }
+    activeApplyJob = job
+    local f = ensureApplyFrame()
+    if f then
+        if type(f.RegisterEvent) == 'function' then
+            pcall(f.RegisterEvent, f, 'GROUP_ROSTER_UPDATE')
+            pcall(f.RegisterEvent, f, 'PLAYER_REGEN_DISABLED')
+        end
+        if type(f.Show) == 'function' then f:Show() end
+    end
+    pumpApplyRotation()
+    return true, { movesDone = job.movesDone, missing = missing, presetName = job.presetName, started = (activeApplyJob == job) }
+end

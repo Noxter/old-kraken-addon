@@ -3546,6 +3546,62 @@ local function renderRotation()
             end
         end)
 
+        local applyBtn = makeButton(presetBar, 'primary', { rounded = true })
+        applyBtn:SetSize(112, 24)
+        applyBtn:SetPoint('LEFT', delBtn, 'RIGHT', 10, 0)
+        applyBtn:SetText(T('Застосувати'))
+        local canApply, applyReason = false, 'demo'
+        if not isDemo and type(Statics.CanApplyRotation) == 'function' then
+            canApply, applyReason = Statics:CanApplyRotation()
+        end
+        setBtnEnabled(applyBtn, canApply)
+        local APPLY_REASON_TEXT = {
+            demo = T('Недоступно в демо-режимі.'),
+            not_in_raid = T('Доступно лише у рейді.'),
+            no_permission = T('Потрібні права лідера або помічника рейду.'),
+            combat = T('Недоступно під час бою.'),
+            no_api = T('API перестановки рейду недоступний.'),
+        }
+        applyBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Застосувати пресет у рейд'))
+            if canApply then
+                GameTooltip:AddLine(T('Переставить учасників поточного рейду згідно з обраним пресетом (гравці в запасі не виганяються).'), 0.78, 0.84, 0.92, true)
+            else
+                GameTooltip:AddLine(APPLY_REASON_TEXT[applyReason] or T('Недоступно зараз.'), 1.0, 0.48, 0.43, true)
+            end
+            GameTooltip:Show()
+        end)
+        applyBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        applyBtn:SetScript('OnClick', function()
+            local ok, info = Statics:ApplyRotationPreset(s, rotationPresetIdx, function(doneReason, job)
+                if not OldKraken or type(OldKraken.Print) ~= 'function' then return end
+                local missCount = (job and job.missing and #job.missing) or 0
+                local missSuffix = missCount > 0 and string.format(T(' (не в рейді: %d)'), missCount) or ''
+                if doneReason == 'done' then
+                    OldKraken:Print(string.format(T('Ротацію «%s» застосовано (%d змін)%s.'), tostring(job.presetName or ''), job.movesDone or 0, missSuffix))
+                elseif doneReason == 'combat' then
+                    OldKraken:Print(T('|cffff5555Перестановку зупинено через початок бою.|r'))
+                elseif doneReason == 'no_permission' or doneReason == 'not_in_raid' then
+                    OldKraken:Print(T('|cffff5555Перестановку зупинено: перевірте рейд і права.|r'))
+                elseif doneReason == 'limit' or doneReason == 'timeout' or doneReason == 'api_error' then
+                    OldKraken:Print(string.format(T('|cffffc36bПерестановку завершено частково (%d змін, %s).|r'), job.movesDone or 0, tostring(doneReason)))
+                end
+            end)
+            if not ok then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    OldKraken:Print('|cffff5555' .. (APPLY_REASON_TEXT[info] or T('Не вдалося застосувати пресет.')) .. '|r')
+                end
+            elseif type(info) == 'table' and info.alreadyAligned then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    local missCount = (info.missing and #info.missing) or 0
+                    local missSuffix = missCount > 0 and string.format(T(' (не в рейді: %d)'), missCount) or ''
+                    OldKraken:Print(string.format(T('Рейд уже відповідає пресету «%s»%s.'), tostring(info.presetName or ''), missSuffix))
+                end
+            end
+        end)
+
         local infoLbl = makeLabel(presetBar, 11, false, isDemo and c.brandGold or c.mutedText)
         infoLbl:SetPoint('RIGHT', presetBar, 'RIGHT', -10, 0)
         local counts = Statics:GetRotationRoleCounts(s, rotationPresetIdx)
