@@ -230,7 +230,7 @@ lua.execute('''
             title = 'Планувальник ротації',
             desc = 'Для РЛів: пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
             enTitle = 'Rotation Planner',
-            enDesc = 'For raid leaders: boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            enDesc = 'For RLs: boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
             tab = 'rotation',
             showOpenButton = true,
         },
