@@ -227,32 +227,32 @@ lua.execute('''
     -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Планувальник ротації',
-            desc = 'Для РЛів: пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
-            enTitle = 'Rotation Planner',
-            enDesc = 'For RLs: boss presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            title = 'Склад рейду по босах',
+            desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
+            enTitle = 'Boss Raid Lineups',
+            enDesc = 'For RLs: boss lineup presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
             tab = 'rotation',
             showOpenButton = true,
         },
         {
-            title = 'Закриті події зі статика',
-            desc = 'Створення події зі статика з доступом лише для його складу та перемикачем «Відкрити донабір» для РЛа.',
-            enTitle = 'Static-Only Events',
-            enDesc = 'Create events from a static restricted to its roster, with a Reopen signups toggle for the raid leader.',
+            title = 'Закриті рейди для статика',
+            desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
+            enTitle = 'Closed Static Raids',
+            enDesc = 'RLs can now create a calendar event directly from their static. It stays closed so outsiders cannot sign up. If a replacement is needed, the RL clicks Reopen signups to open it for the whole guild.',
             showOpenButton = false,
         },
         {
             title = 'Кулдауни рейду',
-            desc = 'Опційний пасивний трекер 13 КД у рейді: два режими (компактний і 3 колонки), блокування та масштаб Ctrl + скрол.',
+            desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
             enTitle = 'Raid Cooldowns',
-            enDesc = 'Optional passive tracker for 13 raid cooldowns with compact and 3-column layouts, lock toggle, and Ctrl + scroll scale.',
+            enDesc = 'Shows which key raid saves and utility cooldowns are ready or recharging. Optional toggle in Settings. Includes compact and expanded views, position lock, and Ctrl + scroll scaling.',
             showOpenButton = false,
         },
         {
-            title = 'Налаштування та майстерня',
-            desc = 'Упорядковані блоки Налаштувань із підказкою для розумних сповіщень і кириличний шрифт у підказках замовлень.',
-            enTitle = 'Settings & Workshop',
-            enDesc = 'Reorganized Settings panels with a tooltip for smart notifications and Cyrillic font fix in order tooltips.',
+            title = 'Налаштування та виправлення',
+            desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
+            enTitle = 'Settings & Fixes',
+            enDesc = 'Cleaner Settings layout so options are easier to find. Also fixed Cyrillic text rendering in Workshop order tooltips.',
             showOpenButton = false,
         },
     }
@@ -276,12 +276,12 @@ lua.execute('''
     end
 
     -- Four cards must fit the symmetric 2x2 grid.
-    assert(OldKrakenWhatsNewFrame.w == 596 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
+    assert(OldKrakenWhatsNewFrame.w == 656 and OldKrakenWhatsNewFrame.h == 508, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
-        if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
+        if child.w == 300 and child.h == 168 then panels[#panels + 1] = child end
     end
-    assert(#panels == 4, 'all four cards must be created at 270x152')
+    assert(#panels == 4, 'all four cards must be created at 300x168')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do

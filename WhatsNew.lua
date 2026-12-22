@@ -8,27 +8,27 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Планувальник ротації',
-        desc = 'Для РЛів: пресети по босах у Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
+        title = 'Склад рейду по босах',
+        desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
         icon = 'Interface\\Icons\\INV_Misc_GroupLooking',
         tab = 'rotation',
         showOpenButton = true,
     },
     {
-        title = 'Закриті події зі статика',
-        desc = 'Створення події зі статика з доступом лише для його складу та перемикачем «Відкрити донабір» для РЛа.',
+        title = 'Закриті рейди для статика',
+        desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
         icon = 'Interface\\Icons\\INV_Misc_Key_14',
         showOpenButton = false,
     },
     {
         title = 'Кулдауни рейду',
-        desc = 'Опційний пасивний трекер 13 КД у рейді: два режими (компактний і 3 колонки), блокування та масштаб Ctrl + скрол.',
+        desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
         icon = 'Interface\\Icons\\Spell_Holy_PowerInfusion',
         showOpenButton = false,
     },
     {
-        title = 'Налаштування та майстерня',
-        desc = 'Упорядковані блоки Налаштувань із підказкою для розумних сповіщень і кириличний шрифт у підказках замовлень.',
+        title = 'Налаштування та виправлення',
+        desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
         icon = 'Interface\\Icons\\INV_Misc_Gear_01',
         showOpenButton = false,
     },
@@ -178,7 +178,7 @@ local function ensureFrame()
     local style = OldKraken.UIStyle
     if type(style) ~= 'table' or type(style.Window) ~= 'function' then return nil end
 
-    local cols, cardW, cardH, gap = (#CARDS == 4) and 2 or 3, 270, 152, 14
+    local cols, cardW, cardH, gap = (#CARDS == 4) and 2 or 3, 300, 168, 14
     local startX, startY = 21, -102
     local rows = math.max(1, math.ceil(#CARDS / cols))
     local winW = startX * 2 + cols * cardW + (cols - 1) * gap
