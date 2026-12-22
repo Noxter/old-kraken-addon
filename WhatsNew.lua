@@ -8,40 +8,28 @@ local HISTORY_TAB = 'history'
 
 local CARDS = {
     {
-        title = 'Огляд гільдії',
-        desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
-        icon = 'Interface\\Icons\\INV_Misc_Map_01',
-        tab = 'pulse',
+        title = 'Склад рейду по босах',
+        desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
+        icon = 'Interface\\Icons\\INV_Misc_GroupLooking',
+        tab = 'rotation',
         showOpenButton = true,
     },
     {
-        title = 'Статистика гільдії',
-        desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
-        icon = 'Interface\\Icons\\INV_Misc_Note_01',
+        title = 'Закриті рейди для статика',
+        desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
+        icon = 'Interface\\Icons\\INV_Misc_Key_14',
         showOpenButton = false,
     },
     {
-        title = 'Нагадування про події',
-        desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
-        icon = 'Interface\\Icons\\Spell_Holy_BorrowedTime',
+        title = 'Кулдауни рейду',
+        desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
+        icon = 'Interface\\Icons\\Spell_Holy_PowerInfusion',
         showOpenButton = false,
     },
     {
-        title = 'Вітання з 60 рівнем',
-        desc = 'Вітальне повідомлення в чаті з емблемою гільдії, коли учасник досягає 60-го рівня.',
-        icon = 'Interface\\AddOns\\OldKraken\\Media\\OldKrakenEmblem.tga',
-        showOpenButton = false,
-    },
-    {
-        title = 'Прозорість у русі',
-        desc = 'Вікно аддона стає напівпрозорим під час руху персонажа й повертається до 100% після зупинки.',
-        icon = 'Interface\\Icons\\Ability_Stealth',
-        showOpenButton = false,
-    },
-    {
-        title = 'Сезонне оформлення',
-        desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
-        icon = 'Interface\\AddOns\\OldKraken\\Media\\SantaHat.tga',
+        title = 'Налаштування та виправлення',
+        desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
+        icon = 'Interface\\Icons\\INV_Misc_Gear_01',
         showOpenButton = false,
     },
 }
@@ -58,10 +46,28 @@ function WhatsNew:GetCards()
     return CARDS
 end
 
+local function findOwnedStaticId()
+    local statics = OldKraken.GuildStatics
+    if not statics or type(statics.GetPlayerIdentity) ~= 'function' or type(statics.ListStatics) ~= 'function' then
+        return nil
+    end
+    local me = statics:GetPlayerIdentity()
+    if not me or me == '' then return nil end
+    for _, item in ipairs(statics:ListStatics() or {}) do
+        if item and item.rl == me and item.id then
+            return item.id
+        end
+    end
+    return nil
+end
+
 function WhatsNew:CanOpenTab(tabKey)
     if tabKey == 'settings' then
         local comm = OldKraken.Communication
         return comm and type(comm.CanEditGuildDiscord) == 'function' and comm:CanEditGuildDiscord() == true
+    elseif tabKey == 'rotation' then
+        local statics = OldKraken.GuildStatics
+        return statics and type(statics.OpenRotation) == 'function' and findOwnedStaticId() ~= nil
     elseif tabKey == 'freeAgents' then
         local statics = OldKraken.GuildStatics
         return statics and type(statics.ShowFreeAgents) == 'function'
@@ -143,6 +149,8 @@ local function openTab(tabKey)
         OldKraken.GuildRoster:ShowList()
     elseif tabKey == 'groups' and OldKraken.GroupFinder and type(OldKraken.GroupFinder.Show) == 'function' then
         OldKraken.GroupFinder:Show('lfg')
+    elseif tabKey == 'rotation' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenRotation) == 'function' then
+        OldKraken.GuildStatics:OpenRotation(findOwnedStaticId())
     elseif tabKey == 'freeAgents' and OldKraken.GuildStatics and type(OldKraken.GuildStatics.ShowFreeAgents) == 'function' then
         OldKraken.GuildStatics:ShowFreeAgents()
     elseif tabKey and OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
@@ -170,7 +178,7 @@ local function ensureFrame()
     local style = OldKraken.UIStyle
     if type(style) ~= 'table' or type(style.Window) ~= 'function' then return nil end
 
-    local cols, cardW, cardH, gap = (#CARDS == 4) and 2 or 3, 270, 152, 14
+    local cols, cardW, cardH, gap = (#CARDS == 4) and 2 or 3, 300, 168, 14
     local startX, startY = 21, -102
     local rows = math.max(1, math.ceil(#CARDS / cols))
     local winW = startX * 2 + cols * cardW + (cols - 1) * gap

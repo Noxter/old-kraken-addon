@@ -59,10 +59,28 @@ local CARD_W = 428
 local CARD_H = 276
 local CARD_GAP = 14
 
-local pageFrame, scrollChild, refreshUI
+local pageFrame, scrollChild, listScroll, baseTopOffset, lastRenderedView, lastRenderedStaticId, refreshUI
 local modeTabBrowse, modeTabAgents
 local pageSyncTicker
-local currentView = 'browse' -- 'browse' | 'author' | 'details' | 'freeAgents' | 'freeAgentAuthor'
+local currentView = 'browse' -- 'browse' | 'author' | 'details' | 'rotation' | 'freeAgents' | 'freeAgentAuthor'
+local rotationPresetIdx = 1
+local rotationSelected = nil -- { zone, g, i }
+local rotationAddingPreset = false
+local rotationGhostFrame = nil
+local rotationExportPopup = nil
+local rotationDragState = nil
+
+local function stopRotationDrag()
+    rotationDragState = nil
+    if rotationGhostFrame then
+        if rotationGhostFrame.SetScript then
+            rotationGhostFrame:SetScript('OnUpdate', nil)
+        end
+        if rotationGhostFrame.Hide then
+            rotationGhostFrame:Hide()
+        end
+    end
+end
 local selectedStaticId = nil
 local pendingDeepLinkId = nil
 local showMyApps = false
@@ -582,6 +600,15 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
             else
                 btn:SetText(T('Керувати'))
             end
+            local rotCardBtn = makeButton(card, nil, { rounded = true })
+            rotCardBtn:SetSize(82, 26)
+            rotCardBtn:SetPoint('RIGHT', btn, 'LEFT', -6, 0)
+            rotCardBtn:SetText(T('Ротація'))
+            rotCardBtn:SetScript('OnClick', function()
+                if type(Statics.OpenRotation) == 'function' then
+                    Statics:OpenRotation(s.id)
+                end
+            end)
         elseif s.open then
             btn:SetText(T('Деталі / Заявка'))
         else
@@ -597,6 +624,7 @@ end
 local dynamicWidgets = {}
 local function clearDynamic()
     stopCooldownTimer()
+    stopRotationDrag()
     for i = #dynamicWidgets, 1, -1 do
         local w = dynamicWidgets[i]
         w:Hide()
@@ -613,10 +641,10 @@ end
 local function renderBrowse()
     local c = UIStyle.Colors
 
-    -- Filter bar panel (framed like GuildRoster)
-    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    -- Filter bar panel (pinned above the scroll area, framed like GuildRoster)
+    local filterBar = track(CreateFrame('Frame', nil, pageFrame))
     filterBar:SetSize(CONTENT_W, 44)
-    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    filterBar:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -((baseTopOffset or 47) + 2))
     UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
 
     local filterLbl = makeLabel(filterBar, 12, false, c.mutedText)
@@ -674,7 +702,7 @@ local function renderBrowse()
         refreshUI()
     end)
 
-    local cursorY = -56
+    local cursorY = 0
 
     -- Expandable My Applications block
     if showMyApps then
@@ -1397,6 +1425,46 @@ local function renderAuthor()
     local previewHdr = makeLabel(previewCardHolder, 12, true, c.brandGold)
     previewHdr:SetPoint('BOTTOMLEFT', previewCardHolder, 'TOPLEFT', 2, 4)
     previewHdr:SetText(T('Вигляд картки у вітрині'))
+    if editing and editing.rl == me then
+        local createEventBtn = track(makeButton(scrollChild, 'primary', { rounded = true, height = 22 }))
+        createEventBtn:SetSize(168, 22)
+        createEventBtn:SetPoint('BOTTOMRIGHT', previewCardHolder, 'TOPRIGHT', 0, 2)
+        createEventBtn:SetText(T('Додати в календар'))
+        local canCreateEvent = OldKraken.GuildEvents and type(OldKraken.GuildEvents.OpenCreateFromStatic) == 'function'
+        setBtnEnabled(createEventBtn, canCreateEvent and true or false)
+        createEventBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Створити івент зі статика'))
+            GameTooltip:AddLine(T('Відкриє форму події на найближчий день із розкладу з підтягнутими назвою, описом і ростером (основа → прийняті, резерв → резерв).'), 0.78, 0.84, 0.92, true)
+            if dirty then
+                GameTooltip:AddLine(T('Використовується остання збережена версія статика.'), 0.95, 0.78, 0.35, true)
+            end
+            GameTooltip:Show()
+        end)
+        createEventBtn:SetScript('OnLeave', function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        createEventBtn:SetScript('OnClick', function()
+            if not OldKraken.GuildEvents or type(OldKraken.GuildEvents.OpenCreateFromStatic) ~= 'function' then return end
+            local seed = Statics:BuildEventSeed(editing)
+            if seed then
+                OldKraken.GuildEvents:OpenCreateFromStatic(seed)
+            end
+        end)
+
+        local rotationTopBtn = track(makeButton(scrollChild, nil, { rounded = true, height = 22 }))
+        rotationTopBtn:SetSize(82, 22)
+        rotationTopBtn:SetPoint('RIGHT', createEventBtn, 'LEFT', -6, 0)
+        rotationTopBtn:SetText(T('Ротація'))
+        rotationTopBtn:SetScript('OnClick', function()
+            rotationSelected = nil
+            rotationAddingPreset = false
+            rotationPresetIdx = 1
+            currentView = 'rotation'
+            refreshUI()
+        end)
+    end
     refreshPreview()
 
     local rightY = -26 - CARD_H - 14
@@ -2730,9 +2798,9 @@ end
 
 local function renderFreeAgents()
     local c = UIStyle.Colors
-    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    local filterBar = track(CreateFrame('Frame', nil, pageFrame))
     filterBar:SetSize(CONTENT_W, 44)
-    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    filterBar:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -((baseTopOffset or 47) + 2))
     UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
 
     local filterLbl = makeLabel(filterBar, 12, false, c.mutedText)
@@ -2791,7 +2859,7 @@ local function renderFreeAgents()
         refreshUI()
     end)
 
-    local cursorY = -56
+    local cursorY = 0
     if showFaInvites then
         local panelH = math.max(54, 22 + #invites * 28)
         local invPanel = track(CreateFrame('Frame', nil, scrollChild))
@@ -3064,9 +3132,840 @@ local function renderFreeAgents()
     scrollChild:SetHeight(math.abs(cursorY) + rows * (FA_CARD_H + CARD_GAP) + 20)
 end
 
+local function getActiveRotationStatic()
+    local s = selectedStaticId and Statics:GetStatic(selectedStaticId) or nil
+    if s then return s end
+    return nil
+end
+
+local function ensureRotationGhost()
+    if rotationGhostFrame then return rotationGhostFrame end
+    local ghost = CreateFrame('Frame', nil, UIParent)
+    ghost:SetSize(210, 26)
+    ghost:SetFrameStrata('TOOLTIP')
+    ghost:EnableMouse(false)
+    local bg = ghost:CreateTexture(nil, 'BACKGROUND')
+    bg:SetAllPoints(ghost)
+    if bg.SetColorTexture then
+        bg:SetColorTexture(0.102, 0.141, 0.302, 0.94)
+    else
+        bg:SetTexture(0.102, 0.141, 0.302, 0.94)
+    end
+    local lbl = makeLabel(ghost, 12, true, { 1, 1, 1 })
+    lbl:SetPoint('LEFT', ghost, 'LEFT', 8, 0)
+    lbl:SetPoint('RIGHT', ghost, 'RIGHT', -8, 0)
+    lbl:SetJustifyH('LEFT')
+    ghost.label = lbl
+    ghost:Hide()
+    rotationGhostFrame = ghost
+    return ghost
+end
+
+local function showRotationExportPopup(discordText, tsvText, targetStatic, onImported)
+    local c = UIStyle.Colors
+    if not rotationExportPopup then
+        local box = CreateFrame('Frame', 'OldKrakenRotationExportPopup', UIParent)
+        box:SetSize(660, 380)
+        box:SetPoint('CENTER', UIParent, 'CENTER', 0, 20)
+        box:SetFrameStrata('DIALOG')
+        box:SetMovable(true)
+        box:SetClampedToScreen(true)
+        box:EnableMouse(true)
+        box:RegisterForDrag('LeftButton')
+        box:SetScript('OnDragStart', function(self) self:StartMoving() end)
+        box:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+        UIStyle.Panel(box, 0, 0, 660, 380)
+
+        local title = makeLabel(box, 14, true, c.brandGold)
+        title:SetPoint('TOPLEFT', box, 'TOPLEFT', 14, -12)
+        title:SetText(T('Експорт / Імпорт'))
+
+        local closeBtn = makeButton(box, nil, { rounded = true })
+        closeBtn:SetSize(22, 22)
+        closeBtn:SetPoint('TOPRIGHT', box, 'TOPRIGHT', -10, -10)
+        closeBtn:SetText('×')
+        closeBtn:SetScript('OnClick', function() box:Hide() end)
+
+        local tabDiscord = makeButton(box, nil, { rounded = true })
+        tabDiscord:SetSize(92, 22)
+        tabDiscord:SetPoint('LEFT', title, 'RIGHT', 14, 0)
+        tabDiscord:SetText('Discord')
+
+        local tabTsv = makeButton(box, nil, { rounded = true })
+        tabTsv:SetSize(118, 22)
+        tabTsv:SetPoint('LEFT', tabDiscord, 'RIGHT', 6, 0)
+        tabTsv:SetText(T('Таблиця (TSV)'))
+
+        local tabImport = makeButton(box, nil, { rounded = true })
+        tabImport:SetSize(118, 22)
+        tabImport:SetPoint('LEFT', tabTsv, 'RIGHT', 6, 0)
+        tabImport:SetText(T('Імпорт (TSV)'))
+
+        local ebHolder = makeRecessedBox(box)
+        ebHolder:SetPoint('TOPLEFT', box, 'TOPLEFT', 14, -40)
+        ebHolder:SetPoint('BOTTOMRIGHT', box, 'BOTTOMRIGHT', -14, 42)
+
+        local scroll = CreateFrame('ScrollFrame', 'OldKrakenRotationExportScroll', ebHolder, 'UIPanelScrollFrameTemplate')
+        scroll:SetPoint('TOPLEFT', ebHolder, 'TOPLEFT', 8, -8)
+        scroll:SetPoint('BOTTOMRIGHT', ebHolder, 'BOTTOMRIGHT', -26, 8)
+        if UIStyle.ScrollBar then
+            UIStyle.ScrollBar(scroll)
+        end
+        if scroll.EnableMouseWheel then scroll:EnableMouseWheel(true) end
+
+        local eb = CreateFrame('EditBox', nil, scroll)
+        eb:SetWidth(588)
+        eb:SetHeight(280)
+        eb:SetMultiLine(true)
+        eb:SetAutoFocus(false)
+        if eb.EnableKeyboard then eb:EnableKeyboard(true) end
+        if eb.EnableMouse then eb:EnableMouse(true) end
+        if eb.SetTextInsets then eb:SetTextInsets(4, 4, 2, 2) end
+        if UIStyle.Font then UIStyle.Font(eb, 11, false) end
+        eb:SetTextColor(c.text[1], c.text[2], c.text[3])
+        eb:SetScript('OnEscapePressed', function() box:Hide() end)
+        local function setHolderFocused(focused)
+            if not ebHolder or type(ebHolder.SetBackdropBorderColor) ~= 'function' then return end
+            if focused then
+                local edge = c.selEdge or { 0.478, 0.541, 0.980, 1 }
+                ebHolder:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+            else
+                local edge = c.panelEdge or { 0.16, 0.21, 0.29, 1 }
+                ebHolder:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+            end
+        end
+        eb:SetScript('OnEditFocusGained', function() setHolderFocused(true) end)
+        eb:SetScript('OnEditFocusLost', function() setHolderFocused(false) end)
+        scroll:SetScrollChild(eb)
+        -- Clicking anywhere inside the recessed box or scroll area focuses the EditBox
+        -- so Ctrl+V / Shift+Insert paste into it instead of triggering WoW nameplate keybinds
+        if ebHolder.EnableMouse then ebHolder:EnableMouse(true) end
+        ebHolder:SetScript('OnMouseDown', function() if eb.SetFocus then eb:SetFocus() end end)
+        if scroll.EnableMouse then scroll:EnableMouse(true) end
+        scroll:SetScript('OnMouseDown', function() if eb.SetFocus then eb:SetFocus() end end)
+        eb:SetScript('OnTextChanged', function(self)
+            if box.mode == 'import' then
+                local txt = self:GetText() or ''
+                local lineCnt = 1
+                for _ in string.gmatch(txt, '\n') do lineCnt = lineCnt + 1 end
+                self:SetHeight(math.max(280, lineCnt * 16 + 20))
+            end
+        end)
+        eb:SetScript('OnCursorChanged', function(self, _, y, _, h)
+            local offset = scroll:GetVerticalScroll() or 0
+            local viewH = scroll:GetHeight() or 0
+            local top = -y
+            local bottom = top + (h or 14)
+            if top < offset then
+                scroll:SetVerticalScroll(math.max(0, top))
+            elseif bottom > offset + viewH then
+                scroll:SetVerticalScroll(math.max(0, bottom - viewH))
+            end
+        end)
+        box.editBox = eb
+        box.scroll = scroll
+
+        local hint = makeLabel(box, 11, false, c.mutedText)
+        hint:SetPoint('BOTTOMLEFT', box, 'BOTTOMLEFT', 14, 14)
+        hint:SetJustifyH('LEFT')
+        box.hint = hint
+
+        local applyBtn = makeButton(box, 'primary', { rounded = true })
+        applyBtn:SetSize(134, 26)
+        applyBtn:SetPoint('BOTTOMRIGHT', box, 'BOTTOMRIGHT', -14, 8)
+        applyBtn:SetText(T('Імпортувати'))
+        applyBtn:Hide()
+        hint:SetPoint('RIGHT', applyBtn, 'LEFT', -10, 0)
+        applyBtn:SetScript('OnClick', function()
+            if not box.targetStatic then return end
+            local rawText = box.editBox:GetText() or ''
+            local ok, res1, res2, targetIdx = Statics:ImportRotationTSV(box.targetStatic, rawText)
+            if ok then
+                box:Hide()
+                if type(box.onImported) == 'function' then
+                    box.onImported(targetIdx, res1, res2)
+                end
+            else
+                box.hint:SetTextColor(1, 0.48, 0.43)
+                box.hint:SetText(T('Помилка імпорту: перевірте формат TSV (потрібен заголовок + рядки гравців).'))
+            end
+        end)
+        box.applyBtn = applyBtn
+
+        local function setTab(mode)
+            box.mode = mode
+            stylePillButton(tabDiscord, mode == 'discord')
+            stylePillButton(tabTsv, mode == 'tsv')
+            stylePillButton(tabImport, mode == 'import')
+            box.hint:SetTextColor(c.mutedText[1], c.mutedText[2], c.mutedText[3])
+            if mode == 'import' then
+                box.editBox:SetHeight(280)
+                box.editBox:SetText('')
+                box.hint:SetText(T('Вставте TSV із Google Таблиць / Excel (A5:D..., Ctrl+V або Shift+Insert) і натисніть «Імпортувати».'))
+                box.applyBtn:Show()
+                if box.editBox.SetCursorPosition then box.editBox:SetCursorPosition(0) end
+                if box.editBox.SetFocus then box.editBox:SetFocus() end
+                if C_Timer and type(C_Timer.After) == 'function' then
+                    C_Timer.After(0, function()
+                        if box:IsShown() and box.mode == 'import' and box.editBox and box.editBox.SetFocus then
+                            if box.editBox.SetCursorPosition then box.editBox:SetCursorPosition(0) end
+                            box.editBox:SetFocus()
+                        end
+                    end)
+                end
+            else
+                box.applyBtn:Hide()
+                local content = mode == 'tsv' and (box.tsvText or '') or (box.discordText or '')
+                local lineCnt = 1
+                for _ in string.gmatch(content, '\n') do lineCnt = lineCnt + 1 end
+                box.editBox:SetHeight(math.max(260, lineCnt * 16 + 20))
+                box.editBox:SetText(content)
+                if mode == 'tsv' then
+                    box.hint:SetText(T('Натисніть Ctrl+C і вставте в Google Таблиці / Excel у комірку A6 (Ctrl+Shift+V).'))
+                else
+                    box.hint:SetText(T('Натисніть Ctrl+C, щоб скопіювати план ротації для Discord.'))
+                end
+                box.editBox:SetFocus()
+                box.editBox:HighlightText()
+            end
+            if box.scroll and box.scroll.SetVerticalScroll then
+                box.scroll:SetVerticalScroll(0)
+            end
+        end
+        tabDiscord:SetScript('OnClick', function() setTab('discord') end)
+        tabTsv:SetScript('OnClick', function() setTab('tsv') end)
+        tabImport:SetScript('OnClick', function() setTab('import') end)
+        box.setTab = setTab
+
+        rotationExportPopup = box
+    end
+    rotationExportPopup.discordText = discordText or ''
+    rotationExportPopup.tsvText = tsvText or ''
+    rotationExportPopup.targetStatic = targetStatic
+    rotationExportPopup.onImported = onImported
+    rotationExportPopup:Show()
+    rotationExportPopup.setTab(rotationExportPopup.mode or 'discord')
+end
+
+local function isCursorOverFrame(frame)
+    if not frame or not frame.IsShown or not frame:IsShown() then return false end
+    if type(MouseIsOver) == 'function' then
+        local ok, over = pcall(MouseIsOver, frame)
+        if ok then return over end
+    end
+    if type(frame.IsMouseOver) == 'function' then
+        local ok, over = pcall(frame.IsMouseOver, frame)
+        if ok then return over end
+    end
+    return false
+end
+
+local function renderRotation()
+    local c = UIStyle.Colors
+    local s = getActiveRotationStatic()
+    if not s then
+        currentView = 'browse'
+        renderBrowse()
+        return
+    end
+    local presets = Statics:EnsureDefaultRotation(s)
+    if not presets or #presets == 0 then
+        currentView = 'author'
+        renderAuthor()
+        return
+    end
+    if rotationPresetIdx < 1 then rotationPresetIdx = 1 end
+    if rotationPresetIdx > #presets then rotationPresetIdx = #presets end
+    local preset = presets[rotationPresetIdx]
+    local gCount = type(preset.groups) == 'table' and #preset.groups or 4
+
+    -- Top action bar
+    local topBar = track(CreateFrame('Frame', nil, scrollChild))
+    topBar:SetSize(CONTENT_W, 30)
+    topBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+
+    local backBtn = makeButton(topBar, nil, { rounded = true })
+    backBtn:SetSize(88, 24)
+    backBtn:SetPoint('LEFT', topBar, 'LEFT', 0, 0)
+    backBtn:SetText('< ' .. T('Назад'))
+    backBtn:SetScript('OnClick', function()
+        rotationSelected = nil
+        rotationAddingPreset = false
+        currentView = selectedStaticId and 'author' or 'browse'
+        refreshUI()
+    end)
+
+    local titleLbl = makeLabel(topBar, 15, true, c.brandGold)
+    titleLbl:SetPoint('LEFT', backBtn, 'RIGHT', 10, 0)
+    titleLbl:SetText(string.format('%s · %s', tostring(s.name or ''), T('Ротація')))
+
+    local exportBtn = makeButton(topBar, 'primary', { rounded = true })
+    exportBtn:SetSize(140, 24)
+    exportBtn:SetPoint('RIGHT', topBar, 'RIGHT', 0, 0)
+    exportBtn:SetText(T('Експорт / Імпорт'))
+    exportBtn:SetScript('OnClick', function()
+        showRotationExportPopup(
+            Statics:FormatRotationDiscord(s, rotationPresetIdx),
+            Statics:FormatRotationTSV(s, rotationPresetIdx, false),
+            s,
+            function(targetIdx)
+                rotationPresetIdx = targetIdx or 1
+                rotationSelected = nil
+                refreshUI()
+            end
+        )
+    end)
+
+    -- Preset selector sub-bar
+    local presetBar = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
+    presetBar:SetSize(CONTENT_W, 38)
+    presetBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -38)
+
+    local openMenus = {}
+    if not rotationAddingPreset then
+        local pLbl = makeLabel(presetBar, 12, false, c.mutedText)
+        pLbl:SetPoint('LEFT', presetBar, 'LEFT', 10, 0)
+        pLbl:SetText(T('Пресет:'))
+
+        local prevBtn = makeButton(presetBar, nil, { rounded = true })
+        prevBtn:SetSize(24, 24)
+        prevBtn:SetPoint('LEFT', pLbl, 'RIGHT', 8, 0)
+        prevBtn:SetText('<')
+        setBtnEnabled(prevBtn, rotationPresetIdx > 1)
+        prevBtn:SetScript('OnClick', function()
+            if rotationPresetIdx > 1 then
+                rotationPresetIdx = rotationPresetIdx - 1
+                rotationSelected = nil
+                refreshUI()
+            end
+        end)
+
+        local dropItems = {}
+        for i = 1, #presets do
+            dropItems[#dropItems + 1] = { value = i, label = string.format('%d. %s', i, tostring(presets[i].name or '')) }
+        end
+        local dropBtn = makeSelectButton(presetBar, 176, 24)
+        dropBtn:SetPoint('LEFT', prevBtn, 'RIGHT', 4, 0)
+        local dropLbl = makeLabel(dropBtn, 12, false, c.text)
+        dropLbl:SetPoint('LEFT', dropBtn, 'LEFT', 8, 0)
+        dropLbl:SetPoint('RIGHT', dropBtn, 'RIGHT', -20, 0)
+        dropLbl:SetJustifyH('LEFT')
+        dropLbl:SetText(string.format('%d. %s', rotationPresetIdx, tostring(preset.name or '')))
+
+        local menu = buildFlatMenu(scrollChild, dropBtn, 224, dropItems, function()
+            return rotationPresetIdx
+        end, function(val)
+            rotationPresetIdx = val
+            rotationSelected = nil
+            refreshUI()
+        end, 1, openMenus)
+        openMenus[#openMenus + 1] = menu
+        dropBtn:SetScript('OnClick', function()
+            if menu:IsShown() then menu:Hide() else menu:Show() end
+        end)
+
+        local nextBtn = makeButton(presetBar, nil, { rounded = true })
+        nextBtn:SetSize(24, 24)
+        nextBtn:SetPoint('LEFT', dropBtn, 'RIGHT', 4, 0)
+        nextBtn:SetText('>')
+        setBtnEnabled(nextBtn, rotationPresetIdx < #presets)
+        nextBtn:SetScript('OnClick', function()
+            if rotationPresetIdx < #presets then
+                rotationPresetIdx = rotationPresetIdx + 1
+                rotationSelected = nil
+                refreshUI()
+            end
+        end)
+
+        local addBtn = makeButton(presetBar, nil, { rounded = true })
+        addBtn:SetSize(76, 24)
+        addBtn:SetPoint('LEFT', nextBtn, 'RIGHT', 6, 0)
+        addBtn:SetText(T('+ Пресет'))
+        addBtn:SetScript('OnClick', function()
+            rotationAddingPreset = true
+            refreshUI()
+        end)
+
+        local delBtn = makeButton(presetBar, 'danger', { rounded = true })
+        delBtn:SetSize(76, 24)
+        delBtn:SetPoint('LEFT', addBtn, 'RIGHT', 4, 0)
+        delBtn:SetText(T('- Пресет'))
+        setBtnEnabled(delBtn, #presets > 1)
+        delBtn:SetScript('OnClick', function()
+            if Statics:DeleteRotationPreset(s, rotationPresetIdx) then
+                if rotationPresetIdx > #presets then rotationPresetIdx = #presets end
+                rotationSelected = nil
+                refreshUI()
+            end
+        end)
+
+        local applyBtn = makeButton(presetBar, 'primary', { rounded = true })
+        applyBtn:SetSize(102, 24)
+        applyBtn:SetPoint('LEFT', delBtn, 'RIGHT', 8, 0)
+        applyBtn:SetText(T('Застосувати'))
+        local canApply, applyReason = false, 'no_api'
+        if type(Statics.CanApplyRotation) == 'function' then
+            canApply, applyReason = Statics:CanApplyRotation()
+        end
+        setBtnEnabled(applyBtn, canApply)
+        if applyBtn.SetMotionScriptsWhileDisabled then applyBtn:SetMotionScriptsWhileDisabled(true) end
+        local APPLY_REASON_TEXT = {
+            not_in_raid = T('Доступно лише у рейді.'),
+            no_permission = T('Потрібні права лідера або помічника рейду.'),
+            combat = T('Недоступно під час бою.'),
+            no_api = T('API перестановки рейду недоступний.'),
+        }
+        applyBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Застосувати пресет у рейд'))
+            if canApply then
+                GameTooltip:AddLine(T('Переставить учасників поточного рейду згідно з обраним пресетом (гравці в запасі не виганяються).'), 0.78, 0.84, 0.92, true)
+            else
+                GameTooltip:AddLine(APPLY_REASON_TEXT[applyReason] or T('Недоступно зараз.'), 1.0, 0.48, 0.43, true)
+            end
+            GameTooltip:Show()
+        end)
+        applyBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        applyBtn:SetScript('OnClick', function()
+            local ok, info = Statics:ApplyRotationPreset(s, rotationPresetIdx, function(doneReason, job)
+                if not OldKraken or type(OldKraken.Print) ~= 'function' then return end
+                local missCount = (job and job.missing and #job.missing) or 0
+                local missSuffix = missCount > 0 and string.format(T(' (не в рейді: %d)'), missCount) or ''
+                if doneReason == 'done' then
+                    OldKraken:Print(string.format(T('Ротацію «%s» застосовано (%d змін)%s.'), tostring(job.presetName or ''), job.movesDone or 0, missSuffix))
+                elseif doneReason == 'combat' then
+                    OldKraken:Print(T('|cffff5555Перестановку зупинено через початок бою.|r'))
+                elseif doneReason == 'no_permission' or doneReason == 'not_in_raid' then
+                    OldKraken:Print(T('|cffff5555Перестановку зупинено: перевірте рейд і права.|r'))
+                elseif doneReason == 'limit' or doneReason == 'timeout' or doneReason == 'api_error' then
+                    OldKraken:Print(string.format(T('|cffffc36bПерестановку завершено частково (%d змін, %s).|r'), job.movesDone or 0, tostring(doneReason)))
+                end
+            end)
+            if not ok then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    OldKraken:Print('|cffff5555' .. (APPLY_REASON_TEXT[info] or T('Не вдалося застосувати пресет.')) .. '|r')
+                end
+            elseif type(info) == 'table' and info.alreadyAligned then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    local missCount = (info.missing and #info.missing) or 0
+                    local missSuffix = missCount > 0 and string.format(T(' (не в рейді: %d)'), missCount) or ''
+                    OldKraken:Print(string.format(T('Рейд уже відповідає пресету «%s»%s.'), tostring(info.presetName or ''), missSuffix))
+                end
+            end
+        end)
+
+        local syncRaidBtn = makeButton(presetBar, nil, { rounded = true })
+        syncRaidBtn:SetSize(92, 24)
+        syncRaidBtn:SetPoint('LEFT', applyBtn, 'RIGHT', 6, 0)
+        syncRaidBtn:SetText(T('+ Із рейду'))
+        local canSyncRaid = type(IsInRaid) == 'function' and IsInRaid() and type(GetRaidRosterInfo) == 'function'
+        setBtnEnabled(syncRaidBtn, canSyncRaid)
+        if syncRaidBtn.SetMotionScriptsWhileDisabled then syncRaidBtn:SetMotionScriptsWhileDisabled(true) end
+        syncRaidBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Додати учасників із рейду'))
+            if canSyncRaid then
+                GameTooltip:AddLine(T('Підтягне лише нових гравців із поточного рейду (без дублікатів) у їхні групи або в запас. Постійний склад статика не змінюється.'), 0.78, 0.84, 0.92, true)
+            else
+                GameTooltip:AddLine(T('Доступно лише у рейді.'), 1.0, 0.48, 0.43, true)
+            end
+            GameTooltip:Show()
+        end)
+        syncRaidBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        syncRaidBtn:SetScript('OnClick', function()
+            local ok, info = Statics:SyncRotationFromRaid(s, rotationPresetIdx)
+            if not ok then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    OldKraken:Print('|cffff5555' .. (APPLY_REASON_TEXT[info] or T('Не вдалося зчитати склад рейду.')) .. '|r')
+                end
+                return
+            end
+            if OldKraken and type(OldKraken.Print) == 'function' then
+                if info.added > 0 then
+                    OldKraken:Print(string.format(T('Додано з рейду: %d (уже в пресеті: %d).'), info.added, info.skipped))
+                else
+                    OldKraken:Print(T('Усі учасники рейду вже є в пресеті.'))
+                end
+            end
+            rotationSelected = nil
+            refreshUI()
+        end)
+
+        local infoLbl = makeLabel(presetBar, 11, false, c.mutedText)
+        infoLbl:SetPoint('RIGHT', presetBar, 'RIGHT', -10, 0)
+        local counts = Statics:GetRotationRoleCounts(s, rotationPresetIdx)
+        local function roleHex(key)
+            local col = ROLE_COLORS[key] or c.mutedText
+            return string.format('%02x%02x%02x', math.floor(col[1] * 255), math.floor(col[2] * 255), math.floor(col[3] * 255))
+        end
+        local countsText = string.format(
+            '|cff%sT:|r|cffffffff%d|r  |cff%sH:|r|cffffffff%d|r  |cff%sD:|r|cffffffff%d|r',
+            roleHex('T'), counts.T,
+            roleHex('H'), counts.H,
+            roleHex('D'), counts.D
+        )
+        local rightText = string.format('%d/%d · %s', rotationPresetIdx, #presets, countsText)
+        infoLbl:SetText(rightText)
+    else
+        local nLbl = makeLabel(presetBar, 12, true, c.brandGold)
+        nLbl:SetPoint('LEFT', presetBar, 'LEFT', 10, 0)
+        nLbl:SetText(T('Новий пресет:'))
+
+        local ebHolder = CreateFrame('Frame', nil, presetBar)
+        ebHolder:SetSize(240, 24)
+        ebHolder:SetPoint('LEFT', nLbl, 'RIGHT', 8, 0)
+        local ebBg = ebHolder:CreateTexture(nil, 'BACKGROUND')
+        ebBg:SetAllPoints(ebHolder)
+        if ebBg.SetColorTexture then ebBg:SetColorTexture(0.022, 0.028, 0.042, 0.98) else ebBg:SetTexture(0.022, 0.028, 0.042, 0.98) end
+        local function addInputEdge(p1, p2, wEdge, hEdge)
+            local tex = ebHolder:CreateTexture(nil, 'BORDER')
+            tex:SetPoint(p1, ebHolder, p1, 0, 0)
+            tex:SetPoint(p2, ebHolder, p2, 0, 0)
+            if wEdge then tex:SetWidth(wEdge) end
+            if hEdge then tex:SetHeight(hEdge) end
+            if tex.SetColorTexture then tex:SetColorTexture(0.478, 0.541, 0.980, 1) else tex:SetTexture(0.478, 0.541, 0.980, 1) end
+        end
+        addInputEdge('TOPLEFT', 'TOPRIGHT', nil, 1)
+        addInputEdge('BOTTOMLEFT', 'BOTTOMRIGHT', nil, 1)
+        addInputEdge('TOPLEFT', 'BOTTOMLEFT', 1, nil)
+        addInputEdge('TOPRIGHT', 'BOTTOMRIGHT', 1, nil)
+
+        local eb = CreateFrame('EditBox', nil, ebHolder)
+        eb:SetPoint('TOPLEFT', ebHolder, 'TOPLEFT', 7, 0)
+        eb:SetPoint('BOTTOMRIGHT', ebHolder, 'BOTTOMRIGHT', -7, 0)
+        eb:SetAutoFocus(true)
+        eb:SetMaxLetters(40)
+        if UIStyle.Font then UIStyle.Font(eb, 12, false) end
+        eb:SetTextColor(c.text[1], c.text[2], c.text[3])
+
+        local placeholder = makeLabel(ebHolder, 12, false, { c.mutedText[1], c.mutedText[2], c.mutedText[3], 0.65 })
+        placeholder:SetPoint('LEFT', ebHolder, 'LEFT', 7, 0)
+        placeholder:SetText(T('Назва пресета...'))
+        eb:SetScript('OnTextChanged', function(self)
+            local txt = self:GetText() or ''
+            if placeholder then
+                if txt == '' then placeholder:Show() else placeholder:Hide() end
+            end
+        end)
+
+        if eb.SetFocus then eb:SetFocus() end
+        if C_Timer and type(C_Timer.After) == 'function' then
+            C_Timer.After(0, function()
+                if eb and eb.IsShown and eb:IsShown() and eb.SetFocus then
+                    eb:SetFocus()
+                end
+            end)
+        end
+
+        local function commitAdd()
+            local name = eb:GetText() or ''
+            local _, newIdx = Statics:AddRotationPreset(s, name, rotationPresetIdx)
+            if newIdx then
+                rotationPresetIdx = newIdx
+                rotationAddingPreset = false
+                rotationSelected = nil
+                refreshUI()
+            end
+        end
+        eb:SetScript('OnEnterPressed', commitAdd)
+        eb:SetScript('OnEscapePressed', function()
+            rotationAddingPreset = false
+            refreshUI()
+        end)
+
+        local okBtn = makeButton(presetBar, 'primary', { rounded = true })
+        okBtn:SetSize(64, 24)
+        okBtn:SetPoint('LEFT', ebHolder, 'RIGHT', 8, 0)
+        okBtn:SetText('OK')
+        okBtn:SetScript('OnClick', commitAdd)
+
+        local cancelBtn = makeButton(presetBar, nil, { rounded = true })
+        cancelBtn:SetSize(88, 24)
+        cancelBtn:SetPoint('LEFT', okBtn, 'RIGHT', 6, 0)
+        cancelBtn:SetText(T('Скасувати'))
+        cancelBtn:SetScript('OnClick', function()
+            rotationAddingPreset = false
+            refreshUI()
+        end)
+    end
+
+    -- Status line
+    local statusBar = track(CreateFrame('Frame', nil, scrollChild))
+    statusBar:SetSize(CONTENT_W, 20)
+    statusBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -82)
+    local statusLbl = makeLabel(statusBar, 11, false, c.mutedText)
+    statusLbl:SetPoint('LEFT', statusBar, 'LEFT', 2, 0)
+    if rotationSelected then
+        local srcName = ''
+        if rotationSelected.zone == 'bench' then
+            srcName = preset.bench[rotationSelected.i] or ''
+        elseif preset.groups[rotationSelected.g] then
+            srcName = preset.groups[rotationSelected.g][rotationSelected.i] or ''
+        end
+        statusLbl:SetText(string.format(T('Обрано: %s — клікни інший слот або перетягни.'), srcName))
+    else
+        statusLbl:SetText(T('Перетягуй гравців, клікни два слоти для обміну, ПКМ на зовнішньому гравці — задати роль.'))
+    end
+
+    -- Drop targets collected during build for drag-and-drop hit testing
+    local slotTargets = {}
+    local zoneTargets = {}
+
+    local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
+        if btn.RegisterForClicks then btn:RegisterForClicks('LeftButtonUp', 'RightButtonUp') end
+        btn:SetScript('OnClick', function(_, mouseButton)
+            if rotationDragState then return end
+            if mouseButton == 'RightButton' then
+                if isExternal and type(Statics.CycleRotationRoleOverride) == 'function' then
+                    Statics:CycleRotationRoleOverride(s, rotationPresetIdx, playerName)
+                    refreshUI()
+                end
+                return
+            end
+            if not rotationSelected then
+                rotationSelected = { zone = zone, g = gIdx, i = sIdx }
+                refreshUI()
+                return
+            end
+            if rotationSelected.zone == zone and rotationSelected.g == gIdx and rotationSelected.i == sIdx then
+                rotationSelected = nil
+                refreshUI()
+                return
+            end
+            Statics:SwapRotationSlots(s, rotationPresetIdx, rotationSelected.zone, rotationSelected.g, rotationSelected.i, zone, gIdx, sIdx)
+            rotationSelected = nil
+            refreshUI()
+        end)
+
+        btn:RegisterForDrag('LeftButton')
+        btn:SetScript('OnDragStart', function()
+            rotationDragState = { zone = zone, g = gIdx, i = sIdx, name = playerName }
+            rotationSelected = nil
+            local ghost = ensureRotationGhost()
+            local gInfo = Statics:GetRotationMemberInfo(s, playerName)
+            ghost.label:SetText(coloredName(playerName, gInfo and gInfo.classFile))
+            ghost:Show()
+            statusLbl:SetText(string.format(T('Перетягування: %s'), playerName))
+            ghost:SetScript('OnUpdate', function(self)
+                local cx, cy = GetCursorPosition()
+                local scale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+                self:ClearAllPoints()
+                self:SetPoint('CENTER', UIParent, 'BOTTOMLEFT', cx / scale, cy / scale)
+            end)
+        end)
+        btn:SetScript('OnDragStop', function()
+            local src = rotationDragState
+            stopRotationDrag()
+            if not src then return end
+            for _, t in ipairs(slotTargets) do
+                if isCursorOverFrame(t.frame) then
+                    if Statics:SwapRotationSlots(s, rotationPresetIdx, src.zone, src.g, src.i, t.zone, t.g, t.i) then
+                        refreshUI()
+                        return
+                    end
+                end
+            end
+            for _, zt in ipairs(zoneTargets) do
+                if isCursorOverFrame(zt.frame) then
+                    if Statics:MoveRotationEntry(s, rotationPresetIdx, src.zone, src.g, src.i, zt.zone, zt.g) then
+                        refreshUI()
+                        return
+                    end
+                end
+            end
+            refreshUI()
+        end)
+    end
+
+    local function createSlotRow(parent, playerName, zone, gIdx, sIdx, w, x, y)
+        local isSel = rotationSelected and rotationSelected.zone == zone and rotationSelected.g == gIdx and rotationSelected.i == sIdx
+        local btn = CreateFrame('Button', nil, parent)
+        btn:SetSize(w, 26)
+        btn:SetPoint('TOPLEFT', parent, 'TOPLEFT', x, y)
+        local bg = btn:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(btn)
+        local bgR, bgG, bgB, bgA
+        if isSel then
+            bgR, bgG, bgB, bgA = 0.102, 0.141, 0.302, 1
+        elseif (sIdx % 2) == 1 then
+            bgR, bgG, bgB, bgA = 0.085, 0.110, 0.155, 0.96
+        else
+            bgR, bgG, bgB, bgA = 0.048, 0.064, 0.092, 0.92
+        end
+        if bg.SetColorTexture then bg:SetColorTexture(bgR, bgG, bgB, bgA) else bg:SetTexture(bgR, bgG, bgB, bgA) end
+
+        -- Crisp 1px row hairline border (matches UIStyle palette)
+        local edgeR, edgeG, edgeB, edgeA
+        if isSel then
+            edgeR, edgeG, edgeB, edgeA = 0.478, 0.541, 0.980, 1
+        else
+            edgeR, edgeG, edgeB, edgeA = 0.22, 0.26, 0.34, 0.85
+        end
+        local function addEdge(p1, p2, wEdge, hEdge)
+            local tex = btn:CreateTexture(nil, 'BORDER')
+            tex:SetPoint(p1, btn, p1, 0, 0)
+            tex:SetPoint(p2, btn, p2, 0, 0)
+            if wEdge then tex:SetWidth(wEdge) end
+            if hEdge then tex:SetHeight(hEdge) end
+            if tex.SetColorTexture then tex:SetColorTexture(edgeR, edgeG, edgeB, edgeA) else tex:SetTexture(edgeR, edgeG, edgeB, edgeA) end
+        end
+        addEdge('TOPLEFT', 'TOPRIGHT', nil, 1)
+        addEdge('BOTTOMLEFT', 'BOTTOMRIGHT', nil, 1)
+        addEdge('TOPLEFT', 'BOTTOMLEFT', 1, nil)
+        addEdge('TOPRIGHT', 'BOTTOMRIGHT', 1, nil)
+
+        local info = Statics:GetRotationMemberInfo(s, playerName, rotationPresetIdx)
+        local roleKey = info and info.role or nil
+        local isExternal = info and info.isExternal == true or false
+        local rc = (roleKey and ROLE_COLORS[roleKey]) or c.mutedText
+        local roleTexIdx = roleKey == 'T' and 0 or roleKey == 'H' and 1 or roleKey == 'D' and 2 or nil
+        local roleAnchor
+        if roleTexIdx ~= nil then
+            local icon = btn:CreateTexture(nil, 'ARTWORK')
+            icon:SetSize(15, 15)
+            icon:SetPoint('LEFT', btn, 'LEFT', 6, 0)
+            icon:SetTexture('Interface\\AddOns\\' .. (OldKraken.name or 'OldKraken') .. '\\Media\\RoleIcons.tga')
+            icon:SetTexCoord(roleTexIdx / 4, (roleTexIdx + 1) / 4, 0, 1)
+            icon:SetVertexColor(rc[1], rc[2], rc[3], 1)
+            roleAnchor = icon
+        else
+            local dot = makeLabel(btn, 12, true, c.brandGold)
+            dot:SetPoint('LEFT', btn, 'LEFT', 9, 0)
+            dot:SetText('?')
+            roleAnchor = dot
+        end
+
+        local benchCnt, totalCnt = Statics:CountPlayerBenchPresets(s, playerName)
+        local bLbl = makeLabel(btn, 10, false, isSel and { 1, 1, 1 } or c.mutedText)
+        bLbl:SetPoint('RIGHT', btn, 'RIGHT', -6, 0)
+        bLbl:SetText(string.format(T('Б:%d/%d'), benchCnt, totalCnt))
+
+        local nameLbl = makeLabel(btn, 11, isSel, isSel and { 1, 1, 1 } or c.text)
+        nameLbl:SetPoint('LEFT', roleAnchor, 'RIGHT', 6, 0)
+        nameLbl:SetPoint('RIGHT', bLbl, 'LEFT', -4, 0)
+        nameLbl:SetJustifyH('LEFT')
+        nameLbl:SetText(isSel and playerName or coloredName(playerName, info and info.classFile))
+
+        if isExternal then
+            btn:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(coloredName(playerName, info and info.classFile))
+                GameTooltip:AddLine(T('ПКМ — задати роль (Танк / Лікар / DPS).'), 0.78, 0.84, 0.92, true)
+                GameTooltip:Show()
+            end)
+            btn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        end
+
+        attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
+        slotTargets[#slotTargets + 1] = { frame = btn, zone = zone, g = gIdx, i = sIdx }
+        return btn
+    end
+
+    -- Main grid geometry: left 608px (2 cols x N rows) | gap 16px | right 260px (Bench)
+    local GRID_TOP = -108
+    local LEFT_W = 608
+    local GRP_GAP = 12
+    local GRP_W = math.floor((LEFT_W - GRP_GAP) / 2)
+    local GRP_H = 166
+    local BENCH_W = CONTENT_W - LEFT_W - 16
+    local rows = math.ceil(gCount / 2)
+
+    for g = 1, gCount do
+        local col = (g - 1) % 2
+        local row = math.floor((g - 1) / 2)
+        local gx = col * (GRP_W + GRP_GAP)
+        local gy = GRID_TOP - row * (GRP_H + GRP_GAP)
+
+        local grpPanel = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
+        grpPanel:SetSize(GRP_W, GRP_H)
+        grpPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', gx, gy)
+        zoneTargets[#zoneTargets + 1] = { frame = grpPanel, zone = 'group', g = g }
+
+        local grpHdr = makeLabel(grpPanel, 12, true, c.brandGold)
+        grpHdr:SetPoint('TOPLEFT', grpPanel, 'TOPLEFT', 10, -7)
+        grpHdr:SetText(string.format('%s %d', T('Група'), g))
+
+        local grp = preset.groups[g] or {}
+        local grpCnt = makeLabel(grpPanel, 11, false, c.mutedText)
+        grpCnt:SetPoint('TOPRIGHT', grpPanel, 'TOPRIGHT', -10, -8)
+        grpCnt:SetText(string.format('%d/5', #grp))
+
+        for i = 1, #grp do
+            createSlotRow(grpPanel, grp[i], 'group', g, i, GRP_W - 16, 8, -26 - (i - 1) * 28)
+        end
+    end
+
+    -- Right panel: Лава запасних (Bench)
+    local leftTotalH = rows * GRP_H + (rows - 1) * GRP_GAP
+    local benchItems = preset.bench or {}
+    local benchH = math.max(leftTotalH, 42 + #benchItems * 28 + 12)
+    local benchPanel = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
+    benchPanel:SetSize(BENCH_W, benchH)
+    benchPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', LEFT_W + 16, GRID_TOP)
+    zoneTargets[#zoneTargets + 1] = { frame = benchPanel, zone = 'bench', g = -1 }
+
+    local benchHdr = makeLabel(benchPanel, 12, true, c.brandGold)
+    benchHdr:SetPoint('TOPLEFT', benchPanel, 'TOPLEFT', 10, -7)
+    benchHdr:SetText(T('Лава запасних'))
+
+    local benchCntLbl = makeLabel(benchPanel, 11, false, c.mutedText)
+    benchCntLbl:SetPoint('TOPRIGHT', benchPanel, 'TOPRIGHT', -10, -8)
+    benchCntLbl:SetText(tostring(#benchItems))
+
+    for i = 1, #benchItems do
+        createSlotRow(benchPanel, benchItems[i], 'bench', -1, i, BENCH_W - 16, 8, -26 - (i - 1) * 28)
+    end
+
+    -- Bottom compact Discord preview
+    local previewY = GRID_TOP - math.max(leftTotalH, benchH) - 12
+    local previewPanel = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
+    local previewText = Statics:FormatRotationDiscord(s, rotationPresetIdx)
+    local previewLines = 1
+    for _ in string.gmatch(previewText, '\n') do previewLines = previewLines + 1 end
+    local previewH = math.max(66, 28 + previewLines * 14)
+    previewPanel:SetSize(CONTENT_W, previewH)
+    previewPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, previewY)
+
+    local previewLblHdr = makeLabel(previewPanel, 11, true, c.mutedText)
+    previewLblHdr:SetPoint('TOPLEFT', previewPanel, 'TOPLEFT', 10, -8)
+    previewLblHdr:SetText(T('Попередній перегляд експорту (Discord)'))
+
+    local previewBody = makeLabel(previewPanel, 11, false, c.text)
+    previewBody:SetPoint('TOPLEFT', previewPanel, 'TOPLEFT', 10, -28)
+    previewBody:SetWidth(CONTENT_W - 20)
+    previewBody:SetJustifyH('LEFT')
+    previewBody:SetJustifyV('TOP')
+    if previewBody.SetSpacing then previewBody:SetSpacing(4) end
+    if previewBody.SetWordWrap then previewBody:SetWordWrap(true) end
+    previewBody:SetText(previewText)
+
+    local wrappedH = (previewBody.GetStringHeight and previewBody:GetStringHeight()) or 0
+    previewH = math.max(previewH, math.ceil(wrappedH) + 38)
+    previewPanel:SetSize(CONTENT_W, previewH)
+
+    scrollChild:SetHeight(math.abs(previewY) + previewH + 20)
+end
+
 refreshUI = function()
     if not pageFrame or not scrollChild then return end
     clearDynamic()
+    if listScroll then
+        local hasPinnedFilter = (currentView == 'browse' or currentView == 'freeAgents')
+        local offset = hasPinnedFilter and ((baseTopOffset or 47) + 56) or (baseTopOffset or 47)
+        listScroll:ClearAllPoints()
+        listScroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -offset)
+        listScroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
+        if currentView ~= lastRenderedView or selectedStaticId ~= lastRenderedStaticId then
+            if type(listScroll.SetVerticalScroll) == 'function' then
+                listScroll:SetVerticalScroll(0)
+            end
+            lastRenderedView = currentView
+            lastRenderedStaticId = selectedStaticId
+        end
+    end
     if modeTabBrowse and modeTabAgents then
         local isFa = (currentView == 'freeAgents' or currentView == 'freeAgentAuthor')
         stylePillButton(modeTabBrowse, not isFa)
@@ -3078,6 +3977,8 @@ refreshUI = function()
         renderAuthor()
     elseif currentView == 'details' then
         renderDetails()
+    elseif currentView == 'rotation' then
+        renderRotation()
     elseif currentView == 'freeAgents' then
         renderFreeAgents()
     else
@@ -3089,6 +3990,43 @@ local refreshedInOnShow = false
 
 function Statics:ShowFreeAgents()
     currentView = 'freeAgents'
+    refreshedInOnShow = false
+    if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+        OldKraken.UIHub:ShowPage('statics')
+    end
+    if pageFrame and not refreshedInOnShow then refreshUI() end
+end
+
+function Statics:OpenRotation(staticId)
+    local targetId = staticId
+    if not targetId then
+        local me = self:GetPlayerIdentity()
+        if selectedStaticId and self:GetStatic(selectedStaticId) then
+            local sel = self:GetStatic(selectedStaticId)
+            if sel and sel.rl == me then targetId = selectedStaticId end
+        end
+        if not targetId then
+            for _, item in ipairs(self:ListStatics()) do
+                if item and item.rl == me then
+                    targetId = item.id
+                    break
+                end
+            end
+        end
+    end
+    if targetId and self:GetStatic(targetId) then
+        selectedStaticId = targetId
+    else
+        selectedStaticId = nil
+        if OldKraken and type(OldKraken.Print) == 'function' then
+            OldKraken:Print(T('Немає статика під вашим керівництвом для відкриття ротації.'))
+        end
+        return
+    end
+    rotationPresetIdx = 1
+    rotationSelected = nil
+    rotationAddingPreset = false
+    currentView = 'rotation'
     refreshedInOnShow = false
     if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
         OldKraken.UIHub:ShowPage('statics')
@@ -3115,6 +4053,7 @@ local function createPage(parent)
 
     local topOffset = (OldKraken.UIHub and OldKraken.UIHub.geometry
         and (OldKraken.UIHub.geometry.titleHeight + OldKraken.UIHub.geometry.spacing)) or 47
+    baseTopOffset = topOffset
 
     modeTabBrowse = makeButton(pageFrame, false)
     modeTabBrowse:SetSize(134, 24)
@@ -3135,6 +4074,7 @@ local function createPage(parent)
     end)
 
     local scroll = CreateFrame('ScrollFrame', 'OldKrakenStaticsScroll', pageFrame, 'UIPanelScrollFrameTemplate')
+    listScroll = scroll
     scroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -topOffset)
     scroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
     if UIStyle.ScrollBar then
@@ -3176,6 +4116,7 @@ local function createPage(parent)
         if pageSyncTicker and type(pageSyncTicker.Cancel) == 'function' then pageSyncTicker:Cancel() end
         pageSyncTicker = nil
         stopCooldownTimer()
+        stopRotationDrag()
         if not pendingDeepLinkId then
             currentView = 'browse'
             selectedStaticId = nil

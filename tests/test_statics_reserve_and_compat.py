@@ -244,7 +244,7 @@ def test_release_policy_configuration_and_effective_floor():
             assert(comm:RecordCompatibilityGate('Офіцер', '0.5.18', '0.5.18') == true)
             assert(S:GetEffectiveMinProtocolVersion() == '0.5.18',
                 'Static ingress must follow a newer accepted global Gate floor')
-        elseif _release_version == '0.5.19' then
+        elseif _release_version == '0.5.19' or _release_version == '0.5.20' then
             assert(comm.COMPATIBILITY_GATE_ENABLED == true)
             assert(comm.GATE_RECEIVER_ENABLED == true)
             assert(comm.GATE_PUBLISHER_ENABLED == true)
@@ -254,7 +254,7 @@ def test_release_policy_configuration_and_effective_floor():
             assert(S.MIN_PROTOCOL_VERSION == nil)
             assert(S:GetEffectiveMinProtocolVersion() == '0.5.16',
                 'Static protocol floor must inherit the exact UI Gate floor')
-            assert(comm:CompareVersions('0.5.19-alpha.1', '0.5.19') == -1,
+            assert(comm:CompareVersions(_release_version .. '-alpha.1', _release_version) == -1,
                 'A prerelease must remain below the stable floor')
         elseif _release_version:match('^0%.5%.%d+%-alpha%.') then
             assert(comm.COMPATIBILITY_GATE_ENABLED == false)

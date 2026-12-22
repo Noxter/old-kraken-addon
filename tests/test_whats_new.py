@@ -146,7 +146,20 @@ lua.execute('''
         },
     }
     OldKraken.GroupFinder = { Show = function(self, requestedTab) groupFinderRequestedTab = requestedTab end }
-    OldKraken.GuildStatics = { ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end }
+    ownsStatic = true
+    openedRotationId = nil
+    OldKraken.GuildStatics = {
+        ShowFreeAgents = function() freeAgentsShowCalls = (freeAgentsShowCalls or 0) + 1 end,
+        GetPlayerIdentity = function() return 'Leader' end,
+        ListStatics = function()
+            if ownsStatic then return { { id = 'st_rl_1', rl = 'Leader' } } end
+            return { { id = 'st_other', rl = 'OtherRL' } }
+        end,
+        OpenRotation = function(self, staticId)
+            openedRotationId = staticId
+            OldKraken.UIHub:ShowPage('statics')
+        end,
+    }
     discordCanEdit = false
     OldKraken.Communication = { CanEditGuildDiscord = function() return discordCanEdit end }
     OldKraken.GuildRosterHistory:CreateEmbedded(nil, activateHistoryTab)
@@ -163,7 +176,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 6)
+    assert(#wn:GetCards() == 4)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     assert(wn:CanOpenTab('groups') == true)
@@ -211,55 +224,42 @@ lua.execute('''
     assert(OldKrakenWhatsNewFrame:IsShown() == true)
     assert(OldKrakenWhatsNewFrame.raiseCalls == prevRaise + 1, 'Show() must raise OldKrakenWhatsNewFrame')
 
-    -- 5. Card content, 3x2 geometry, and transitions to the matching UIHub pages
+    -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Огляд гільдії',
-            desc = 'Нова стартова сторінка «00 Огляд» з активними групами, подіями, замовленнями, статиками й онлайном.',
-            enTitle = 'Guild Overview',
-            enDesc = 'New 00 Overview home page showing active groups, events, orders, statics, and online roster.',
-            tab = 'pulse',
+            title = 'Склад рейду по босах',
+            desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
+            enTitle = 'Boss Raid Lineups',
+            enDesc = 'For RLs: boss lineup presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            tab = 'rotation',
             showOpenButton = true,
         },
         {
-            title = 'Статистика гільдії',
-            desc = 'Нова підвкладка «Статистика» в Ростері з розподілом за класами, рівнями та активністю.',
-            enTitle = 'Guild Statistics',
-            enDesc = 'New Statistics subtab in Roster showing class, level, and activity breakdowns.',
+            title = 'Закриті рейди для статика',
+            desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
+            enTitle = 'Closed Static Raids',
+            enDesc = 'RLs can now create a calendar event directly from their static. It stays closed so outsiders cannot sign up. If a replacement is needed, the RL clicks Reopen signups to open it for the whole guild.',
             showOpenButton = false,
         },
         {
-            title = 'Нагадування про події',
-            desc = 'За 15 хвилин до початку події записані учасники та резерв отримують банер і повідомлення в чат.',
-            enTitle = 'Event Reminders',
-            enDesc = 'Accepted and reserve signups receive a banner and chat reminder 15 minutes before an event starts.',
+            title = 'Кулдауни рейду',
+            desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
+            enTitle = 'Raid Cooldowns',
+            enDesc = 'Shows which key raid saves and utility cooldowns are ready or recharging. Optional toggle in Settings. Includes compact and expanded views, position lock, and Ctrl + scroll scaling.',
             showOpenButton = false,
         },
         {
-            title = 'Вітання з 60 рівнем',
-            desc = 'Вітальне повідомлення в чаті з емблемою гільдії, коли учасник досягає 60-го рівня.',
-            enTitle = 'Level 60 announcements',
-            enDesc = 'Congratulatory chat message with the guild emblem when a member reaches level 60.',
-            showOpenButton = false,
-        },
-        {
-            title = 'Прозорість у русі',
-            desc = 'Вікно аддона стає напівпрозорим під час руху персонажа й повертається до 100% після зупинки.',
-            enTitle = 'Fade while moving',
-            enDesc = 'Fades the addon window while your character moves and restores 100% opacity when stopping.',
-            showOpenButton = false,
-        },
-        {
-            title = 'Сезонне оформлення',
-            desc = 'Святкові теми для зими, Великодня, Хелловіну та Дня Незалежності з окремим перемикачем банера.',
-            enTitle = 'Seasonal Decor',
-            enDesc = 'Holiday themes for Winter, Easter, Halloween, and Independence Day with a dedicated banner toggle.',
+            title = 'Налаштування та виправлення',
+            desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
+            enTitle = 'Settings & Fixes',
+            enDesc = 'Cleaner Settings layout so options are easier to find. Also fixed Cyrillic text rendering in Workshop order tooltips.',
             showOpenButton = false,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 6 and #expected == 6, '0.5.19 must show the six 0.5.19 cards')
+    assert(#cards == 4 and #expected == 4, '0.5.20 must show the four 0.5.20 cards')
     local stale = {
+        'Огляд гільдії', 'Статистика гільдії', 'Нагадування про події', 'Сезонне оформлення',
         'Дошка пошуку груп', 'Рівень предметів (ilvl)', 'Посилання на Discord гільдії',
         'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
         'Зміна рангів учасників', 'Керування резервом статика',
@@ -275,26 +275,33 @@ lua.execute('''
         end
     end
 
-    -- Six cards must fit the symmetric 3x2 grid.
-    assert(OldKrakenWhatsNewFrame.w == 880 and OldKrakenWhatsNewFrame.h == 476, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
+    -- Four cards must fit the symmetric 2x2 grid.
+    assert(OldKrakenWhatsNewFrame.w == 656 and OldKrakenWhatsNewFrame.h == 508, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
-        if child.w == 270 and child.h == 152 then panels[#panels + 1] = child end
+        if child.w == 300 and child.h == 168 then panels[#panels + 1] = child end
     end
-    assert(#panels == 6, 'all six cards must be created at 270x152')
+    assert(#panels == 4, 'all four cards must be created at 300x168')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 1, 'only overview card shows an open button')
+    assert(#openButtons == 1, 'only rotation planner card shows an open button')
     for i, card in ipairs(cards) do
         if card.showOpenButton then
             assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
         end
     end
     openButtons[1].scripts.OnClick()
-    assert(shownPages[#shownPages] == 'pulse', 'overview card must open the Guild Overview page')
+    assert(openedRotationId == 'st_rl_1', 'rotation planner card must open the RL static directly on Rotation')
+    assert(shownPages[#shownPages] == 'statics', 'OpenRotation must open the Statics page')
+
+    -- Rotation shortcut is hidden when player does not lead a static.
+    ownsStatic = false
+    assert(wn:CanOpenTab('rotation') == false, 'non-RL must not see the rotation planner shortcut')
+    ownsStatic = true
+    assert(wn:CanOpenTab('rotation') == true, 'RL with static must see the rotation planner shortcut')
 
     -- Roster management shortcut is hidden without rank permission.
     canManageRoster = false

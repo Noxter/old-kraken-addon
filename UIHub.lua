@@ -755,36 +755,37 @@ local function createSettings(parent)
     page:SetSize(PAGE_WIDTH, PAGE_HEIGHT)
     local colors = OldKraken.UIStyle and OldKraken.UIStyle.Colors
     if OldKraken.UIStyle and OldKraken.UIStyle.Panel then
-        OldKraken.UIStyle.Panel(page, 0, -48, 560, 166)
-        OldKraken.UIStyle.Panel(page, 0, -230, 560, 330)
+        OldKraken.UIStyle.Panel(page, 0, -48, 560, 140)
+        OldKraken.UIStyle.Panel(page, 0, -200, 560, 192)
+        OldKraken.UIStyle.Panel(page, 0, -404, 560, 154)
         OldKraken.UIStyle.Panel(page, 576, -48, 324, 316)
     end
 
     local label = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-    label:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -64)
+    label:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -58)
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(label, 15, true) end
     label:SetText(T('Мова інтерфейсу'))
 
     local function button(text, x, y, width)
         local control = CreateFrame('Button', nil, page, 'UIPanelButtonTemplate')
         OldKraken.UIStyle.Button(control, nil, {rounded = true})
-        control:SetSize(width, 34)
+        control:SetSize(width, 32)
         control:SetPoint('TOPLEFT', page, 'TOPLEFT', x, y)
         control:SetText(text)
         return control
     end
 
-    local ukrainian = button('Українська', 18, -92, 136)
-    local english = button('English', 164, -92, 136)
-    local apply = button(T('Застосувати й перезавантажити'), 18, -162, 282)
+    local ukrainian = button('Українська', 18, -82, 136)
+    local english = button('English', 164, -82, 136)
+    local apply = button(T('Застосувати й перезавантажити'), 18, -144, 282)
     local hint = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    hint:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -136)
-    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(hint, 13) end
+    hint:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -120)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(hint, 12) end
     if colors and colors.mutedText then hint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
     hint:SetText(T('Зміна мови перезавантажить інтерфейс WoW.'))
 
     local alertsLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-    alertsLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -246)
+    alertsLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -212)
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(alertsLabel, 15, true) end
     alertsLabel:SetText(T('Сповіщення'))
 
@@ -795,15 +796,17 @@ local function createSettings(parent)
         return button(text, x, y, width)
     end
 
-    local smartButton = toggle(T('Розумні сповіщення'), 18, -272, 256)
-    local fadeMovingButton = toggle(T('Прозорість у русі'), 286, -272, 256)
-    local smartHint = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    smartHint:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -312)
-    smartHint:SetWidth(524)
-    smartHint:SetJustifyH('LEFT')
-    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(smartHint, 13) end
-    if colors and colors.mutedText then smartHint:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3]) end
-    smartHint:SetText(T('Автоматично приглушувати фонові банери в данжах і рейдах та відкладати заявки під час бою.'))
+    local smartButton = toggle(T('Розумні сповіщення'), 18, -236, 256)
+    local level60Button = toggle(T('Вітання з 60 рівнем'), 286, -236, 256)
+    smartButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(T('Розумні сповіщення'))
+            GameTooltip:AddLine(T('Автоматично приглушувати фонові банери в данжах і рейдах та відкладати заявки під час бою.'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    smartButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
 
     local function refreshSmartButton()
         local settings = OldKraken.DB and OldKraken.DB.settings
@@ -821,19 +824,26 @@ local function createSettings(parent)
         refreshSmartButton()
     end)
 
-    local groupFinderButton = toggle(T('Пошук груп'), 18, -354, 256)
-    local guildEventsButton = toggle(T('Події гільдії'), 286, -354, 256)
-    local workshopButton = toggle(T('Замовлення Майстерні'), 18, -396, 256)
-    local minimapButton = toggle(T('Кнопка на мінімапі'), 286, -396, 256)
-    local itemLinksButton = toggle(T('Назви посилань у чаті'), 18, -438, 256)
-    local gameMenuButton = toggle(T('Кнопка в ігровому меню'), 286, -438, 256)
-    local festiveButton = toggle(T('Святкове оформлення'), 18, -478, 256)
-    local level60Button = toggle(T('Вітання з 60 рівнем'), 286, -478, 256)
-    local previewButton = button('', 18, -518, 256)
-    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -518, 256)
+    local groupFinderButton = toggle(T('Пошук груп'), 18, -274, 256)
+    local guildEventsButton = toggle(T('Події гільдії'), 286, -274, 256)
+    local workshopButton = toggle(T('Замовлення Майстерні'), 18, -312, 256)
+    local previewButton = button('', 18, -350, 256)
+    local resetPositionsButton = button(T('Скинути позиції банерів'), 286, -350, 256)
+
+    local uiToolsLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    uiToolsLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -416)
+    if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(uiToolsLabel, 15, true) end
+    uiToolsLabel:SetText(T('Інтерфейс та інструменти'))
+
+    local minimapButton = toggle(T('Кнопка на мінімапі'), 18, -440, 256)
+    local gameMenuButton = toggle(T('Кнопка в ігровому меню'), 286, -440, 256)
+    local fadeMovingButton = toggle(T('Прозорість у русі'), 18, -478, 256)
+    local festiveButton = toggle(T('Святкове оформлення'), 286, -478, 256)
+    local itemLinksButton = toggle(T('Назви посилань у чаті'), 18, -516, 256)
+    local raidCooldownsButton = toggle(T('Кулдауни рейду'), 286, -516, 256)
 
     local versionLabel = page:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
-    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -570)
+    versionLabel:SetPoint('TOPLEFT', page, 'TOPLEFT', 18, -572)
     versionLabel:SetWidth(524)
     versionLabel:SetJustifyH('LEFT')
     if OldKraken.UIStyle.Font then OldKraken.UIStyle.Font(versionLabel, 13) end
@@ -890,6 +900,8 @@ local function createSettings(parent)
         setToggle(festiveButton, T('Святкове оформлення'), type(settings) ~= 'table' or settings.festiveDecor ~= false)
         setToggle(level60Button, T('Вітання з 60 рівнем'), type(settings) ~= 'table' or settings.guildLevel60Alerts ~= false)
         setToggle(fadeMovingButton, T('Прозорість у русі'), type(settings) ~= 'table' or settings.fadeHubWhileMoving ~= false)
+        local rcEnabled = OldKraken.RaidCooldowns and type(OldKraken.RaidCooldowns.IsEnabled) == 'function' and OldKraken.RaidCooldowns:IsEnabled() or false
+        setToggle(raidCooldownsButton, T('Кулдауни рейду'), rcEnabled)
         previewButton:SetText(T('Тест банера: ') .. T(previewLabels[previewIndex]))
         local comm = OldKraken.Communication
         local newest, localVersion = comm and type(comm.GetNewestKnownVersion) == 'function' and comm:GetNewestKnownVersion()
@@ -938,6 +950,22 @@ local function createSettings(parent)
         settings.guildLevel60Alerts = settings.guildLevel60Alerts == false
         refreshAlertButtons()
     end)
+    raidCooldownsButton:SetScript('OnClick', function()
+        local rc = OldKraken.RaidCooldowns
+        if rc and type(rc.SetEnabled) == 'function' and type(rc.IsEnabled) == 'function' then
+            rc:SetEnabled(not rc:IsEnabled())
+        end
+        refreshAlertButtons()
+    end)
+    raidCooldownsButton:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Кулдауни рейду'))
+            GameTooltip:AddLine(T('Автоматично показує компактну панель ключових рейдових кулдаунів у рейді (Ctrl + колесо миші — масштаб, /okr cd test20 — прев’ю).'), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    raidCooldownsButton:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     fadeMovingButton:SetScript('OnClick', function()
         local settings = OldKraken.DB and OldKraken.DB.settings
         if type(settings) ~= 'table' then return end
