@@ -2786,13 +2786,38 @@ function Statics:EnsureDefaultRotation(staticOrId)
         s.rotations[1] = buildRotationFromRoster(s, T('Базовий склад'))
     end
     -- Ensure every preset has valid group arrays up to targetGroupCount(s)
+    -- and includes any roster members added after the preset was created.
     local gCount = targetGroupCount(s)
+    local hasRoster = type(s.roster) == 'table' and #s.roster > 0
     for _, p in ipairs(s.rotations) do
         if type(p.groups) ~= 'table' then p.groups = {} end
         for g = 1, gCount do
             if type(p.groups[g]) ~= 'table' then p.groups[g] = {} end
         end
         if type(p.bench) ~= 'table' then p.bench = {} end
+        if hasRoster then
+            local present = {}
+            for _, grp in pairs(p.groups) do
+                if type(grp) == 'table' then
+                    for _, memberName in ipairs(grp) do
+                        if type(memberName) == 'string' and memberName ~= '' then
+                            present[memberName] = true
+                        end
+                    end
+                end
+            end
+            for _, memberName in ipairs(p.bench) do
+                if type(memberName) == 'string' and memberName ~= '' then
+                    present[memberName] = true
+                end
+            end
+            for _, m in ipairs(s.roster) do
+                if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' and not present[m.name] then
+                    p.bench[#p.bench + 1] = m.name
+                    present[m.name] = true
+                end
+            end
+        end
     end
     return s.rotations
 end
