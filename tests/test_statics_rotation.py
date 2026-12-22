@@ -186,11 +186,64 @@ def test_demo_rotation_20_and_40():
     assert res is True
 
 
+def test_save_static_preserves_rotations():
+    lua = make_env(player_name='Leader')
+    res = lua.eval("""
+        (function()
+            local s = OldKraken.GuildStatics
+            local created, err = s:SaveStatic({
+                name = 'Нічний рейд',
+                size = 20,
+                style = 'progress',
+                loot = 'MS > OS',
+                days = { 'Ср', 'Пт' },
+                timeStart = '20:00',
+                timeEnd = '23:00',
+                open = true,
+                needs = { T = 2, H = 4, D = 14 },
+                desc = 'Тест збереження ротацій',
+                roster = {
+                    { name = 'Таркан Вітровій', classFile = 'WARRIOR', role = 'T' },
+                },
+            })
+            assert(created ~= nil, 'SaveStatic create failed: ' .. tostring(err))
+            s:EnsureDefaultRotation(created.id)
+            local p2 = s:AddRotationPreset(created.id, 'Chillhowl', 1)
+            assert(p2 ~= nil, 'preset Chillhowl added')
+
+            -- Edit and save static metadata; rotations must survive intact
+            local updated, err2 = s:SaveStatic({
+                id = created.id,
+                name = 'Нічний рейд (оновлений)',
+                size = 20,
+                style = 'progress',
+                loot = 'SR',
+                days = { 'Ср', 'Пт' },
+                timeStart = '21:00',
+                timeEnd = '23:30',
+                open = true,
+                needs = { T = 2, H = 4, D = 14 },
+                desc = 'Новий опис',
+            })
+            assert(updated ~= nil, 'SaveStatic update failed: ' .. tostring(err2))
+            local rots = s:GetRotations(created.id)
+            assert(#rots == 2, 'both rotation presets must survive SaveStatic')
+            assert(rots[2].name == 'Chillhowl', 'preset name must survive SaveStatic')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 def test_rotation_ui_syntax_and_wiring():
     ui_src = (ROOT / "GuildStaticsUI.lua").read_text(encoding="utf-8")
+    locale_src = (ROOT / "Locale.lua").read_text(encoding="utf-8")
     assert "currentView == 'rotation'" in ui_src, "refreshUI must dispatch rotation view"
     assert "renderRotation()" in ui_src, "renderRotation must be called"
-    assert "ghost:SetScript('OnUpdate', nil)" in ui_src, "drag ghost OnUpdate must stop on drag end"
+    assert "local function stopRotationDrag()" in ui_src, "centralized stopRotationDrag helper required"
+    assert ui_src.count("stopRotationDrag()") >= 4, "stopRotationDrag must be defined and called from clearDynamic, OnDragStop, and OnHide"
+    assert "rotationGhostFrame:SetScript('OnUpdate', nil)" in ui_src, "drag ghost OnUpdate must stop via stopRotationDrag"
+    assert '["Демо"] = "Demo"' in locale_src, "Locale.lua must translate 'Демо'"
     assert "rotationTopBtn:SetText(T('Ротація'))" in ui_src, "author top bar must expose Rotation button"
     assert "rotCardBtn:SetText(T('Ротація'))" in ui_src, "owner browse card must expose Rotation button"
     assert "function Statics:OpenRotation(" in ui_src, "OpenRotation helper must exist"
@@ -202,5 +255,6 @@ if __name__ == "__main__":
     test_rotation_crud_and_swaps()
     test_tsv_import_roundtrip_and_compat()
     test_demo_rotation_20_and_40()
+    test_save_static_preserves_rotations()
     test_rotation_ui_syntax_and_wiring()
     print("Statics boss rotation MVP checks passed")

@@ -71,6 +71,19 @@ local rotationDemo20 = nil
 local rotationDemo40 = nil
 local rotationGhostFrame = nil
 local rotationExportPopup = nil
+local rotationDragState = nil
+
+local function stopRotationDrag()
+    rotationDragState = nil
+    if rotationGhostFrame then
+        if rotationGhostFrame.SetScript then
+            rotationGhostFrame:SetScript('OnUpdate', nil)
+        end
+        if rotationGhostFrame.Hide then
+            rotationGhostFrame:Hide()
+        end
+    end
+end
 local selectedStaticId = nil
 local pendingDeepLinkId = nil
 local showMyApps = false
@@ -614,6 +627,7 @@ end
 local dynamicWidgets = {}
 local function clearDynamic()
     stopCooldownTimer()
+    stopRotationDrag()
     for i = #dynamicWidgets, 1, -1 do
         local w = dynamicWidgets[i]
         w:Hide()
@@ -3236,6 +3250,14 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
         ebHolder:SetScript('OnMouseDown', function() if eb.SetFocus then eb:SetFocus() end end)
         if scroll.EnableMouse then scroll:EnableMouse(true) end
         scroll:SetScript('OnMouseDown', function() if eb.SetFocus then eb:SetFocus() end end)
+        eb:SetScript('OnTextChanged', function(self)
+            if box.mode == 'import' then
+                local txt = self:GetText() or ''
+                local lineCnt = 1
+                for _ in string.gmatch(txt, '\n') do lineCnt = lineCnt + 1 end
+                self:SetHeight(math.max(280, lineCnt * 16 + 20))
+            end
+        end)
         eb:SetScript('OnCursorChanged', function(self, _, y, _, h)
             local offset = scroll:GetVerticalScroll() or 0
             local viewH = scroll:GetHeight() or 0
@@ -3648,11 +3670,10 @@ local function renderRotation()
     -- Drop targets collected during build for drag-and-drop hit testing
     local slotTargets = {}
     local zoneTargets = {}
-    local dragState = nil
 
     local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx)
         btn:SetScript('OnClick', function()
-            if dragState then return end
+            if rotationDragState then return end
             if not rotationSelected then
                 rotationSelected = { zone = zone, g = gIdx, i = sIdx }
                 refreshUI()
@@ -3670,7 +3691,7 @@ local function renderRotation()
 
         btn:RegisterForDrag('LeftButton')
         btn:SetScript('OnDragStart', function()
-            dragState = { zone = zone, g = gIdx, i = sIdx, name = playerName }
+            rotationDragState = { zone = zone, g = gIdx, i = sIdx, name = playerName }
             rotationSelected = nil
             local ghost = ensureRotationGhost()
             local gInfo = Statics:GetRotationMemberInfo(s, playerName)
@@ -3685,12 +3706,9 @@ local function renderRotation()
             end)
         end)
         btn:SetScript('OnDragStop', function()
-            local ghost = ensureRotationGhost()
-            ghost:SetScript('OnUpdate', nil)
-            ghost:Hide()
-            if not dragState then return end
-            local src = dragState
-            dragState = nil
+            local src = rotationDragState
+            stopRotationDrag()
+            if not src then return end
             for _, t in ipairs(slotTargets) do
                 if isCursorOverFrame(t.frame) then
                     if Statics:SwapRotationSlots(s, rotationPresetIdx, src.zone, src.g, src.i, t.zone, t.g, t.i) then
@@ -4012,6 +4030,7 @@ local function createPage(parent)
         if pageSyncTicker and type(pageSyncTicker.Cancel) == 'function' then pageSyncTicker:Cancel() end
         pageSyncTicker = nil
         stopCooldownTimer()
+        stopRotationDrag()
         if not pendingDeepLinkId then
             currentView = 'browse'
             selectedStaticId = nil

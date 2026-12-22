@@ -1175,6 +1175,7 @@ function Statics:SaveStatic(data)
         needs = needs,
         desc = desc,
         roster = roster,
+        rotations = existing and type(existing.rotations) == 'table' and existing.rotations or nil,
         rev = existing and ((existing.rev or 1) + 1) or 1,
         updatedAt = now,
     }
@@ -2989,6 +2990,8 @@ function Statics:ImportRotationTSV(staticOrId, tsvText)
         bossName = bossName:gsub('%s+Всього%s+запас%s*$', '')
         bossName = bossName:gsub('%s+Запас%s*$', '')
         bossName = bossName:gsub('%s+Bench%s*$', '')
+        bossName = bossName:gsub('%s+[Mm]ain%s*$', '')
+        bossName = bossName:gsub('%s+[Tt]otal%s*$', '')
         bossName = sanitizeSingleLineUtf8(trimSpaces(bossName), ROTATION_NAME_MAX_BYTES)
         if bossName == '' then return false, 'no_bosses' end
 
