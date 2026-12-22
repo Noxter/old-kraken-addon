@@ -541,7 +541,20 @@ local function receiveEvent(sender, _, payload, isAnnouncement, isRelay, cancell
     if isAnnouncement and not old and e.owner~=identity and not e.cancelled then
         local created=tonumber(e.id:match('^(%d+)%-'))
         local age=created and GetServerTime()-created
-        if age and age>=0 and age<=120 then OldKraken:Fire('GUILD_EVENTS_NEW',key,e) end
+        if age and age>=0 and age<=120 then
+            if e.hasMeta or not (type(C_Timer) == 'table' and type(C_Timer.After) == 'function') then
+                OldKraken:Fire('GUILD_EVENTS_NEW',key,e)
+            else
+                local expectedKey, expectedProfile = key, profile
+                C_Timer.After(1, function()
+                    if not active or profile ~= expectedProfile then return end
+                    local latest = events[expectedKey]
+                    if latest and not latest.cancelled and latest.owner ~= identity then
+                        OldKraken:Fire('GUILD_EVENTS_NEW', expectedKey, latest)
+                    end
+                end)
+            end
+        end
     end
 end
 comm:RegisterHandler('CEVENT', function(sender,id,payload) receiveEvent(sender,id,payload,false) end)
@@ -656,7 +669,7 @@ comm:RegisterHandler('CEVRSVP', function(sender, _, payload)
 end)
 comm:RegisterHandler('CEVQUERY', function(_, _, payload)
     if not active or payload ~= '' then return end
-    local now = GetTime(); if now - lastQuery < 20 then return end; lastQuery = now
+    local now = GetTime(); if now - lastQuery < 60 then return end; lastQuery = now
     for key,e in pairs(events) do
         if e.owner == identity then
             dirty[key]=true
@@ -723,7 +736,7 @@ local function canReannounce(e, actor)
         and type(e.when) == 'number' and e.when > GetServerTime()
 end
 
-local function sendGuildAnnouncement(title, when, size)
+local function sendGuildAnnouncement(title, when, size, accepted, staticOnly)
     if type(IsInGuild) ~= 'function' or not IsInGuild() then
         return false, 'no_guild'
     end
@@ -734,8 +747,16 @@ local function sendGuildAnnouncement(title, when, size)
     end
     local cleanTitle = (tostring(title or ''):match('^%s*(.-)%s*$') or '')
     local maxSize = tonumber(size)
-    local sizePart = (maxSize and maxSize > 0) and (' (' .. maxSize .. T(' місць)')) or ''
-    local msg = (T('[Old Kraken] Івент: ') .. cleanTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+    local sizePart = ''
+    if maxSize and maxSize > 0 then
+        if type(accepted) == 'number' and accepted > 0 then
+            sizePart = ' (' .. accepted .. '/' .. maxSize .. ')'
+        else
+            sizePart = ' (' .. maxSize .. T(' місць)')
+        end
+    end
+    local staticPart = staticOnly == true and (' · ' .. T('Тільки для статика')) or ''
+    local msg = (T('[Old Kraken] Івент: ') .. cleanTitle .. ' · ' .. date('%d.%m %H:%M', when) .. sizePart .. staticPart .. ' — /okr'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
     local sent, err = pcall(sendChat, msg, 'GUILD')
     if not sent then
         return false, tostring(err)
@@ -985,12 +1006,20 @@ function Events:PumpRaidInvites()
             local invite=C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
             if type(invite)~='function' then raidInvites=nil; chatError(T('Old Kraken: API запрошень недоступний.')); return end
             local ok,result=pcall(invite,name)
-            if not ok or result==false then raidInvites=nil; chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.')); return end
+            if not ok or result==false then
+                job.failed=(job.failed or 0)+1
+                if not job.warnedFail then
+                    job.warnedFail=true
+                    chatError(T('Old Kraken: не вдалося надіслати запрошення в рейд.'))
+                end
+                if job.index>#job.names then raidInvites=nil end
+                return
+            end
             if not inRaid then job.sentSolo=job.sentSolo+1 end
             return
         end
     end
-    if inRaid then raidInvites=nil end
+    raidInvites=nil
 end
 local raidInviteFrame
 local function queueRaidInvites(key,names)
@@ -1217,7 +1246,7 @@ function Events:Reannounce(key)
     if remaining > 0 then
         return false, 'cooldown', remaining
     end
-    local ok, err = sendGuildAnnouncement(e.title, e.when, e.size)
+    local ok, err = sendGuildAnnouncement(e.title, e.when, e.size, acceptedCount(e), e.staticOnly == true)
     if not ok then
         return false, err or 'chat_failed', 0
     end
@@ -1783,7 +1812,8 @@ refresh=function()
             row.title:SetText(displayEventTitle(e))
             local resCount = statusCount(e, 'reserve')
             local metaSuffix = resCount > 0 and (' |cff66b3ff(+' .. resCount .. ' ' .. T('рез.') .. ')|r') or ''
-            row.meta:SetText((kinds[e.kind] or e.kind)..' · '..acceptedCount(e)..'/'..e.size..metaSuffix)
+            local staticBadge = e.staticOnly == true and (' · |cffffc36b' .. T('Статик') .. '|r') or ''
+            row.meta:SetText((kinds[e.kind] or e.kind)..' · '..acceptedCount(e)..'/'..e.size..metaSuffix..staticBadge)
             if row.myBadge then
                 if e.owner == identity then
                     row.myBadge:SetText('|cff9eb5ff' .. T('Автор') .. '|r')
@@ -3826,7 +3856,8 @@ local function createWindow(parent)
         if created then
             if newKey then selected = newKey end
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
-                local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText())
+                local createdEvent = newKey and events[newKey] or nil
+                local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText(), createdEvent and acceptedCount(createdEvent) or 0, staticOnly)
                 if not sent then
                     if err == 'no_api' then
                         chatError(T('|cffff5555Old Kraken|r: API відправки в гільд-чат недоступне.'))

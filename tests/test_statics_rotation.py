@@ -605,8 +605,43 @@ def test_rotation_ui_syntax_and_wiring():
     assert "command == 'rot' or command == 'rotation'" in roster_src, "/okr rot slash command must be wired"
 
 
+def test_ensure_default_rotation_syncs_new_roster_members():
+    lua = make_env(player_name='RL')
+    lua.execute(
+        """
+            local s = OldKraken.GuildStatics
+            local static = {
+                id = 'st-sync-roster',
+                name = 'Sync Test',
+                size = 20,
+                rl = 'RL',
+                roster = {
+                    { name = 'Tank1', classFile = 'WARRIOR', role = 'T' },
+                    { name = 'Heal1', classFile = 'PRIEST', role = 'H' },
+                    { name = 'Bench1', classFile = 'MAGE', role = 'D', reserve = true },
+                },
+            }
+            local list = s:EnsureDefaultRotation(static)
+            assert(#list == 1)
+            assert(#list[1].groups[1] == 2)
+            assert(#list[1].bench == 1 and list[1].bench[1] == 'Bench1')
+
+            -- New member joins static after preset was already created
+            static.roster[#static.roster + 1] = { name = 'Killork Stormhammer', classFile = 'MAGE', role = 'D' }
+            s:EnsureDefaultRotation(static)
+            assert(#list[1].groups[1] == 2, 'existing groups must not be disturbed')
+            assert(#list[1].bench == 2 and list[1].bench[2] == 'Killork Stormhammer', 'new member must be appended to bench')
+
+            -- Second EnsureDefaultRotation must be idempotent (no duplicate)
+            s:EnsureDefaultRotation(static)
+            assert(#list[1].bench == 2, 'must not duplicate already-present member on bench')
+        """
+    )
+
+
 if __name__ == "__main__":
     test_rotation_crud_and_swaps()
+    test_ensure_default_rotation_syncs_new_roster_members()
     test_tsv_import_roundtrip_and_compat()
     test_save_static_preserves_rotations()
     test_apply_rotation_preset_moves_swaps_and_gates()

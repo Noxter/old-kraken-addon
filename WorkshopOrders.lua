@@ -21,6 +21,8 @@ local EMBEDDED_ROWS_PER_PAGE=6
 local active,identity,profile,scope,own,observed,intents=false,nil,nil,nil,{}, {}, {}
 local dirty,relayDirty,relaySeen,sequence,nextSync,lastQueries,nextDisplay={}, {}, {},0,0,{},0
 local requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
+local relayRecentAt={}
+local RELAY_RECENT_WINDOW=30
 local deletionDirty={}
 local nextRelaySweep=0
 local lastSnapshotQuery=-60
@@ -259,6 +261,7 @@ local function connect()
     if not name or not textOK(guild,1,128) or not validRealm(realm) or not OldKraken.DB then
         active,identity,profile,scope,own,observed,intents,dirty,relayDirty,relaySeen=false,nil,nil,nil,{}, {}, {}, {}, {}, {}
         requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
+        relayRecentAt={}
         if window and not OldKraken.UIHub then window:Hide() end; return
     end
     local guildKey=realm..'\001'..guild
@@ -273,6 +276,7 @@ local function connect()
     active,identity,profile=true,name,guildKey
     own,observed,intents,dirty,relayDirty,relaySeen={}, {}, {}, {}, {}, {}
     requestDirty,paymentDirty,resultDirty,resultRelayDirty={},{},{},{}
+    relayRecentAt={}
     deletionDirty={}
     for k,mark in pairs(scope.orderDeletes) do
         if type(mark)~='table' or not nameOK(mark.owner) or not idOK(mark.id) or not int(mark.created,GetServerTime()-2592000,GetServerTime()+600) or k~=key(mark.owner,mark.id) then scope.orderDeletes[k]=nil
@@ -469,13 +473,16 @@ local function confirmPending(k,o,direct)
     if not applied and not relayedConfirmation then notify(T('Дію щодо замовлення не виконано'),displayOrderItem(o)..T(' · стан змінився'),k) end
 end
 local function suppressRelay(k,sender,o,isRelay)
+    local now=GetTime()
     if not relayDirty[k] then return end
     local cached=scope.orderRelays[k] and decode(scope.orderRelays[k],nil,true)
     if not cached or type(cached.rev)~='number' or not sameOrder(cached,o) or o.rev<cached.rev then return end
     if not isRelay then
         relayDirty[k]=nil; relaySeen[k]=nil
+        relayRecentAt[k]={rev=o.rev,at=now}
     elseif relaySeen[k] and relaySeen[k]~=sender then
         relayDirty[k]=nil; relaySeen[k]=nil
+        relayRecentAt[k]={rev=o.rev,at=now}
     else
         relaySeen[k]=sender
     end
@@ -648,7 +655,17 @@ end)
 comm:RegisterHandler('WORESR',function(sender,_,payload)
     if not active or not nameOK(sender) or sender==identity then return end
     local entry=decodeResult(payload)
-    if not entry or entry.actor~=identity or sender==entry.owner then return end
+    if not entry or sender==entry.owner then return end
+    if entry.actor~=identity then
+        local rk=relayKey(entry.owner,entry.id,entry.actor)
+        local cached=scope.orderResultRelays[rk]
+        if cached and cached.actor==entry.actor and cached.version==entry.version
+            and cached.action==entry.action and cached.assignment==entry.assignment
+            and cached.result==entry.result and (entry.rev or 0)>=(cached.rev or 0) then
+            resultRelayDirty[rk]=nil
+        end
+        return
+    end
     receiveResult(entry)
 end)
 comm:RegisterHandler('WOERROR',function(sender,_,payload)
@@ -674,7 +691,17 @@ comm:RegisterHandler('WOQUERY',function(sender,_,payload)
         lastSnapshotQuery=now
         for k in pairs(own) do dirty[k]=true end
         for k,mark in pairs(scope.orderDeletes) do if mark.owner==identity then deletionDirty[k]=true end end
-        for k in pairs(scope.orderRelays) do relayDirty[k]=now+2+math.random()*16; relaySeen[k]=nil end
+        for k in pairs(scope.orderRelays) do
+            if not relayDirty[k] then
+                local rec=relayRecentAt[k]
+                local skip=false
+                if rec and now-rec.at<RELAY_RECENT_WINDOW then
+                    local cached=decode(scope.orderRelays[k],nil,true)
+                    if cached and type(cached.rev)=='number' and rec.rev>=cached.rev then skip=true end
+                end
+                if not skip then relayDirty[k]=now+2+math.random()*16; relaySeen[k]=nil end
+            end
+        end
     end
     for k,entry in pairs(scope.orderResults) do if entry.owner==identity and entry.actor==sender then resultDirty[k]=true end end
     for k,entry in pairs(scope.orderResultRelays) do if entry.actor==sender then scheduleRelay(resultRelayDirty,k) end end
