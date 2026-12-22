@@ -63,12 +63,9 @@ local pageFrame, scrollChild, listScroll, baseTopOffset, lastRenderedView, lastR
 local modeTabBrowse, modeTabAgents
 local pageSyncTicker
 local currentView = 'browse' -- 'browse' | 'author' | 'details' | 'rotation' | 'freeAgents' | 'freeAgentAuthor'
-local rotationMode = 'real' -- 'real' | 'demo20' | 'demo40'
 local rotationPresetIdx = 1
 local rotationSelected = nil -- { zone, g, i }
 local rotationAddingPreset = false
-local rotationDemo20 = nil
-local rotationDemo40 = nil
 local rotationGhostFrame = nil
 local rotationExportPopup = nil
 local rotationDragState = nil
@@ -1461,7 +1458,6 @@ local function renderAuthor()
         rotationTopBtn:SetPoint('RIGHT', createEventBtn, 'LEFT', -6, 0)
         rotationTopBtn:SetText(T('Ротація'))
         rotationTopBtn:SetScript('OnClick', function()
-            rotationMode = 'real'
             rotationSelected = nil
             rotationAddingPreset = false
             rotationPresetIdx = 1
@@ -3137,25 +3133,9 @@ local function renderFreeAgents()
 end
 
 local function getActiveRotationStatic()
-    if rotationMode == 'demo20' then
-        if not rotationDemo20 and type(Statics.BuildDemoRotationStatic) == 'function' then
-            rotationDemo20 = Statics:BuildDemoRotationStatic(20)
-        end
-        return rotationDemo20, true
-    elseif rotationMode == 'demo40' then
-        if not rotationDemo40 and type(Statics.BuildDemoRotationStatic) == 'function' then
-            rotationDemo40 = Statics:BuildDemoRotationStatic(40)
-        end
-        return rotationDemo40, true
-    end
     local s = selectedStaticId and Statics:GetStatic(selectedStaticId) or nil
-    if s then return s, false end
-    -- Fallback to demo 20 if opened without a selected static
-    if not rotationDemo20 and type(Statics.BuildDemoRotationStatic) == 'function' then
-        rotationDemo20 = Statics:BuildDemoRotationStatic(20)
-    end
-    rotationMode = 'demo20'
-    return rotationDemo20, true
+    if s then return s end
+    return nil
 end
 
 local function ensureRotationGhost()
@@ -3382,7 +3362,7 @@ end
 
 local function renderRotation()
     local c = UIStyle.Colors
-    local s, isDemo = getActiveRotationStatic()
+    local s = getActiveRotationStatic()
     if not s then
         currentView = 'browse'
         renderBrowse()
@@ -3435,48 +3415,6 @@ local function renderRotation()
             end
         )
     end)
-
-    -- Mode switcher (Live / Demo 20+4 / Demo 40+6)
-    local demo40Btn = makeButton(topBar, false)
-    demo40Btn:SetSize(92, 24)
-    demo40Btn:SetPoint('RIGHT', exportBtn, 'LEFT', -8, 0)
-    stylePillButton(demo40Btn, rotationMode == 'demo40')
-    demo40Btn:SetText(T('Демо 40+6'))
-    demo40Btn:SetScript('OnClick', function()
-        rotationMode = 'demo40'
-        rotationPresetIdx = 1
-        rotationSelected = nil
-        rotationAddingPreset = false
-        refreshUI()
-    end)
-
-    local demo20Btn = makeButton(topBar, false)
-    demo20Btn:SetSize(92, 24)
-    demo20Btn:SetPoint('RIGHT', demo40Btn, 'LEFT', -4, 0)
-    stylePillButton(demo20Btn, rotationMode == 'demo20')
-    demo20Btn:SetText(T('Демо 20+4'))
-    demo20Btn:SetScript('OnClick', function()
-        rotationMode = 'demo20'
-        rotationPresetIdx = 1
-        rotationSelected = nil
-        rotationAddingPreset = false
-        refreshUI()
-    end)
-
-    if selectedStaticId and Statics:GetStatic(selectedStaticId) then
-        local liveBtn = makeButton(topBar, false)
-        liveBtn:SetSize(82, 24)
-        liveBtn:SetPoint('RIGHT', demo20Btn, 'LEFT', -4, 0)
-        stylePillButton(liveBtn, rotationMode == 'real')
-        liveBtn:SetText(T('Реальний'))
-        liveBtn:SetScript('OnClick', function()
-            rotationMode = 'real'
-            rotationPresetIdx = 1
-            rotationSelected = nil
-            rotationAddingPreset = false
-            refreshUI()
-        end)
-    end
 
     -- Preset selector sub-bar
     local presetBar = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
@@ -3565,13 +3503,12 @@ local function renderRotation()
         applyBtn:SetSize(102, 24)
         applyBtn:SetPoint('LEFT', delBtn, 'RIGHT', 8, 0)
         applyBtn:SetText(T('Застосувати'))
-        local canApply, applyReason = false, 'demo'
-        if not isDemo and type(Statics.CanApplyRotation) == 'function' then
+        local canApply, applyReason = false, 'no_api'
+        if type(Statics.CanApplyRotation) == 'function' then
             canApply, applyReason = Statics:CanApplyRotation()
         end
         setBtnEnabled(applyBtn, canApply)
         local APPLY_REASON_TEXT = {
-            demo = T('Недоступно в демо-режимі.'),
             not_in_raid = T('Доступно лише у рейді.'),
             no_permission = T('Потрібні права лідера або помічника рейду.'),
             combat = T('Недоступно під час бою.'),
@@ -3621,7 +3558,7 @@ local function renderRotation()
         syncRaidBtn:SetSize(92, 24)
         syncRaidBtn:SetPoint('LEFT', applyBtn, 'RIGHT', 6, 0)
         syncRaidBtn:SetText(T('+ Із рейду'))
-        local canSyncRaid = (not isDemo) and type(IsInRaid) == 'function' and IsInRaid() and type(GetRaidRosterInfo) == 'function'
+        local canSyncRaid = type(IsInRaid) == 'function' and IsInRaid() and type(GetRaidRosterInfo) == 'function'
         setBtnEnabled(syncRaidBtn, canSyncRaid)
         syncRaidBtn:SetScript('OnEnter', function(self)
             if not GameTooltip then return end
@@ -3630,7 +3567,7 @@ local function renderRotation()
             if canSyncRaid then
                 GameTooltip:AddLine(T('Підтягне лише нових гравців із поточного рейду (без дублікатів) у їхні групи або в запас. Постійний склад статика не змінюється.'), 0.78, 0.84, 0.92, true)
             else
-                GameTooltip:AddLine(isDemo and T('Недоступно в демо-режимі.') or T('Доступно лише у рейді.'), 1.0, 0.48, 0.43, true)
+                GameTooltip:AddLine(T('Доступно лише у рейді.'), 1.0, 0.48, 0.43, true)
             end
             GameTooltip:Show()
         end)
@@ -3654,7 +3591,7 @@ local function renderRotation()
             refreshUI()
         end)
 
-        local infoLbl = makeLabel(presetBar, 11, false, isDemo and c.brandGold or c.mutedText)
+        local infoLbl = makeLabel(presetBar, 11, false, c.mutedText)
         infoLbl:SetPoint('RIGHT', presetBar, 'RIGHT', -10, 0)
         local counts = Statics:GetRotationRoleCounts(s, rotationPresetIdx)
         local function roleHex(key)
@@ -3668,9 +3605,6 @@ local function renderRotation()
             roleHex('D'), counts.D
         )
         local rightText = string.format('%d/%d · %s', rotationPresetIdx, #presets, countsText)
-        if isDemo then
-            rightText = T('Демо') .. ' · ' .. rightText
-        end
         infoLbl:SetText(rightText)
     else
         local nLbl = makeLabel(presetBar, 12, true, c.brandGold)
@@ -3759,7 +3693,7 @@ local function renderRotation()
     local statusBar = track(CreateFrame('Frame', nil, scrollChild))
     statusBar:SetSize(CONTENT_W, 20)
     statusBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -82)
-    local statusLbl = makeLabel(statusBar, 11, false, isDemo and c.brandGold or c.mutedText)
+    local statusLbl = makeLabel(statusBar, 11, false, c.mutedText)
     statusLbl:SetPoint('LEFT', statusBar, 'LEFT', 2, 0)
     if rotationSelected then
         local srcName = ''
@@ -3769,8 +3703,6 @@ local function renderRotation()
             srcName = preset.groups[rotationSelected.g][rotationSelected.i] or ''
         end
         statusLbl:SetText(string.format(T('Обрано: %s — клікни інший слот або перетягни.'), srcName))
-    elseif isDemo then
-        statusLbl:SetText(T('Демо-режим (зміни не зберігаються в SavedVariables)'))
     else
         statusLbl:SetText(T('Перетягуй гравців, клікни два слоти для обміну, ПКМ на зовнішньому гравці — задати роль.'))
     end
@@ -4081,9 +4013,12 @@ function Statics:OpenRotation(staticId)
     end
     if targetId and self:GetStatic(targetId) then
         selectedStaticId = targetId
-        rotationMode = 'real'
     else
-        rotationMode = 'demo20'
+        selectedStaticId = nil
+        if OldKraken and type(OldKraken.Print) == 'function' then
+            OldKraken:Print(T('Немає статика під вашим керівництвом для відкриття ротації.'))
+        end
+        return
     end
     rotationPresetIdx = 1
     rotationSelected = nil

@@ -160,32 +160,6 @@ def test_tsv_import_roundtrip_and_compat():
     assert res is True
 
 
-def test_demo_rotation_20_and_40():
-    lua = make_env(player_name='DemoLeader')
-    res = lua.eval("""
-        (function()
-            local s = OldKraken.GuildStatics
-            local d20 = s:BuildDemoRotationStatic(20)
-            assert(d20.size == 20 and #d20.roster == 24, 'demo 20+4 roster')
-            assert(#d20.rotations == 4, 'demo 20 has 4 boss presets')
-            assert(#d20.rotations[1].groups == 4, 'demo 20 has 4 groups')
-            assert(#d20.rotations[1].bench == 4, 'demo 20 has 4 bench players')
-
-            local d40 = s:BuildDemoRotationStatic(40)
-            assert(d40.size == 40 and #d40.roster == 46, 'demo 40+6 roster')
-            assert(#d40.rotations == 4, 'demo 40 has 4 boss presets')
-            assert(#d40.rotations[1].groups == 8, 'demo 40 has 8 groups')
-            assert(#d40.rotations[1].bench == 6, 'demo 40 has 6 bench players')
-
-            -- Ensure SavedVariables were not polluted by demo mode
-            local saved = s:ListStatics()
-            assert(#saved == 0, 'demo must not mutate SavedVariables')
-            return true
-        end)()
-    """)
-    assert res is True
-
-
 def test_save_static_preserves_rotations():
     lua = make_env(player_name='Leader')
     res = lua.eval("""
@@ -618,7 +592,6 @@ def test_rotation_ui_syntax_and_wiring():
     assert "local function stopRotationDrag()" in ui_src, "centralized stopRotationDrag helper required"
     assert ui_src.count("stopRotationDrag()") >= 4, "stopRotationDrag must be defined and called from clearDynamic, OnDragStop, and OnHide"
     assert "rotationGhostFrame:SetScript('OnUpdate', nil)" in ui_src, "drag ghost OnUpdate must stop via stopRotationDrag"
-    assert '["Демо"] = "Demo"' in locale_src, "Locale.lua must translate 'Демо'"
     assert '["Застосувати"] = "Apply"' in locale_src, "Locale.lua must translate 'Застосувати'"
     assert '["+ Із рейду"] = "+ From raid"' in locale_src, "Locale.lua must translate '+ Із рейду'"
     assert '["Б:%d/%d"] = "B:%d/%d"' in locale_src, "Locale.lua must translate 'Б:%d/%d'"
@@ -635,7 +608,6 @@ def test_rotation_ui_syntax_and_wiring():
 if __name__ == "__main__":
     test_rotation_crud_and_swaps()
     test_tsv_import_roundtrip_and_compat()
-    test_demo_rotation_20_and_40()
     test_save_static_preserves_rotations()
     test_apply_rotation_preset_moves_swaps_and_gates()
     test_sync_rotation_from_raid_idempotent_and_class_fallback()
