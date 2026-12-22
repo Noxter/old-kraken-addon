@@ -36,6 +36,12 @@
 - Покрито: створення дефолтного пресета зі складу (`reserve` → `bench`), клонування/видалення (із захистом останнього пресета), `SwapRotationSlots` / `MoveRotationEntry` (ліміт 5/5 у групі), лічильники `Б: X/N` та `T/H/D`, `FormatRotationDiscord`, стабільний `FormatRotationTSV` (повний і 4-колонковий для одного боса), `ImportRotationTSV` (round-trip, UK/EN-токени, ігнорування службових/порожніх колонок, merge/append по імені, fallback для пробілів із WoW `EditBox`), in-memory демо-режим `20+4` і `40+6` без мутації `SavedVariables`, wiring кнопок та `/okr rot`.
 - Локальна ручна перевірка виконана в одному клієнті WoW Forever `1.60.1`: перемикання `Реальний`/`Демо 20+4`/`Демо 40+6`, стилізація кнопок і рядків, фокус і плейсхолдер `+ Пресет`, іконки ролей, кольори класів, скрол/перетягування попапу `Експорт / Імпорт`, вставка та імпорт із WoW `EditBox`. Перевірка в живому рейді (авто-розстановка груп і мережева синхронізація) ще **не входить** у MVP.
 
+### §64 — Закриті івенти зі статика та відкриття донабору
+
+- Автоматизовані перевірки: `python3 tests/test_static_to_event.py`, `python3 tests/test_events_edit.py`, `python3 tests/test_events_attendance_notes.py`, `python3 tests/test_events_relay_authority.py`, `python3 tests/test_events_assistants.py`, `python3 tests/test_events_ui.py`, `python3 tests/test_events_reminders.py`.
+- Покрито: створення події зі статика з `staticOnly = true` (7-польовий `CEVMETA`), блокування запису стороннього гравця через `CEVRSVP` та `Events:Signup`, допуск учасника зі складу статика, перемикання `Events:SetStaticOnly(key, false/true)` із bump `rev` (зворотна сумісність 6-польового `CEVMETA`) та синк `CVNEW` + `CEVMETA` на клієнт стороннього гравця.
+- Локальна ручна перевірка у WoW Forever `1.60.1`: `CheckButton`-перемикачі у `summaryBar` без відсутнього гліфа `✓`, автофокус на щойно створеному івенті, закріплений рядок фільтрів над скролом у `GuildStaticsUI` (`browse` і `freeAgents`) та скидання `listScroll` на верх при відкритті статика / зміні вкладки.
+
 ### Святкове оформлення
 
 - Автоматизована перевірка контракту перемикача: `python3 tests/test_festive_decor.py`.

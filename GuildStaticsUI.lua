@@ -59,7 +59,7 @@ local CARD_W = 428
 local CARD_H = 276
 local CARD_GAP = 14
 
-local pageFrame, scrollChild, refreshUI
+local pageFrame, scrollChild, listScroll, baseTopOffset, lastRenderedView, lastRenderedStaticId, refreshUI
 local modeTabBrowse, modeTabAgents
 local pageSyncTicker
 local currentView = 'browse' -- 'browse' | 'author' | 'details' | 'rotation' | 'freeAgents' | 'freeAgentAuthor'
@@ -644,10 +644,10 @@ end
 local function renderBrowse()
     local c = UIStyle.Colors
 
-    -- Filter bar panel (framed like GuildRoster)
-    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    -- Filter bar panel (pinned above the scroll area, framed like GuildRoster)
+    local filterBar = track(CreateFrame('Frame', nil, pageFrame))
     filterBar:SetSize(CONTENT_W, 44)
-    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    filterBar:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -((baseTopOffset or 47) + 2))
     UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
 
     local filterLbl = makeLabel(filterBar, 12, false, c.mutedText)
@@ -705,7 +705,7 @@ local function renderBrowse()
         refreshUI()
     end)
 
-    local cursorY = -56
+    local cursorY = 0
 
     -- Expandable My Applications block
     if showMyApps then
@@ -2802,9 +2802,9 @@ end
 
 local function renderFreeAgents()
     local c = UIStyle.Colors
-    local filterBar = track(CreateFrame('Frame', nil, scrollChild))
+    local filterBar = track(CreateFrame('Frame', nil, pageFrame))
     filterBar:SetSize(CONTENT_W, 44)
-    filterBar:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, -2)
+    filterBar:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -((baseTopOffset or 47) + 2))
     UIStyle.Panel(filterBar, 0, 0, CONTENT_W, 44)
 
     local filterLbl = makeLabel(filterBar, 12, false, c.mutedText)
@@ -2863,7 +2863,7 @@ local function renderFreeAgents()
         refreshUI()
     end)
 
-    local cursorY = -56
+    local cursorY = 0
     if showFaInvites then
         local panelH = math.max(54, 22 + #invites * 28)
         local invPanel = track(CreateFrame('Frame', nil, scrollChild))
@@ -3885,6 +3885,20 @@ end
 refreshUI = function()
     if not pageFrame or not scrollChild then return end
     clearDynamic()
+    if listScroll then
+        local hasPinnedFilter = (currentView == 'browse' or currentView == 'freeAgents')
+        local offset = hasPinnedFilter and ((baseTopOffset or 47) + 56) or (baseTopOffset or 47)
+        listScroll:ClearAllPoints()
+        listScroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -offset)
+        listScroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
+        if currentView ~= lastRenderedView or selectedStaticId ~= lastRenderedStaticId then
+            if type(listScroll.SetVerticalScroll) == 'function' then
+                listScroll:SetVerticalScroll(0)
+            end
+            lastRenderedView = currentView
+            lastRenderedStaticId = selectedStaticId
+        end
+    end
     if modeTabBrowse and modeTabAgents then
         local isFa = (currentView == 'freeAgents' or currentView == 'freeAgentAuthor')
         stylePillButton(modeTabBrowse, not isFa)
@@ -3969,6 +3983,7 @@ local function createPage(parent)
 
     local topOffset = (OldKraken.UIHub and OldKraken.UIHub.geometry
         and (OldKraken.UIHub.geometry.titleHeight + OldKraken.UIHub.geometry.spacing)) or 47
+    baseTopOffset = topOffset
 
     modeTabBrowse = makeButton(pageFrame, false)
     modeTabBrowse:SetSize(134, 24)
@@ -3989,6 +4004,7 @@ local function createPage(parent)
     end)
 
     local scroll = CreateFrame('ScrollFrame', 'OldKrakenStaticsScroll', pageFrame, 'UIPanelScrollFrameTemplate')
+    listScroll = scroll
     scroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -topOffset)
     scroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
     if UIStyle.ScrollBar then

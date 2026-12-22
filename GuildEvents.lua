@@ -226,9 +226,17 @@ end
 local function hasEventMeta(e)
     if type(e) ~= 'table' then return false end
     if e.kind == 'pvp' then return true end
+    if e.staticOnly == true then return true end
     if type(e.attendance) == 'table' and next(e.attendance) ~= nil then return true end
     if type(e.notes) == 'table' and next(e.notes) ~= nil then return true end
     return false
+end
+local function isAllowedInStaticEvent(e, name)
+    if not e or e.staticOnly ~= true then return true end
+    if not name or name == '' then return false end
+    if name == e.owner then return true end
+    if type(e.assistants) == 'table' and e.assistants[name] == true then return true end
+    return type(e.people) == 'table' and e.people[name] ~= nil
 end
 local function encode(e)
     local names = {}; for name in pairs(e.people) do names[#names+1] = name end
@@ -283,20 +291,26 @@ local function encodeMeta(e)
             noteParts[#noteParts + 1] = idx .. '\003' .. note
         end
     end
-    return codec._pack({
+    local fields = {
         e.id,
         e.rev,
         pvpAct,
         #names,
         hasAtt and table.concat(attList) or '',
         #noteParts > 0 and table.concat(noteParts, '\002') or '',
-    })
+    }
+    if e.staticOnly == true then
+        fields[7] = '1'
+    end
+    return codec._pack(fields)
 end
 local function decodeMeta(sender, payload)
     if type(payload) ~= 'string' or #payload > 2560 or not validText(sender, 1, 128) then return nil end
-    local f = codec._unpackFields(payload, 6)
-    if not f or #f ~= 6 then return nil end
+    local f = codec._unpackFields(payload, 7)
+    if not f or (#f ~= 6 and #f ~= 7) then return nil end
     local id, rev, pvpAct, n, attCodes, packedNotes = f[1], tonumber(f[2]), f[3] or '', tonumber(f[4]), f[5] or '', f[6] or ''
+    local staticFlag = f[7] or ''
+    if staticFlag ~= '' and staticFlag ~= '0' and staticFlag ~= '1' then return nil end
     if not validID(id) or not rev or rev % 1 ~= 0 or rev < 1 or rev > 2147483647 then return nil end
     if pvpAct ~= '' and not validActivity('pvp', pvpAct) then return nil end
     if not n or n % 1 ~= 0 or n < 0 or n > 100 then return nil end
@@ -318,6 +332,7 @@ local function decodeMeta(sender, payload)
         n = n,
         attCodes = attCodes,
         parsedNotes = parsedNotes,
+        staticOnly = staticFlag == '1',
         receivedAt = type(GetServerTime) == 'function' and GetServerTime() or 0,
     }
 end
@@ -346,6 +361,7 @@ local function applyMetaToEvent(e, meta)
     end
     e.attendance = attendance
     e.notes = notes
+    e.staticOnly = meta.staticOnly == true and true or nil
     e.metaRev = meta.rev
     e.hasMeta = true
     return true
@@ -393,6 +409,8 @@ local function restoreMeta(valid, saved)
             end
         end
     end
+    if saved.staticOnly == true then valid.staticOnly = true end
+    if saved.staticOrigin == true and valid.owner == identity then valid.staticOrigin = true end
     if type(saved.metaRev) == 'number' and saved.metaRev == valid.rev then valid.metaRev = saved.metaRev end
     if saved.hasMeta == true or hasEventMeta(valid) then valid.hasMeta = true end
 end
@@ -546,6 +564,7 @@ local function updateSignup(sender, owner, id, role, version, att, note)
     if not e or e.owner ~= identity or e.cancelled or not validText(sender,1,128)
         or (role ~= 'leave' and not roles[role]) or not version or version % 1 ~= 0 or version < 1 or version > 9000000000000000 then return end
     if role~='leave' and not canPerformRole(sender,role) then return end
+    if role~='leave' and e.staticOnly and not isAllowedInStaticEvent(e,sender) then return end
     e.versions = e.versions or {}
     if e.versions[sender] and e.versions[sender] >= version then dirty[key]=true; return end
     if not e.versions[sender] and count(e.versions) >= 200 then return end
@@ -853,13 +872,20 @@ function Events:CanManageSignups(key)
     return active and canManageSignups(events[key], identity) or false
 end
 
-function Events:Create(title, description, when, kind, size, activity, initialRoster)
+function Events:Create(title, description, when, kind, size, activity, initialRoster, staticOnly)
     if not active or count(events) >= 100 then return false end
     local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
     if not validSize then return false end
     sequence=sequence+1
     local id=tostring(GetServerTime())..'-'..tostring(math.random(100000,999999))..'-'..sequence
     local e={id=id,owner=identity,rev=1,when=when,kind=kind,size=validSize,cancelled=false,title=title,description=description,people={},statuses={},versions={},activity=validAct,assistants={},assistantRev=0}
+    local hasInitialRoster = type(initialRoster) == 'table' and #initialRoster > 0
+    if staticOnly == true then
+        e.staticOnly = true
+        e.staticOrigin = true
+    elseif hasInitialRoster then
+        e.staticOrigin = true
+    end
     if type(initialRoster) == 'table' then
         local added = 0
         local accepted = 0
@@ -888,7 +914,7 @@ function Events:Create(title, description, when, kind, size, activity, initialRo
     save(); fire()
     if comm:SendProtocol('CVNEW', encode(e)) then dirty[key], newDirty[key] = nil, nil end
     if metaDirty[key] and comm:SendProtocol('CEVMETA', encodeMeta(e)) then metaDirty[key] = nil end
-    return true
+    return true, key
 end
 
 function Events:Edit(key, title, description, when, kind, size, activity)
@@ -1041,17 +1067,35 @@ local function fitCancellation(e)
 end
 function Events:Cancel(key)
     local e=events[key]; if not active or not e or e.owner~=identity or e.cancelled or e.rev>=2147483647 then return false end
-    local prevNotes, prevAttendance = e.notes, e.attendance
-    e.cancelled=true; e.rev=e.rev+1; e.notes, e.attendance = {}, {}
+    local prevNotes, prevAttendance, prevStaticOnly = e.notes, e.attendance, e.staticOnly
+    e.cancelled=true; e.rev=e.rev+1; e.notes, e.attendance, e.staticOnly = {}, {}, nil
     if not fitCancellation(e) then
-        e.cancelled=false; e.rev=e.rev-1; e.notes, e.attendance = prevNotes, prevAttendance; return false
+        e.cancelled=false; e.rev=e.rev-1; e.notes, e.attendance, e.staticOnly = prevNotes, prevAttendance, prevStaticOnly; return false
     end
     metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true; save(); fire(); return true
+end
+function Events:SetStaticOnly(key, enabled)
+    local e = events[key]
+    if not active or not e or e.owner ~= identity or e.cancelled then return false end
+    if type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then return false end
+    local nextVal = enabled == true
+    if (e.staticOnly == true) == nextVal then return true end
+    e.staticOnly = nextVal and true or nil
+    e.staticOrigin = true
+    e.rev = e.rev + 1
+    dirty[key] = true
+    if hasEventMeta(e) then
+        metaDirty[key] = true
+    end
+    save()
+    fire()
+    return true
 end
 function Events:Signup(key, role, attendance, note)
     local e=events[key]
     if not active or not e or e.relayed or e.cancelled or (role~='leave' and not roles[role]) then return false end
     if role~='leave' and not canPerformRole(identity,role) then return false end
+    if role~='leave' and e.staticOnly and not isAllowedInStaticEvent(e,identity) then return false end
     if role~='leave' and e.owner==identity and e.statuses[identity]~='accepted' and acceptedCount(e)>=e.size then return false end
     local cleanAtt = (attendance == 'maybe' or attendance == 'late') and attendance or nil
     local cleanNote = role ~= 'leave' and trimNote(note) or ''
@@ -1796,7 +1840,10 @@ refresh=function()
         if resCount > 0 then extraParts[#extraParts + 1] = '|cff66b3ff+' .. resCount .. ' ' .. T('резерв') .. '|r' end
         if pendCount > 0 then extraParts[#extraParts + 1] = '|cffffc36b+' .. pendCount .. ' ' .. T('очікує') .. '|r' end
         local acceptedExtra = #extraParts > 0 and (' (' .. table.concat(extraParts, ', ') .. ')') or ''
-        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..dateFormatted..'|r'..countdownSuffix..T('\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..acceptedExtra..assistantsLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
+        local blockedByStatic = e.staticOnly == true and not isAllowedInStaticEvent(e, identity)
+        local staticAccessLine = e.staticOnly == true and T('\n|cff9ba9bcДоступ:|r |cffffc36bТільки для статика|r') or ''
+        local staticBlockedLine = blockedByStatic and T('\n|cffffc36bЗапис закрито: подія лише для учасників статика.|r') or ''
+        window.details:SetText(T('|cff9ba9bcПодія:|r ')..activity..T('\n|cff9ba9bcДата:|r |cffffd35a')..dateFormatted..'|r'..countdownSuffix..T('\n|cff9ba9bcАвтор:|r |cff9bcaff')..e.owner..T('|r\n|cff9ba9bcПрийнято:|r |cff69dc8c')..acceptedCount(e)..'/'..e.size..'|r'..acceptedExtra..assistantsLine..staticAccessLine..(e.relayed and T('\n|cffffc36bСтан отримано через гільдію|r') or '')..description..staticBlockedLine..(pending and T('\n\n|cffffc36bОчікується доставка автору|r') or ''))
 
         if window.detailsDivider then
             window.detailsDivider:ClearAllPoints()
@@ -2059,12 +2106,21 @@ refresh=function()
         end
         if window.UpdateReannounceControl then window.UpdateReannounceControl() end
         window.roleSelector:Update()
-        local canJoin=not e.relayed and not pending and (not e.people[identity] or e.statuses[identity]=='rejected')
+        local blockedByStatic = e.staticOnly == true and not isAllowedInStaticEvent(e, identity)
+        local canJoin=not e.relayed and not pending and not blockedByStatic and (not e.people[identity] or e.statuses[identity]=='rejected')
         local hasReannounce = window.reannounce and window.reannounce:IsShown()
+        local canToggleStatic = own and not e.cancelled and not e.relayed and (e.staticOnly == true or e.staticOrigin == true)
+        if window.staticToggle then
+            window.staticToggle:SetShown(canToggleStatic)
+            if canToggleStatic then
+                window.staticToggle:SetText(e.staticOnly == true and T('Відкрити донабір') or T('Закрити для статика'))
+            end
+        end
         window.join:SetShown(canJoin)
         window.roleSelector:SetShown(canJoin)
         if window.detailsScroll then
-            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or 432) or (canJoin and 250 or 284)
+            local staticExtraH = (canToggleStatic and not canJoin) and 34 or 0
+            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or (432 - staticExtraH)) or (canJoin and 250 or (284 - staticExtraH))
             window.detailsScroll:SetHeight(viewH)
             if window.detailsScroll.UpdateScrollChildRect then window.detailsScroll:UpdateScrollChildRect() end
             local contentH = window.detailsContent and window.detailsContent:GetHeight() or 250
@@ -2092,6 +2148,14 @@ refresh=function()
             local dw = window.detailsWidth or 400
             local reJoinY = window.embedded and -484 or (window.leaveY - 39)
             local reJoinH = window.embedded and 28 or 32
+            if window.staticToggle and window.staticToggle:IsShown() then
+                local stW = math.min(170, math.max(138, dw - 150))
+                local stY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
+                local stX = canJoin and (window.leaveBaseX + dw - 138 - stW - 6) or (window.leaveBaseX + dw - stW)
+                window.staticToggle:ClearAllPoints()
+                window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, stY)
+                window.staticToggle:SetSize(stW, canJoin and reJoinH or 28)
+            end
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
                 local cancelW = dw >= 380 and 138 or 118
@@ -2158,7 +2222,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; if window.staticToggle then window.staticToggle:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         if window.attChips then for _, chip in ipairs(window.attChips) do chip:Hide() end end
         if window.signupNote then window.signupNote:Hide() end
         if not window.embedded and window.detailsScroll then window.detailsScroll:SetHeight(320) end
@@ -2581,6 +2645,20 @@ local function createWindow(parent)
     end)
     f.reannounce:SetScript('OnLeave',function() if GameTooltip then GameTooltip:Hide() end end)
     f.reannounce:Hide()
+    f.staticToggle=action(f,T('Відкрити донабір'),450+shift+detailsWidth-170,embedded and -524 or -434,170,function()
+        if not selected then return end
+        local e = events[selected]
+        if not e then return end
+        local nextStaticOnly = not (e.staticOnly == true)
+        if Events:SetStaticOnly(selected, nextStaticOnly) then
+            if nextStaticOnly then
+                chatInfo(T('Old Kraken: подію закрито для учасників статика.'))
+            else
+                chatInfo(T('Old Kraken: подію відкрито для донабору в гільдії.'))
+            end
+        end
+    end,nil,{rounded=true,height=28})
+    f.staticToggle:Hide()
     function f.UpdateReannounceControl()
         local e = selected and events[selected]
         local canShow = active and not f.creationMode and type(e) == 'table' and not e.cancelled and not e.relayed
@@ -3395,14 +3473,32 @@ local function createWindow(parent)
 
     local staticSeed = nil
     f.includeStaticRoster = true
+    f.staticOnlyEvent = false
     f.staticRosterToggle = CreateFrame('Button', nil, f.summaryBar)
-    f.staticRosterToggle:SetSize(445, 18)
-    f.staticRosterToggle:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, -11)
+    f.staticRosterToggle:SetSize(280, 20)
+    f.staticRosterToggle:SetPoint('LEFT', f.summaryBar, 'LEFT', 14, -11)
+    f.staticRosterToggle.box = CreateFrame('CheckButton', nil, f.staticRosterToggle, 'UICheckButtonTemplate')
+    f.staticRosterToggle.box:SetSize(20, 20)
+    f.staticRosterToggle.box:SetPoint('LEFT', f.staticRosterToggle, 'LEFT', 0, 0)
+    if f.staticRosterToggle.box.EnableMouse then f.staticRosterToggle.box:EnableMouse(false) end
     f.staticRosterToggle.text = f.staticRosterToggle:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    f.staticRosterToggle.text:SetAllPoints(f.staticRosterToggle)
+    f.staticRosterToggle.text:SetPoint('LEFT', f.staticRosterToggle.box, 'RIGHT', 3, 0)
     f.staticRosterToggle.text:SetJustifyH('LEFT')
     f.staticRosterToggle.text:SetWordWrap(false)
     f.staticRosterToggle:Hide()
+
+    f.staticOnlyToggle = CreateFrame('Button', nil, f.summaryBar)
+    f.staticOnlyToggle:SetSize(160, 20)
+    f.staticOnlyToggle:SetPoint('LEFT', f.staticRosterToggle, 'RIGHT', 16, 0)
+    f.staticOnlyToggle.box = CreateFrame('CheckButton', nil, f.staticOnlyToggle, 'UICheckButtonTemplate')
+    f.staticOnlyToggle.box:SetSize(20, 20)
+    f.staticOnlyToggle.box:SetPoint('LEFT', f.staticOnlyToggle, 'LEFT', 0, 0)
+    if f.staticOnlyToggle.box.EnableMouse then f.staticOnlyToggle.box:EnableMouse(false) end
+    f.staticOnlyToggle.text = f.staticOnlyToggle:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    f.staticOnlyToggle.text:SetPoint('LEFT', f.staticOnlyToggle.box, 'RIGHT', 3, 0)
+    f.staticOnlyToggle.text:SetJustifyH('LEFT')
+    f.staticOnlyToggle.text:SetWordWrap(false)
+    f.staticOnlyToggle:Hide()
 
     local function updateStaticRosterUI()
         if not f.summaryLine or not f.staticRosterToggle then return end
@@ -3415,23 +3511,63 @@ local function createWindow(parent)
             local name = staticSeed.staticName or ''
             local mainCount = tonumber(staticSeed.mainCount) or 0
             local resCount = tonumber(staticSeed.reserveCount) or 0
+            if f.staticRosterToggle.box and f.staticRosterToggle.box.SetChecked then
+                f.staticRosterToggle.box:SetChecked(f.includeStaticRoster == true)
+            end
             if f.includeStaticRoster then
                 f.staticRosterToggle.text:SetTextColor(col[1], col[2], col[3])
-                f.staticRosterToggle.text:SetText(string.format(T('[✓] Зі статика «%s»: %d в основі, %d у резерві'), name, mainCount, resCount))
+                f.staticRosterToggle.text:SetText(string.format(T('Зі статика «%s»: %d в основі, %d у резерві'), name, mainCount, resCount))
+                local rw = f.staticRosterToggle.text.GetStringWidth and f.staticRosterToggle.text:GetStringWidth() or 220
+                if rw and rw > 0 then f.staticRosterToggle:SetWidth(math.min(300, math.ceil(rw) + 26)) end
+                if f.staticOnlyToggle then
+                    f.staticOnlyToggle:ClearAllPoints()
+                    f.staticOnlyToggle:SetPoint('LEFT', f.staticRosterToggle, 'RIGHT', 16, 0)
+                    f.staticOnlyToggle:Show()
+                    if f.staticOnlyToggle.box and f.staticOnlyToggle.box.SetChecked then
+                        f.staticOnlyToggle.box:SetChecked(f.staticOnlyEvent == true)
+                    end
+                    if f.staticOnlyEvent then
+                        f.staticOnlyToggle.text:SetTextColor(col[1], col[2], col[3])
+                        f.staticOnlyToggle.text:SetText(T('Закритий для статика'))
+                    else
+                        f.staticOnlyToggle.text:SetTextColor(muted[1], muted[2], muted[3])
+                        f.staticOnlyToggle.text:SetText(T('Відкритий для гільдії'))
+                    end
+                    local ow = f.staticOnlyToggle.text.GetStringWidth and f.staticOnlyToggle.text:GetStringWidth() or 120
+                    if ow and ow > 0 then f.staticOnlyToggle:SetWidth(math.min(180, math.ceil(ow) + 26)) end
+                end
             else
                 f.staticRosterToggle.text:SetTextColor(muted[1], muted[2], muted[3])
-                f.staticRosterToggle.text:SetText(string.format(T('[ ] Без ростера статика «%s» (натисніть, щоб увімкнути)'), name))
+                f.staticRosterToggle.text:SetText(string.format(T('Без ростера статика «%s» (натисніть, щоб увімкнути)'), name))
+                local rw = f.staticRosterToggle.text.GetStringWidth and f.staticRosterToggle.text:GetStringWidth() or 280
+                if rw and rw > 0 then f.staticRosterToggle:SetWidth(math.min(445, math.ceil(rw) + 26)) end
+                if f.staticOnlyToggle then f.staticOnlyToggle:Hide() end
             end
         else
             f.summaryLine:ClearAllPoints()
             f.summaryLine:SetPoint('LEFT', f.summaryBar, 'LEFT', 17, 0)
             f.staticRosterToggle:Hide()
+            if f.staticOnlyToggle then f.staticOnlyToggle:Hide() end
         end
     end
 
     f.staticRosterToggle:SetScript('OnClick', function()
         f.includeStaticRoster = not f.includeStaticRoster
         updateStaticRosterUI()
+    end)
+    f.staticOnlyToggle:SetScript('OnClick', function()
+        f.staticOnlyEvent = not f.staticOnlyEvent
+        updateStaticRosterUI()
+    end)
+    f.staticOnlyToggle:SetScript('OnEnter', function(self)
+        if not GameTooltip or not staticSeed then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+        GameTooltip:SetText(T('Доступ для запису'))
+        GameTooltip:AddLine(T('У закритій події записуватися можуть лише учасники статика. Після створення ви можете в будь-який момент відкрити донабір у гільдії.'), 0.78, 0.84, 0.92, true)
+        GameTooltip:Show()
+    end)
+    f.staticOnlyToggle:SetScript('OnLeave', function()
+        if GameTooltip then GameTooltip:Hide() end
     end)
     f.staticRosterToggle:SetScript('OnEnter', function(self)
         if not GameTooltip or not staticSeed then return end
@@ -3503,6 +3639,7 @@ local function createWindow(parent)
         editingMode = nil
         staticSeed = nil
         f.includeStaticRoster = true
+        f.staticOnlyEvent = false
         updateStaticRosterUI()
         currentKind = 'raid'
         activity = ''
@@ -3558,6 +3695,7 @@ local function createWindow(parent)
         editingMode = 'full'
         staticSeed = nil
         f.includeStaticRoster = true
+        f.staticOnlyEvent = false
         updateStaticRosterUI()
         populateFormFromEvent(e)
         setNonDescControlsEnabled(true)
@@ -3575,6 +3713,7 @@ local function createWindow(parent)
         editingMode = nil
         staticSeed = nil
         f.includeStaticRoster = true
+        f.staticOnlyEvent = false
         updateStaticRosterUI()
         populateFormFromEvent(e)
         setDate(nil)
@@ -3595,6 +3734,7 @@ local function createWindow(parent)
         editingMode = 'desc'
         staticSeed = nil
         f.includeStaticRoster = true
+        f.staticOnlyEvent = false
         updateStaticRosterUI()
         populateFormFromEvent(e)
         if f.submit then f.submit:SetText(T('Зберегти опис')) end
@@ -3611,6 +3751,7 @@ local function createWindow(parent)
         resetDraft()
         staticSeed = seed
         f.includeStaticRoster = true
+        f.staticOnlyEvent = true
         populateFormFromEvent(seed)
         if seed.when and type(date) == 'function' then
             local dt = date('*t', seed.when)
@@ -3678,7 +3819,10 @@ local function createWindow(parent)
         end
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
         local initialRoster = (staticSeed and f.includeStaticRoster) and staticSeed.roster or nil
-        if Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity, initialRoster) then
+        local staticOnly = (staticSeed and f.includeStaticRoster and f.staticOnlyEvent) and true or false
+        local created, newKey = Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity, initialRoster, staticOnly)
+        if created then
+            if newKey then selected = newKey end
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
                 local sent, err = sendGuildAnnouncement(eventTitle, when, f.size:GetText())
                 if not sent then
@@ -3712,7 +3856,7 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.staticToggle,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
     for _, chip in ipairs(f.attChips) do f.viewControls[#f.viewControls + 1] = chip end
     f.SetCreationMode=function(_,value) local nextMode=value==true; if (not nextMode or not f.creationMode) and f.ResetDraft then f:ResetDraft() end; f.creationMode=nextMode; refresh() end
     f:HookScript('OnShow', function()

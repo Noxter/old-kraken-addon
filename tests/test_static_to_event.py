@@ -117,8 +117,127 @@ def test_create_event_button_not_wiped_by_refresh_preview():
     )
 
 
+def test_static_only_event_enforcement_and_toggle():
+    leader = make_client('Leader', realm='Test Realm', guild='Guild')
+    res = leader.eval("""
+        (function()
+            local now = GetServerTime()
+            local roster = {
+                { name = 'TankOne', role = 'tank', status = 'accepted' },
+                { name = 'HealOne', role = 'healer', status = 'accepted' },
+            }
+            local ok = OldKraken.GuildEvents:Create('Closed Static', 'desc', now + 86400, 'raid', 10, 'barrowdeeps', roster, true)
+            assert(ok == true, 'Create closed static event must succeed')
+            local key, ev
+            for k, e in pairs(OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned) do
+                if e.title == 'Closed Static' then key, ev = k, e end
+            end
+            assert(ev ~= nil, 'closed static event must be saved')
+            assert(ev.staticOnly == true, 'staticOnly must be true')
+            assert(ev.staticOrigin == true, 'staticOrigin must be true')
+
+            local foundMeta = false
+            for _, pkt in ipairs(OldKraken.Communication.sent) do
+                if pkt.kind == 'CEVMETA' then
+                    foundMeta = true
+                    local fields = OldKraken.GroupFinder._unpackFields(pkt.payload, 7)
+                    assert(fields and #fields == 7 and fields[7] == '1', 'CEVMETA must carry staticOnly=1 in field 7')
+                end
+            end
+            assert(foundMeta, 'CEVMETA must be sent for staticOnly event')
+
+            -- Outsider signup via CEVRSVP must be rejected while staticOnly == true
+            local prevRev = ev.rev
+            local csignPayload = OldKraken.GroupFinder._pack({'Leader', ev.id, 'dps', 9999999999, '001'})
+            OldKraken.Communication.handlers['CEVRSVP']('Outsider', 's1', csignPayload)
+            assert(ev.people['Outsider'] == nil, 'outsider must be rejected while staticOnly == true')
+            assert(ev.rev == prevRev, 'rev must not bump on rejected outsider signup')
+
+            -- Existing static member can update their role while staticOnly == true
+            local memberPayload = OldKraken.GroupFinder._pack({'Leader', ev.id, 'dps', 9999999998, '101'})
+            OldKraken.Communication.handlers['CEVRSVP']('TankOne', 's2', memberPayload)
+            assert(ev.people['TankOne'] == 'dps', 'static member must still be allowed to update role')
+
+            -- Non-owner cannot toggle staticOnly
+            assert(ev.owner == 'Leader', 'owner check')
+
+            -- Owner toggles open recruitment (staticOnly -> false)
+            local revBeforeOpen = ev.rev
+            assert(OldKraken.GuildEvents:SetStaticOnly(key, false) == true, 'SetStaticOnly(false) must succeed')
+            assert(ev.staticOnly == nil, 'staticOnly must be cleared after opening recruitment')
+            assert(ev.staticOrigin == true, 'staticOrigin must stay true so owner can re-lock')
+            assert(ev.rev == revBeforeOpen + 1, 'rev must bump when opening recruitment')
+
+            -- Outsider can now sign up
+            local openPayload = OldKraken.GroupFinder._pack({'Leader', ev.id, 'dps', 9999999999, '001'})
+            OldKraken.Communication.handlers['CEVRSVP']('Outsider', 's3', openPayload)
+            assert(ev.people['Outsider'] == 'dps', 'outsider must be allowed once recruitment is opened')
+
+            -- Owner can lock back to static
+            assert(OldKraken.GuildEvents:SetStaticOnly(key, true) == true, 'SetStaticOnly(true) must succeed')
+            assert(ev.staticOnly == true, 'staticOnly must be restored when re-locked')
+
+            -- Another outsider is blocked again
+            local blockedPayload = OldKraken.GroupFinder._pack({'Leader', ev.id, 'dps', 9999999999, '001'})
+            OldKraken.Communication.handlers['CEVRSVP']('OutsiderTwo', 's4', blockedPayload)
+            assert(ev.people['OutsiderTwo'] == nil, 'second outsider must be rejected after re-locking')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_static_only_client_sync_and_signup_block():
+    leader = make_client('Leader', realm='Test Realm', guild='Guild')
+    outsider = make_client('Outsider', realm='Test Realm', guild='Guild')
+    outsider.execute("""
+        OldKraken.GroupFinder.roleCapabilities = OldKraken.GroupFinder.roleCapabilities or {}
+        OldKraken.GroupFinder.roleCapabilities['Outsider'] = { dps = true }
+    """)
+    res = leader.eval("""
+        (function()
+            local now = GetServerTime()
+            local ok = OldKraken.GuildEvents:Create('Synced Static', 'desc', now + 86400, 'raid', 10, 'barrowdeeps', {
+                { name = 'TankOne', role = 'tank', status = 'accepted' },
+            }, true)
+            assert(ok == true)
+            return OldKraken.Communication.sent
+        end)()
+    """)
+    cvnew_payload = None
+    cevmeta_payload = None
+    for idx in range(1, len(res) + 1):
+        pkt = res[idx]
+        if pkt["kind"] == "CVNEW":
+            cvnew_payload = pkt["payload"]
+        elif pkt["kind"] == "CEVMETA":
+            cevmeta_payload = pkt["payload"]
+    assert cvnew_payload is not None and cevmeta_payload is not None
+
+    outsider.globals()._cvnew = cvnew_payload
+    outsider.globals()._cevmeta = cevmeta_payload
+    synced = outsider.eval("""
+        (function()
+            OldKraken.Communication.handlers['CVNEW']('Leader', 'm1', _cvnew)
+            OldKraken.Communication.handlers['CEVMETA']('Leader', 'm2', _cevmeta)
+            local key, ev
+            for k, e in pairs(OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Outsider'].observed) do
+                if e.title == 'Synced Static' then key, ev = k, e end
+            end
+            assert(ev ~= nil, 'outsider must observe event')
+            assert(ev.staticOnly == true, 'outsider must receive staticOnly=true from CEVMETA')
+            assert(OldKraken.GuildEvents:Signup(key, 'dps') == false, 'outsider Signup() must return false when staticOnly')
+            assert(OldKraken.GuildEvents:SetStaticOnly(key, false) == false, 'non-owner SetStaticOnly() must return false')
+            return true
+        end)()
+    """)
+    assert synced is True
+
+
 if __name__ == "__main__":
     test_build_event_seed_and_next_time()
     test_events_create_with_initial_roster_and_size_cap()
     test_create_event_button_not_wiped_by_refresh_preview()
+    test_static_only_event_enforcement_and_toggle()
+    test_static_only_client_sync_and_signup_block()
     print("Static -> Event seed and creation checks passed")
