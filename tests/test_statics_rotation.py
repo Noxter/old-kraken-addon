@@ -458,6 +458,50 @@ def test_apply_rotation_preset_moves_swaps_and_gates():
             assert(activeFrame.hidden == true and next(activeFrame.events) == nil, 'applyFrame must be hidden and unregistered after timeout')
             C_Timer = prevCTimer
 
+            -- 10. Bench players fill trailing raid groups from G8 downward (G8 -> G7 -> ...)
+            local benchStatic = {
+                id = 'st-apply-bench',
+                name = 'Bench Raid',
+                rl = 'Leader',
+                size = 10,
+                roster = {},
+                rotations = {
+                    {
+                        id = 'r-bench',
+                        name = 'Boss Bench',
+                        groups = {
+                            { 'A1', '', '', '', '' },
+                            { 'B1', '', '', '', '' },
+                        },
+                        bench = { 'S1', 'S2', 'S3', 'S4', 'S5', 'S6' },
+                    },
+                },
+            }
+            raid = {
+                { name = 'A1', subgroup = 1 },
+                { name = 'B1', subgroup = 2 },
+                { name = 'S1', subgroup = 1 },
+                { name = 'S2', subgroup = 1 },
+                { name = 'S3', subgroup = 2 },
+                { name = 'S4', subgroup = 2 },
+                { name = 'S5', subgroup = 1 },
+                { name = 'S6', subgroup = 2 },
+            }
+            inCombat = false
+            doneReason, doneJob = nil, nil
+            ok, info = s:ApplyRotationPreset(benchStatic, 1, function(r, j)
+                doneReason, doneJob = r, j
+            end)
+            assert(ok == true and info.started == true)
+            for _ = 1, 15 do
+                if not s:IsApplyingRotation() then break end
+                fireRosterUpdate()
+            end
+            assert(doneReason == 'done', 'bench placement expected done, got ' .. tostring(doneReason))
+            assert(raid[1].subgroup == 1 and raid[2].subgroup == 2, 'main players stay in G1/G2')
+            assert(raid[3].subgroup == 8 and raid[4].subgroup == 8 and raid[5].subgroup == 8 and raid[6].subgroup == 8 and raid[7].subgroup == 8, 'first 5 bench players go to G8')
+            assert(raid[8].subgroup == 7, '6th bench player overflows to G7')
+
             return true
         end)()
     """)
@@ -475,6 +519,7 @@ def test_rotation_ui_syntax_and_wiring():
     assert '["Демо"] = "Demo"' in locale_src, "Locale.lua must translate 'Демо'"
     assert '["Застосувати"] = "Apply"' in locale_src, "Locale.lua must translate 'Застосувати'"
     assert "applyBtn:SetText(T('Застосувати'))" in ui_src, "rotation toolbar must expose Apply button"
+    assert "Statics:FormatRotationTSV(s, rotationPresetIdx, false)" in ui_src, "export popup must omit TSV header row for A6 paste"
     assert "rotationTopBtn:SetText(T('Ротація'))" in ui_src, "author top bar must expose Rotation button"
     assert "rotCardBtn:SetText(T('Ротація'))" in ui_src, "owner browse card must expose Rotation button"
     assert "function Statics:OpenRotation(" in ui_src, "OpenRotation helper must exist"

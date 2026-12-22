@@ -2826,7 +2826,7 @@ function Statics:FormatRotationDiscord(staticOrId, presetIndex)
     return table.concat(lines, '\n')
 end
 
-function Statics:FormatRotationTSV(staticOrId, onlyPresetIdx)
+function Statics:FormatRotationTSV(staticOrId, onlyPresetIdx, includeHeader)
     local s = resolveRotationTarget(self, staticOrId)
     if type(s) ~= 'table' or type(s.rotations) ~= 'table' or #s.rotations == 0 then return '' end
     local presets = s.rotations
@@ -2865,15 +2865,18 @@ function Statics:FormatRotationTSV(staticOrId, onlyPresetIdx)
             end
         end
     end
-    -- Header row (stable format regardless of client UI language so sheet templates never break)
-    local hdr = { 'Гравець', 'Роль', 'Клас' }
-    for pIdx = pStart, pEnd do
-        hdr[#hdr + 1] = tostring(presets[pIdx].name or ('P' .. pIdx))
+    local lines = {}
+    if includeHeader ~= false then
+        -- Header row (stable format regardless of client UI language so sheet templates never break)
+        local hdr = { 'Гравець', 'Роль', 'Клас' }
+        for pIdx = pStart, pEnd do
+            hdr[#hdr + 1] = tostring(presets[pIdx].name or ('P' .. pIdx))
+        end
+        if not singleMode then
+            hdr[#hdr + 1] = 'Запас'
+        end
+        lines[#lines + 1] = table.concat(hdr, '\t')
     end
-    if not singleMode then
-        hdr[#hdr + 1] = 'Запас'
-    end
-    local lines = { table.concat(hdr, '\t') }
     local roleMap = { T = 'Танк', H = 'Лікар', D = 'DPS' }
     for _, name in ipairs(players) do
         local info = self:GetRotationMemberInfo(s, name)
@@ -3273,14 +3276,33 @@ local applyFrame = nil
 
 local function buildDesiredSubgroups(preset)
     local desired = {}
+    local assignedCounts = { 0, 0, 0, 0, 0, 0, 0, 0 }
     if type(preset) ~= 'table' or type(preset.groups) ~= 'table' then return desired end
-    for g = 1, math.min(#preset.groups, 8) do
+    local mainGroupCount = math.min(#preset.groups, 8)
+    for g = 1, mainGroupCount do
         local grp = preset.groups[g]
         if type(grp) == 'table' then
             for s = 1, 5 do
                 local name = grp[s]
                 if type(name) == 'string' and name ~= '' and desired[name] == nil then
                     desired[name] = g
+                    assignedCounts[g] = assignedCounts[g] + 1
+                end
+            end
+        end
+    end
+    -- Place benched players into trailing raid groups (G8 -> G7 -> ...) without touching main groups
+    if type(preset.bench) == 'table' and mainGroupCount < 8 then
+        local minBenchGroup = mainGroupCount + 1
+        for i = 1, #preset.bench do
+            local name = preset.bench[i]
+            if type(name) == 'string' and name ~= '' and desired[name] == nil then
+                for bg = 8, minBenchGroup, -1 do
+                    if assignedCounts[bg] < 5 then
+                        desired[name] = bg
+                        assignedCounts[bg] = assignedCounts[bg] + 1
+                        break
+                    end
                 end
             end
         end

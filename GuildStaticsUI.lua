@@ -3240,9 +3240,22 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
         eb:SetAutoFocus(false)
         if eb.EnableKeyboard then eb:EnableKeyboard(true) end
         if eb.EnableMouse then eb:EnableMouse(true) end
+        if eb.SetTextInsets then eb:SetTextInsets(4, 4, 2, 2) end
         if UIStyle.Font then UIStyle.Font(eb, 11, false) end
         eb:SetTextColor(c.text[1], c.text[2], c.text[3])
         eb:SetScript('OnEscapePressed', function() box:Hide() end)
+        local function setHolderFocused(focused)
+            if not ebHolder or type(ebHolder.SetBackdropBorderColor) ~= 'function' then return end
+            if focused then
+                local edge = c.selEdge or { 0.478, 0.541, 0.980, 1 }
+                ebHolder:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+            else
+                local edge = c.panelEdge or { 0.16, 0.21, 0.29, 1 }
+                ebHolder:SetBackdropBorderColor(edge[1], edge[2], edge[3], edge[4] or 1)
+            end
+        end
+        eb:SetScript('OnEditFocusGained', function() setHolderFocused(true) end)
+        eb:SetScript('OnEditFocusLost', function() setHolderFocused(false) end)
         scroll:SetScrollChild(eb)
         -- Clicking anywhere inside the recessed box or scroll area focuses the EditBox
         -- so Ctrl+V / Shift+Insert paste into it instead of triggering WoW nameplate keybinds
@@ -3310,10 +3323,12 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
                 box.editBox:SetText('')
                 box.hint:SetText(T('Вставте TSV із Google Таблиць / Excel (A5:D..., Ctrl+V або Shift+Insert) і натисніть «Застосувати імпорт».'))
                 box.applyBtn:Show()
+                if box.editBox.SetCursorPosition then box.editBox:SetCursorPosition(0) end
                 if box.editBox.SetFocus then box.editBox:SetFocus() end
                 if C_Timer and type(C_Timer.After) == 'function' then
                     C_Timer.After(0, function()
                         if box:IsShown() and box.mode == 'import' and box.editBox and box.editBox.SetFocus then
+                            if box.editBox.SetCursorPosition then box.editBox:SetCursorPosition(0) end
                             box.editBox:SetFocus()
                         end
                     end)
@@ -3326,7 +3341,7 @@ local function showRotationExportPopup(discordText, tsvText, targetStatic, onImp
                 box.editBox:SetHeight(math.max(260, lineCnt * 16 + 20))
                 box.editBox:SetText(content)
                 if mode == 'tsv' then
-                    box.hint:SetText(T('Натисніть Ctrl+C і вставте у Google Таблиці / Excel (Ctrl+V).'))
+                    box.hint:SetText(T('Натисніть Ctrl+C і вставте в Google Таблиці / Excel у комірку A6 (Ctrl+Shift+V).'))
                 else
                     box.hint:SetText(T('Натисніть Ctrl+C, щоб скопіювати план ротації для Discord.'))
                 end
@@ -3411,7 +3426,7 @@ local function renderRotation()
     exportBtn:SetScript('OnClick', function()
         showRotationExportPopup(
             Statics:FormatRotationDiscord(s, rotationPresetIdx),
-            Statics:FormatRotationTSV(s, rotationPresetIdx),
+            Statics:FormatRotationTSV(s, rotationPresetIdx, false),
             s,
             function(targetIdx)
                 rotationPresetIdx = targetIdx or 1
