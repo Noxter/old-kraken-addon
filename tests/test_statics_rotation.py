@@ -402,7 +402,7 @@ def test_apply_rotation_preset_moves_swaps_and_gates():
             ok, info = s:ApplyRotationPreset(static, 1)
             assert(ok == true and info.alreadyAligned == true and info.movesDone == 0, 'alreadyAligned must be true')
 
-            -- 7. Open-slot move (SetRaidSubgroup) + combat abort mid-job
+            -- 7. Open-slot move (SetRaidSubgroup)
             raid[1].subgroup = 3 -- A1 moved to G3 while G1 has 4/5
             ok, info = s:ApplyRotationPreset(static, 1, function(r)
                 doneReason = r
@@ -410,6 +410,53 @@ def test_apply_rotation_preset_moves_swaps_and_gates():
             assert(ok == true and raid[1].subgroup == 1, 'SetRaidSubgroup must move A1 back into open G1 slot')
             fireRosterUpdate()
             assert(doneReason == 'done', 'open-slot apply must finish cleanly')
+
+            -- 8. Mid-job combat abort via PLAYER_REGEN_DISABLED
+            raid[1].subgroup = 3
+            raid[2].subgroup = 3
+            inCombat = false
+            doneReason, doneJob = nil, nil
+            local function fireEvent(ev)
+                for _, f in ipairs(frames) do
+                    if f.events[ev] and f.scripts['OnEvent'] then
+                        f.scripts['OnEvent'](f, ev)
+                    end
+                end
+            end
+            ok, info = s:ApplyRotationPreset(static, 1, function(r, j)
+                doneReason, doneJob = r, j
+            end)
+            assert(ok == true and info.started == true and s:IsApplyingRotation() == true, 'job must remain active after first step')
+            assert(doneJob == nil, 'job must not be finished yet')
+            inCombat = true
+            fireEvent('PLAYER_REGEN_DISABLED')
+            assert(doneReason == 'combat', 'expected combat abort, got ' .. tostring(doneReason))
+            assert(doneJob ~= nil and doneJob.movesDone == 1, 'expected 1 move completed before combat abort')
+            assert(s:IsApplyingRotation() == false, 'apply job must be cleared after combat abort')
+            local activeFrame = frames[#frames]
+            assert(activeFrame.hidden == true and next(activeFrame.events) == nil, 'applyFrame must be hidden and unregistered after combat abort')
+
+            -- 9. Event-driven C_Timer.After timeout when GROUP_ROSTER_UPDATE never arrives
+            inCombat = false
+            local timers = {}
+            local prevCTimer = C_Timer
+            C_Timer = {
+                After = function(delay, fn)
+                    timers[#timers + 1] = { delay = delay, fn = fn }
+                end
+            }
+            raid[1].subgroup = 3
+            doneReason, doneJob = nil, nil
+            ok, info = s:ApplyRotationPreset(static, 1, function(r, j)
+                doneReason, doneJob = r, j
+            end)
+            assert(ok == true and info.started == true and s:IsApplyingRotation() == true)
+            assert(#timers == 1 and timers[1].delay == 15, 'must arm a 15s C_Timer.After timeout')
+            timers[1].fn()
+            assert(doneReason == 'timeout', 'expected timeout reason, got ' .. tostring(doneReason))
+            assert(s:IsApplyingRotation() == false, 'apply job must be cleared on timeout')
+            assert(activeFrame.hidden == true and next(activeFrame.events) == nil, 'applyFrame must be hidden and unregistered after timeout')
+            C_Timer = prevCTimer
 
             return true
         end)()

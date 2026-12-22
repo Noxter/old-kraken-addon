@@ -3523,6 +3523,13 @@ function Statics:ApplyRotationPreset(staticOrId, presetIdx, onDone)
         end
         if type(f.Show) == 'function' then f:Show() end
     end
+    if C_Timer and type(C_Timer.After) == 'function' then
+        C_Timer.After(ROTATION_APPLY_TIMEOUT, function()
+            if activeApplyJob == job then
+                finishApplyJob('timeout')
+            end
+        end)
+    end
     pumpApplyRotation()
     return true, { movesDone = job.movesDone, missing = missing, presetName = job.presetName, started = (activeApplyJob == job) }
 end
