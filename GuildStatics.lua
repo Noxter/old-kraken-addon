@@ -2574,7 +2574,7 @@ function Statics:BuildEventSeed(staticOrId, refNow)
     }
 end
 
--- Boss rotation planner MVP (local additive data on s.rotations + in-memory demo mode)
+-- Boss rotation planner (local additive data on s.rotations)
 local ROTATION_GROUP_SIZE = 5
 local ROTATION_NAME_MAX_BYTES = 80
 local ROTATION_MAX_PRESETS = 20
