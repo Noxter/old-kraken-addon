@@ -2773,15 +2773,167 @@ function Statics:CountPlayerBenchPresets(staticOrId, playerName)
     return count, total
 end
 
-function Statics:GetRotationMemberInfo(staticOrId, playerName)
-    local s = resolveRotationTarget(self, staticOrId)
-    if type(s) ~= 'table' or type(s.roster) ~= 'table' then return nil end
-    for _, m in ipairs(s.roster) do
-        if type(m) == 'table' and m.name == playerName then
-            return m
+local raidClassCache = {}
+
+local function lookupExternalClassFile(self, playerName)
+    if type(playerName) ~= 'string' or playerName == '' then return nil end
+    if raidClassCache[playerName] then
+        return raidClassCache[playerName]
+    end
+    if type(IsInRaid) == 'function' and IsInRaid() and type(GetNumGroupMembers) == 'function' and type(GetRaidRosterInfo) == 'function' then
+        local count = GetNumGroupMembers() or 0
+        for i = 1, count do
+            local rName, _, _, _, _, classFile = GetRaidRosterInfo(i)
+            if type(rName) == 'string' and rName ~= '' and type(classFile) == 'string' and classFile ~= '' then
+                raidClassCache[rName] = classFile
+                if rName == playerName then
+                    return classFile
+                end
+            end
+        end
+    end
+    local me = type(self.GetPlayerIdentity) == 'function' and self:GetPlayerIdentity() or nil
+    if me and playerName == me and type(UnitClass) == 'function' then
+        local ok, _, classFile = pcall(UnitClass, 'player')
+        if ok and type(classFile) == 'string' and classFile ~= '' then
+            return classFile
+        end
+    end
+    if type(GetNumGuildMembers) == 'function' and type(GetGuildRosterInfo) == 'function' then
+        local okNum, total = pcall(GetNumGuildMembers)
+        if okNum and type(total) == 'number' then
+            for i = 1, total do
+                local okRow, gName, _, _, _, _, _, _, _, _, _, classFile = pcall(GetGuildRosterInfo, i)
+                if okRow and gName == playerName and type(classFile) == 'string' and classFile ~= '' then
+                    return classFile
+                end
+            end
         end
     end
     return nil
+end
+
+local PURE_DPS_CLASSES = {
+    MAGE = true,
+    ROGUE = true,
+    HUNTER = true,
+    WARLOCK = true,
+}
+local ROLE_OVERRIDE_CYCLE = {
+    T = 'H',
+    H = 'D',
+    D = nil,
+}
+
+function Statics:CycleRotationRoleOverride(staticOrId, presetIdx, playerName)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return nil end
+    if type(playerName) ~= 'string' or playerName == '' then return nil end
+    local preset = s.rotations[tonumber(presetIdx) or 1]
+    if type(preset) ~= 'table' then return nil end
+    if type(preset.roleOverrides) ~= 'table' then preset.roleOverrides = {} end
+    local cur = preset.roleOverrides[playerName]
+    local nextRole
+    if cur == nil then
+        nextRole = 'T'
+    else
+        nextRole = ROLE_OVERRIDE_CYCLE[cur]
+    end
+    preset.roleOverrides[playerName] = nextRole
+    return nextRole
+end
+
+function Statics:GetRotationMemberInfo(staticOrId, playerName, presetIdx)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return nil end
+    if type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and m.name == playerName then
+                return m
+            end
+        end
+    end
+    local extClass = lookupExternalClassFile(self, playerName)
+    local overrideRole = nil
+    if type(s.rotations) == 'table' then
+        local preset = s.rotations[tonumber(presetIdx) or 1]
+        if preset and type(preset.roleOverrides) == 'table' then
+            local ov = preset.roleOverrides[playerName]
+            if ov == 'T' or ov == 'H' or ov == 'D' then
+                overrideRole = ov
+            end
+        end
+    end
+    local role = overrideRole or ((extClass and PURE_DPS_CLASSES[extClass]) and 'D' or nil)
+    if extClass or role then
+        return { name = playerName, classFile = extClass, role = role, isExternal = true }
+    end
+    return { name = playerName, isExternal = true }
+end
+
+function Statics:SyncRotationFromRaid(staticOrId, presetIdx)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' then return false, 'not_found' end
+    if type(GetNumGroupMembers) ~= 'function' or type(GetRaidRosterInfo) ~= 'function' then
+        return false, 'no_api'
+    end
+    if type(IsInRaid) ~= 'function' or not IsInRaid() then
+        return false, 'not_in_raid'
+    end
+    local presets = self:EnsureDefaultRotation(s)
+    local idx = tonumber(presetIdx) or 1
+    local preset = presets and presets[idx]
+    if type(preset) ~= 'table' or type(preset.groups) ~= 'table' then
+        return false, 'no_preset'
+    end
+    if type(preset.bench) ~= 'table' then preset.bench = {} end
+
+    local present = {}
+    for g = 1, #preset.groups do
+        local grp = preset.groups[g]
+        if type(grp) == 'table' then
+            for i = 1, #grp do
+                if type(grp[i]) == 'string' and grp[i] ~= '' then
+                    present[grp[i]] = true
+                end
+            end
+        end
+    end
+    for i = 1, #preset.bench do
+        if type(preset.bench[i]) == 'string' and preset.bench[i] ~= '' then
+            present[preset.bench[i]] = true
+        end
+    end
+
+    local count = GetNumGroupMembers() or 0
+    local added, skipped, totalRaid = 0, 0, 0
+    for i = 1, count do
+        local rName, _, subgroup, _, _, classFile = GetRaidRosterInfo(i)
+        if type(rName) == 'string' and rName ~= '' then
+            totalRaid = totalRaid + 1
+            if type(classFile) == 'string' and classFile ~= '' then
+                raidClassCache[rName] = classFile
+            end
+            if present[rName] then
+                skipped = skipped + 1
+            else
+                present[rName] = true
+                local targetG = (type(subgroup) == 'number' and subgroup >= 1 and subgroup <= #preset.groups) and subgroup or nil
+                if targetG then
+                    if type(preset.groups[targetG]) ~= 'table' then preset.groups[targetG] = {} end
+                    if #preset.groups[targetG] < ROTATION_GROUP_SIZE then
+                        preset.groups[targetG][#preset.groups[targetG] + 1] = rName
+                    else
+                        preset.bench[#preset.bench + 1] = rName
+                    end
+                else
+                    preset.bench[#preset.bench + 1] = rName
+                end
+                added = added + 1
+            end
+        end
+    end
+    return true, { added = added, skipped = skipped, totalRaid = totalRaid }
 end
 
 function Statics:GetRotationRoleCounts(staticOrId, presetIndex)
@@ -2793,7 +2945,7 @@ function Statics:GetRotationRoleCounts(staticOrId, presetIndex)
     for _, grp in ipairs(preset.groups) do
         if type(grp) == 'table' then
             for _, name in ipairs(grp) do
-                local info = self:GetRotationMemberInfo(s, name)
+                local info = self:GetRotationMemberInfo(s, name, presetIndex)
                 local role = info and info.role or 'U'
                 if counts[role] ~= nil then
                     counts[role] = counts[role] + 1
@@ -2806,22 +2958,37 @@ function Statics:GetRotationRoleCounts(staticOrId, presetIndex)
     return counts
 end
 
+local DISCORD_ROLE_TAGS = {
+    T = ':shield:',
+    H = ':green_heart:',
+    D = ':crossed_swords:',
+}
+
 function Statics:FormatRotationDiscord(staticOrId, presetIndex)
     local s = resolveRotationTarget(self, staticOrId)
     if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return '' end
     local preset = s.rotations[presetIndex]
     if not preset then return '' end
+    local function fmtMember(name)
+        local info = self:GetRotationMemberInfo(s, name, presetIndex)
+        local tag = (info and info.role and DISCORD_ROLE_TAGS[info.role]) or ':grey_question:'
+        return tag .. ' ' .. name
+    end
     local lines = { string.format('**%s — %s**', T('План ротації'), tostring(preset.name or '')) }
     if type(preset.groups) == 'table' then
         for g = 1, #preset.groups do
             local grp = preset.groups[g]
             if type(grp) == 'table' and #grp > 0 then
-                lines[#lines + 1] = string.format('**%s %d:** %s', T('Група'), g, table.concat(grp, ', '))
+                local items = {}
+                for i = 1, #grp do items[i] = fmtMember(grp[i]) end
+                lines[#lines + 1] = string.format('**%s %d:** %s', T('Група'), g, table.concat(items, ', '))
             end
         end
     end
     if type(preset.bench) == 'table' and #preset.bench > 0 then
-        lines[#lines + 1] = string.format('**%s:** %s', T('Запас'), table.concat(preset.bench, ', '))
+        local items = {}
+        for i = 1, #preset.bench do items[i] = fmtMember(preset.bench[i]) end
+        lines[#lines + 1] = string.format('**%s:** %s', T('Запас'), table.concat(items, ', '))
     end
     return table.concat(lines, '\n')
 end

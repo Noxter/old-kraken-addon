@@ -3506,7 +3506,7 @@ local function renderRotation()
         for i = 1, #presets do
             dropItems[#dropItems + 1] = { value = i, label = string.format('%d. %s', i, tostring(presets[i].name or '')) }
         end
-        local dropBtn = makeSelectButton(presetBar, 210, 24)
+        local dropBtn = makeSelectButton(presetBar, 176, 24)
         dropBtn:SetPoint('LEFT', prevBtn, 'RIGHT', 4, 0)
         local dropLbl = makeLabel(dropBtn, 12, false, c.text)
         dropLbl:SetPoint('LEFT', dropBtn, 'LEFT', 8, 0)
@@ -3540,8 +3540,8 @@ local function renderRotation()
         end)
 
         local addBtn = makeButton(presetBar, nil, { rounded = true })
-        addBtn:SetSize(84, 24)
-        addBtn:SetPoint('LEFT', nextBtn, 'RIGHT', 8, 0)
+        addBtn:SetSize(76, 24)
+        addBtn:SetPoint('LEFT', nextBtn, 'RIGHT', 6, 0)
         addBtn:SetText(T('+ Пресет'))
         addBtn:SetScript('OnClick', function()
             rotationAddingPreset = true
@@ -3549,7 +3549,7 @@ local function renderRotation()
         end)
 
         local delBtn = makeButton(presetBar, 'danger', { rounded = true })
-        delBtn:SetSize(84, 24)
+        delBtn:SetSize(76, 24)
         delBtn:SetPoint('LEFT', addBtn, 'RIGHT', 4, 0)
         delBtn:SetText(T('- Пресет'))
         setBtnEnabled(delBtn, #presets > 1)
@@ -3562,8 +3562,8 @@ local function renderRotation()
         end)
 
         local applyBtn = makeButton(presetBar, 'primary', { rounded = true })
-        applyBtn:SetSize(112, 24)
-        applyBtn:SetPoint('LEFT', delBtn, 'RIGHT', 10, 0)
+        applyBtn:SetSize(102, 24)
+        applyBtn:SetPoint('LEFT', delBtn, 'RIGHT', 8, 0)
         applyBtn:SetText(T('Застосувати'))
         local canApply, applyReason = false, 'demo'
         if not isDemo and type(Statics.CanApplyRotation) == 'function' then
@@ -3615,6 +3615,43 @@ local function renderRotation()
                     OldKraken:Print(string.format(T('Рейд уже відповідає пресету «%s»%s.'), tostring(info.presetName or ''), missSuffix))
                 end
             end
+        end)
+
+        local syncRaidBtn = makeButton(presetBar, nil, { rounded = true })
+        syncRaidBtn:SetSize(92, 24)
+        syncRaidBtn:SetPoint('LEFT', applyBtn, 'RIGHT', 6, 0)
+        syncRaidBtn:SetText(T('+ Із рейду'))
+        local canSyncRaid = (not isDemo) and type(IsInRaid) == 'function' and IsInRaid() and type(GetRaidRosterInfo) == 'function'
+        setBtnEnabled(syncRaidBtn, canSyncRaid)
+        syncRaidBtn:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Додати учасників із рейду'))
+            if canSyncRaid then
+                GameTooltip:AddLine(T('Підтягне лише нових гравців із поточного рейду (без дублікатів) у їхні групи або в запас. Постійний склад статика не змінюється.'), 0.78, 0.84, 0.92, true)
+            else
+                GameTooltip:AddLine(isDemo and T('Недоступно в демо-режимі.') or T('Доступно лише у рейді.'), 1.0, 0.48, 0.43, true)
+            end
+            GameTooltip:Show()
+        end)
+        syncRaidBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        syncRaidBtn:SetScript('OnClick', function()
+            local ok, info = Statics:SyncRotationFromRaid(s, rotationPresetIdx)
+            if not ok then
+                if OldKraken and type(OldKraken.Print) == 'function' then
+                    OldKraken:Print('|cffff5555' .. (APPLY_REASON_TEXT[info] or T('Не вдалося зчитати склад рейду.')) .. '|r')
+                end
+                return
+            end
+            if OldKraken and type(OldKraken.Print) == 'function' then
+                if info.added > 0 then
+                    OldKraken:Print(string.format(T('Додано з рейду: %d (уже в пресеті: %d).'), info.added, info.skipped))
+                else
+                    OldKraken:Print(T('Усі учасники рейду вже є в пресеті.'))
+                end
+            end
+            rotationSelected = nil
+            refreshUI()
         end)
 
         local infoLbl = makeLabel(presetBar, 11, false, isDemo and c.brandGold or c.mutedText)
@@ -3735,16 +3772,24 @@ local function renderRotation()
     elseif isDemo then
         statusLbl:SetText(T('Демо-режим (зміни не зберігаються в SavedVariables)'))
     else
-        statusLbl:SetText(T('Перетягуй гравців між групами та запасом або клікни два слоти для обміну.'))
+        statusLbl:SetText(T('Перетягуй гравців, клікни два слоти для обміну, ПКМ на зовнішньому гравці — задати роль.'))
     end
 
     -- Drop targets collected during build for drag-and-drop hit testing
     local slotTargets = {}
     local zoneTargets = {}
 
-    local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx)
-        btn:SetScript('OnClick', function()
+    local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
+        if btn.RegisterForClicks then btn:RegisterForClicks('LeftButtonUp', 'RightButtonUp') end
+        btn:SetScript('OnClick', function(_, mouseButton)
             if rotationDragState then return end
+            if mouseButton == 'RightButton' then
+                if isExternal and type(Statics.CycleRotationRoleOverride) == 'function' then
+                    Statics:CycleRotationRoleOverride(s, rotationPresetIdx, playerName)
+                    refreshUI()
+                end
+                return
+            end
             if not rotationSelected then
                 rotationSelected = { zone = zone, g = gIdx, i = sIdx }
                 refreshUI()
@@ -3837,8 +3882,9 @@ local function renderRotation()
         addEdge('TOPLEFT', 'BOTTOMLEFT', 1, nil)
         addEdge('TOPRIGHT', 'BOTTOMRIGHT', 1, nil)
 
-        local info = Statics:GetRotationMemberInfo(s, playerName)
+        local info = Statics:GetRotationMemberInfo(s, playerName, rotationPresetIdx)
         local roleKey = info and info.role or nil
+        local isExternal = info and info.isExternal == true or false
         local rc = (roleKey and ROLE_COLORS[roleKey]) or c.mutedText
         local roleTexIdx = roleKey == 'T' and 0 or roleKey == 'H' and 1 or roleKey == 'D' and 2 or nil
         local roleAnchor
@@ -3851,16 +3897,16 @@ local function renderRotation()
             icon:SetVertexColor(rc[1], rc[2], rc[3], 1)
             roleAnchor = icon
         else
-            local dot = makeLabel(btn, 12, true, rc)
-            dot:SetPoint('LEFT', btn, 'LEFT', 7, 0)
-            dot:SetText('•')
+            local dot = makeLabel(btn, 12, true, c.brandGold)
+            dot:SetPoint('LEFT', btn, 'LEFT', 9, 0)
+            dot:SetText('?')
             roleAnchor = dot
         end
 
         local benchCnt, totalCnt = Statics:CountPlayerBenchPresets(s, playerName)
         local bLbl = makeLabel(btn, 10, false, isSel and { 1, 1, 1 } or c.mutedText)
         bLbl:SetPoint('RIGHT', btn, 'RIGHT', -6, 0)
-        bLbl:SetText(string.format('Б:%d/%d', benchCnt, totalCnt))
+        bLbl:SetText(string.format(T('Б:%d/%d'), benchCnt, totalCnt))
 
         local nameLbl = makeLabel(btn, 11, isSel, isSel and { 1, 1, 1 } or c.text)
         nameLbl:SetPoint('LEFT', roleAnchor, 'RIGHT', 6, 0)
@@ -3868,7 +3914,18 @@ local function renderRotation()
         nameLbl:SetJustifyH('LEFT')
         nameLbl:SetText(isSel and playerName or coloredName(playerName, info and info.classFile))
 
-        attachSlotBehavior(btn, playerName, zone, gIdx, sIdx)
+        if isExternal then
+            btn:SetScript('OnEnter', function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+                GameTooltip:SetText(coloredName(playerName, info and info.classFile))
+                GameTooltip:AddLine(T('ПКМ — задати роль (Танк / Лікар / DPS).'), 0.78, 0.84, 0.92, true)
+                GameTooltip:Show()
+            end)
+            btn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        end
+
+        attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
         slotTargets[#slotTargets + 1] = { frame = btn, zone = zone, g = gIdx, i = sIdx }
         return btn
     end
@@ -3949,6 +4006,10 @@ local function renderRotation()
     previewBody:SetJustifyV('TOP')
     if previewBody.SetWordWrap then previewBody:SetWordWrap(true) end
     previewBody:SetText(previewText)
+
+    local wrappedH = (previewBody.GetStringHeight and previewBody:GetStringHeight()) or 0
+    previewH = math.max(previewH, math.ceil(wrappedH) + 34)
+    previewPanel:SetSize(CONTENT_W, previewH)
 
     scrollChild:SetHeight(math.abs(previewY) + previewH + 20)
 end

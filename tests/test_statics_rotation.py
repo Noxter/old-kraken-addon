@@ -508,6 +508,108 @@ def test_apply_rotation_preset_moves_swaps_and_gates():
     assert res is True
 
 
+def test_sync_rotation_from_raid_idempotent_and_class_fallback():
+    lua = make_env(player_name='Noxter Moon')
+    res = lua.eval("""
+        (function()
+            local s = OldKraken.GuildStatics
+            local static = {
+                id = 'st-sync-raid',
+                name = 'Sync Raid',
+                rl = 'Noxter Moon',
+                size = 10,
+                roster = {
+                    { name = 'MainTank', classFile = 'WARRIOR', role = 'T' },
+                },
+                rotations = {
+                    {
+                        id = 'r-sync-1',
+                        name = 'Boss 1',
+                        groups = {
+                            { 'MainTank' },
+                            {},
+                        },
+                        bench = {},
+                    },
+                },
+            }
+
+            local inRaid = false
+            local raid = {
+                { name = 'MainTank', subgroup = 1, classFile = 'WARRIOR' },
+                { name = 'PugMage', subgroup = 1, classFile = 'MAGE' },
+                { name = 'PugPriest', subgroup = 1, classFile = 'PRIEST' },
+                { name = 'PugRogue', subgroup = 1, classFile = 'ROGUE' },
+                { name = 'PugLock', subgroup = 1, classFile = 'WARLOCK' },
+                { name = 'PugOver', subgroup = 1, classFile = 'DRUID' }, -- 6th in G1 -> overflows to bench
+                { name = 'SubA', subgroup = 2, classFile = 'PALADIN' },
+                { name = 'SubB', subgroup = 2, classFile = 'SHAMAN' },
+                { name = 'SubC', subgroup = 2, classFile = 'HUNTER' },
+            }
+            IsInRaid = function() return inRaid end
+            GetNumGroupMembers = function() return #raid end
+            GetRaidRosterInfo = function(i)
+                local e = raid[i]
+                if not e then return nil end
+                return e.name, 0, e.subgroup, 60, e.classFile, e.classFile
+            end
+            UnitClass = function(unit)
+                if unit == 'player' then return 'Hunter', 'HUNTER' end
+            end
+            GetNumGuildMembers = function() return 1 end
+            GetGuildRosterInfo = function(i)
+                if i == 1 then
+                    return 'GuildSub', 'Member', 3, 60, 'Priest', 'Orgrimmar', '', '', true, 0, 'PRIEST'
+                end
+            end
+
+            -- Gate: not in raid
+            local ok, info = s:SyncRotationFromRaid(static, 1)
+            assert(ok == false and info == 'not_in_raid', 'expected not_in_raid')
+
+            -- First sync (9 in raid, MainTank already in preset -> 8 added, 1 skipped)
+            inRaid = true
+            ok, info = s:SyncRotationFromRaid(static, 1)
+            assert(ok == true and info.added == 8 and info.skipped == 1 and info.totalRaid == 9,
+                'first sync expected added=8 skipped=1, got ' .. tostring(info and info.added) .. '/' .. tostring(info and info.skipped))
+            assert(#static.rotations[1].groups[1] == 5, 'G1 capped at 5')
+            assert(#static.rotations[1].groups[2] == 3, 'G2 has 3')
+            assert(#static.rotations[1].bench == 1 and static.rotations[1].bench[1] == 'PugOver', 'overflow goes to bench')
+
+            -- RL manually moves SubA to G2? Let's invite 10th player and sync again -> NO duplicates!
+            raid[#raid + 1] = { name = 'TenthGuy', subgroup = 2, classFile = 'WARRIOR' }
+            ok, info = s:SyncRotationFromRaid(static, 1)
+            assert(ok == true and info.added == 1 and info.skipped == 9 and info.totalRaid == 10,
+                'second sync expected added=1 skipped=9, got ' .. tostring(info and info.added) .. '/' .. tostring(info and info.skipped))
+            assert(#static.rotations[1].groups[2] == 4, 'only 10th player added to G2')
+
+            -- Third sync with same raid -> 0 added
+            ok, info = s:SyncRotationFromRaid(static, 1)
+            assert(ok == true and info.added == 0 and info.skipped == 10, 'third sync must add 0')
+
+            -- Fallback classFile lookups + pure DPS auto-role + hybrid override cycle
+            local mt = s:GetRotationMemberInfo(static, 'MainTank', 1)
+            assert(mt and mt.classFile == 'WARRIOR' and mt.role == 'T', 'static member retains full info')
+            local pug = s:GetRotationMemberInfo(static, 'PugMage', 1)
+            assert(pug and pug.classFile == 'MAGE' and pug.role == 'D' and pug.isExternal == true, 'pure DPS pug auto-gets D role')
+            local me = s:GetRotationMemberInfo(static, 'Noxter Moon', 1)
+            assert(me and me.classFile == 'HUNTER' and me.role == 'D' and me.isExternal == true, 'self Hunter resolves classFile + D role')
+            local gSub = s:GetRotationMemberInfo(static, 'GuildSub', 1)
+            assert(gSub and gSub.classFile == 'PRIEST' and gSub.role == nil and gSub.isExternal == true, 'hybrid guild sub defaults to unknown role')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'T', 'override 1 -> T')
+            assert(s:GetRotationMemberInfo(static, 'PugPriest', 1).role == 'T', 'override T reflected')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'H', 'override 2 -> H')
+            local counts = s:GetRotationRoleCounts(static, 1)
+            assert(counts.H >= 1, 'role counts must include overridden H')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'D', 'override 3 -> D')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == nil, 'override 4 -> nil')
+
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 def test_rotation_ui_syntax_and_wiring():
     ui_src = (ROOT / "GuildStaticsUI.lua").read_text(encoding="utf-8")
     locale_src = (ROOT / "Locale.lua").read_text(encoding="utf-8")
@@ -518,7 +620,10 @@ def test_rotation_ui_syntax_and_wiring():
     assert "rotationGhostFrame:SetScript('OnUpdate', nil)" in ui_src, "drag ghost OnUpdate must stop via stopRotationDrag"
     assert '["Демо"] = "Demo"' in locale_src, "Locale.lua must translate 'Демо'"
     assert '["Застосувати"] = "Apply"' in locale_src, "Locale.lua must translate 'Застосувати'"
+    assert '["+ Із рейду"] = "+ From raid"' in locale_src, "Locale.lua must translate '+ Із рейду'"
+    assert '["Б:%d/%d"] = "B:%d/%d"' in locale_src, "Locale.lua must translate 'Б:%d/%d'"
     assert "applyBtn:SetText(T('Застосувати'))" in ui_src, "rotation toolbar must expose Apply button"
+    assert "syncRaidBtn:SetText(T('+ Із рейду'))" in ui_src, "rotation toolbar must expose + From raid button"
     assert "Statics:FormatRotationTSV(s, rotationPresetIdx, false)" in ui_src, "export popup must omit TSV header row for A6 paste"
     assert "rotationTopBtn:SetText(T('Ротація'))" in ui_src, "author top bar must expose Rotation button"
     assert "rotCardBtn:SetText(T('Ротація'))" in ui_src, "owner browse card must expose Rotation button"
@@ -533,5 +638,6 @@ if __name__ == "__main__":
     test_demo_rotation_20_and_40()
     test_save_static_preserves_rotations()
     test_apply_rotation_preset_moves_swaps_and_gates()
+    test_sync_rotation_from_raid_idempotent_and_class_fallback()
     test_rotation_ui_syntax_and_wiring()
     print("Statics boss rotation MVP checks passed")
