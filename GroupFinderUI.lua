@@ -3981,6 +3981,9 @@ end)
 OldKraken:On('GUILD_EVENTS_NEW', function(key, event)
     if not eventAlertsEnabled() then return end
     local subtitle = event.owner .. ' · ' .. date('%d.%m.%Y %H:%M', event.when)
+    if event.staticOnly == true then
+        subtitle = subtitle .. ' · |cffffc36b' .. T('Тільки для статика') .. '|r'
+    end
     showAlert(T('Нова подія: ') .. displayEventTitle(event), subtitle, 'event', key, event.activity)
 end)
 OldKraken:On('GUILD_EVENTS_NEW_SIGNUP', function(key, event, name, role)
@@ -4020,6 +4023,7 @@ OldKraken:On('GUILD_EVENTS_REMINDER', function(key, event, mins, status)
     local ownerText = (type(event.owner) == 'string' and event.owner ~= '') and event.owner or nil
     local subtitleParts = {}
     if status == 'reserve' then subtitleParts[#subtitleParts + 1] = T('Резерв') end
+    if event.staticOnly == true then subtitleParts[#subtitleParts + 1] = '|cffffc36b' .. T('Тільки для статика') .. '|r' end
     if timeText ~= '' then subtitleParts[#subtitleParts + 1] = timeText end
     if ownerText then subtitleParts[#subtitleParts + 1] = ownerText end
     local subtitle = table.concat(subtitleParts, ' · ')

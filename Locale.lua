@@ -1433,6 +1433,7 @@ local english = {
     ["Доступ для запису"] = "Signup access",
     ["У закритій події записуватися можуть лише учасники статика. Після створення ви можете в будь-який момент відкрити донабір у гільдії."] = "In a static-only event, only static roster members can sign up. After creation, you can open recruitment to the guild at any time.",
     ["\n|cff9ba9bcДоступ:|r |cffffc36bТільки для статика|r"] = "\n|cff9ba9bcAccess:|r |cffffc36bStatic only|r",
+    ["Тільки для статика"] = "Static only",
     ["\n|cffffc36bЗапис закрито: подія лише для учасників статика.|r"] = "\n|cffffc36bSignups closed: static members only.|r",
     ["Відкрити донабір"] = "Open recruitment",
     ["Закрити для статика"] = "Lock to static",
