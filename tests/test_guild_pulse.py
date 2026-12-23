@@ -397,7 +397,30 @@ def test_registration_modes_events_geometry_and_navigation():
         local topBar, activeContainer, quietContainer = pulseFrame.children[1], pulseFrame.children[2], pulseFrame.children[3]
         assert(not activeContainer:IsShown() and quietContainer:IsShown())
         assert(containsText(quietContainer, 'Останні події ростера'))
-        assert(not containsText(activeContainer, 'Останні події ростера'))
+        local activeHistCard
+        for _, ch in ipairs(activeContainer.children or {}) do
+            if containsText(ch, 'Останні події ростера') then
+                activeHistCard = ch
+                break
+            end
+        end
+        assert(activeHistCard ~= nil, 'activeHistCard must exist in activeContainer')
+        -- Active mode with both Groups/LFG and Orders expanded: activeHistCard must be hidden
+        state.groupsCount, state.lfgCount, state.ordersCount, state.eventsCount = 1, 0, 1, 0
+        OldKraken:Fire('WORKSHOP_ORDERS_CHANGED')
+        assert(activeContainer:IsShown() and not activeHistCard:IsShown(), 'activeHistCard must be hidden when both main cards are expanded')
+        -- Active mode with Groups/LFG collapsed: activeHistCard must be shown
+        state.groupsCount, state.lfgCount, state.ordersCount, state.eventsCount = 0, 0, 1, 0
+        OldKraken:Fire('WORKSHOP_ORDERS_CHANGED')
+        assert(activeContainer:IsShown() and activeHistCard:IsShown(), 'activeHistCard must be shown when Groups/LFG card is collapsed')
+        -- Active mode with Orders collapsed: activeHistCard must be shown
+        state.groupsCount, state.lfgCount, state.ordersCount, state.eventsCount = 1, 0, 0, 0
+        OldKraken:Fire('WORKSHOP_ORDERS_CHANGED')
+        assert(activeContainer:IsShown() and activeHistCard:IsShown(), 'activeHistCard must be shown when Orders card is collapsed')
+        -- Restore quiet mode for subsequent assertions
+        state.groupsCount, state.lfgCount, state.ordersCount, state.eventsCount = 0, 0, 0, 0
+        OldKraken:Fire('WORKSHOP_ORDERS_CHANGED')
+        assert(not activeContainer:IsShown() and quietContainer:IsShown())
         assert(not containsText(pulseFrame, 'Сценарій'))
         assert(not containsText(pulseFrame, 'Активний вечір'))
         assert(not containsText(pulseFrame, 'Тихий ранок'))
@@ -454,8 +477,9 @@ def test_registration_modes_events_geometry_and_navigation():
         assert(calls.workshopShow == 'orders')
         assert(clickAllByText(quietContainer, 'Статики >') == 1)
         assert(calls.staticsShowNil == 1)
-        assert(clickAllByText(activeContainer, '+ Нове замовлення') == 1)
-        assert(calls.orderCreate == 1)
+        -- Both full orders card and collapsed orders strip contain '+ Нове замовлення'
+        assert(clickAllByText(activeContainer, '+ Нове замовлення') == 2)
+        assert(calls.orderCreate == 2)
 
         -- Active event row click routes through ShowReadOnly(eventKey), never ShowEvent/Show
         state.eventsCount = 1
@@ -1269,7 +1293,7 @@ def test_active_collapse_history_and_narrow_order_refresh():
             for _, ch in ipairs(frame.children or {}) do
                 if hasText(ch, target) then return true end
             end
-            for _, fs in ipairs(frame.regions or {}) do
+            for _, fs in ipairs(frame.fontStrings or {}) do
                 if fs.text == target then return true end
             end
             return false
