@@ -477,7 +477,7 @@ local function collectSnapshot()
                 local entry = allEntries[i]
                 if type(entry) == 'table' and entry.eventType ~= 'invite' then
                     historyEntries[#historyEntries + 1] = entry
-                    if #historyEntries >= 6 then break end
+                    if #historyEntries >= 15 then break end
                 end
             end
         end
@@ -575,6 +575,70 @@ end
 
 local function renderActive(snap)
     local groupsCard = ui.activeGroupsCard
+    local ordersCard = ui.activeOrdersCard
+    local groupsStrip = ui.activeGroupsStrip
+    local ordersStrip = ui.activeOrdersStrip
+    local histCard = ui.activeHistoryCard
+    local groupsEmpty = (snap.groupsCount == 0 and snap.lfgCount == 0)
+    local ordersEmpty = (snap.openOrdersCount == 0)
+
+    if groupsStrip and ordersStrip and histCard then
+        setShown(groupsCard, not groupsEmpty)
+        setShown(groupsStrip, groupsEmpty)
+        setShown(ordersCard, not ordersEmpty)
+        setShown(ordersStrip, ordersEmpty)
+
+        local y = 0
+        if groupsEmpty then
+            groupsStrip:ClearAllPoints()
+            groupsStrip:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            if groupsStrip.meta then groupsStrip.meta:SetText(string.format(T('%d гр. · %d LFG'), snap.groupsCount, snap.lfgCount)) end
+            y = y - 52
+        else
+            groupsCard:ClearAllPoints()
+            groupsCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            y = y - 296
+        end
+
+        if ordersEmpty then
+            ordersStrip:ClearAllPoints()
+            ordersStrip:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            if ordersStrip.meta then ordersStrip.meta:SetText(string.format('(%d)', snap.openOrdersCount)) end
+            y = y - 52
+        else
+            ordersCard:ClearAllPoints()
+            ordersCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            y = y - 260
+        end
+
+        if groupsEmpty or ordersEmpty then
+            local histH = 552 + y
+            local maxHistRows = math.max(0, math.floor((histH - 46) / 26))
+            maxHistRows = math.min(maxHistRows, #histCard.rows)
+            histCard:ClearAllPoints()
+            histCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            histCard:SetSize(COL_W, histH)
+            local hCount = math.min(#snap.historyEntries, maxHistRows)
+            setShown(histCard.empty, hCount == 0)
+            for i = 1, #histCard.rows do
+                local row = histCard.rows[i]
+                local entry = snap.historyEntries[i]
+                if i <= hCount and entry then
+                    local text, col = formatHistoryEntry(entry)
+                    row.dot:SetColorTexture(col[1], col[2], col[3], 1)
+                    row.text:SetText(text)
+                    if row.time then row.time:SetText(formatHistoryTime(entry)) end
+                    row:Show()
+                else
+                    row:Hide()
+                end
+            end
+            histCard:Show()
+        else
+            histCard:Hide()
+        end
+    end
+
     groupsCard.meta:SetText('')
     if groupsCard.groupsLink then
         local glText = snap.groupsCount > 0 and string.format('%s (%d) >', T('Усі групи'), snap.groupsCount) or (T('Усі групи') .. ' >')
@@ -669,7 +733,6 @@ local function renderActive(snap)
         end
     end
 
-    local ordersCard = ui.activeOrdersCard
     ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), snap.openOrdersCount))
     if snap.availableOrdersCount > 0 then
         local onlineCol = getColor('online')
@@ -1082,6 +1145,60 @@ local function buildActiveView(parent)
     ordersCard.createBtn:SetPoint('BOTTOMLEFT', ordersCard, 'BOTTOMLEFT', 12, 10)
     ui.activeOrdersCard = ordersCard
 
+    -- Left column compact strips (shown when Groups/LFG or Workshop Orders are empty in active mode).
+    local function makeCompactStrip(yPos, titleText, titleW, btnText, btnW, onBtnClick)
+        local strip = makePanel(container, 0, yPos, COL_W, 44, 'buttonEdge')
+        local dot = makeDot(strip, 6, muted)
+        dot:SetPoint('LEFT', strip, 'LEFT', 12, 0)
+        local title = makeLabel(strip, 12, true, text)
+        title:SetPoint('LEFT', strip, 'LEFT', 26, 0)
+        title:SetWidth(titleW)
+        title:SetJustifyH('LEFT')
+        title:SetText(titleText)
+        local btn = makeButton(strip, btnText, btnW, 24, nil, onBtnClick)
+        btn:SetPoint('RIGHT', strip, 'RIGHT', -10, 0)
+        local metaX = 26 + titleW + 8
+        local metaW = math.max(40, COL_W - metaX - btnW - 18)
+        local meta = makeLabel(strip, 11, false, muted)
+        meta:SetPoint('LEFT', strip, 'LEFT', metaX, 0)
+        meta:SetWidth(metaW)
+        meta:SetJustifyH('LEFT')
+        strip.title = title
+        strip.meta = meta
+        strip.button = btn
+        strip:Hide()
+        return strip
+    end
+
+    ui.activeGroupsStrip = makeCompactStrip(0, T('Групи та LFG'), 96, T('+ Група'), 96, function() openGroups('create') end)
+    ui.activeOrdersStrip = makeCompactStrip(-52, T('Замовлення майстерні'), 154, T('+ Нове замовлення'), 146, openCreateOrder)
+
+    -- Left column expanded history card (shown when Groups/LFG and/or Workshop Orders collapse).
+    local activeHistCard = makePanel(container, 0, -104, COL_W, 448)
+    makeCardHeader(activeHistCard, T('Останні події ростера'), T('Історія >'), 80, openRosterHistoryReadOnly)
+    activeHistCard.rows = {}
+    for i = 1, 15 do
+        local row = makeRowButton(activeHistCard, 8, -38 - (i - 1) * 26, COL_W - 16, 24)
+        row.dot = makeDot(row, 6, muted)
+        row.dot:SetPoint('LEFT', row, 'LEFT', 8, 0)
+        row.time = makeLabel(row, 10, false, muted)
+        row.time:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+        row.time:SetWidth(72)
+        row.time:SetJustifyH('RIGHT')
+        row.text = makeLabel(row, 11, false, text)
+        row.text:SetPoint('LEFT', row, 'LEFT', 22, 0)
+        row.text:SetWidth(COL_W - 16 - 22 - 86)
+        row.text:SetJustifyH('LEFT')
+        row:SetScript('OnClick', openRosterHistoryReadOnly)
+        activeHistCard.rows[i] = row
+    end
+    activeHistCard.empty = makeLabel(activeHistCard, 12, false, muted)
+    activeHistCard.empty:SetPoint('TOPLEFT', activeHistCard, 'TOPLEFT', 16, -52)
+    activeHistCard.empty:SetText(T('Немає збережених подій ростера'))
+    activeHistCard.empty:Hide()
+    activeHistCard:Hide()
+    ui.activeHistoryCard = activeHistCard
+
     -- Right Top: Найближчі івенти (y = 0, h = 192)
     local eventsCard = makePanel(container, RIGHT_X, 0, COL_W, 192)
     makeCardHeader(eventsCard, T('Найближчі івенти'), T('Календар >'), 120, function() openEvents(nil) end)
@@ -1264,8 +1381,8 @@ local function buildQuietView(parent)
         row.time:SetWidth(72)
         row.time:SetJustifyH('RIGHT')
         row.text = makeLabel(row, 11, false, text)
-        row.text:SetPoint('LEFT', row.dot, 'RIGHT', 8, 0)
-        row.text:SetPoint('RIGHT', row.time, 'LEFT', -6, 0)
+        row.text:SetPoint('LEFT', row, 'LEFT', 22, 0)
+        row.text:SetWidth(COL_W - 16 - 22 - 86)
         row.text:SetJustifyH('LEFT')
         row:SetScript('OnClick', openRosterHistoryReadOnly)
         histCard.rows[i] = row

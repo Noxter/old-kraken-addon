@@ -1334,6 +1334,20 @@ function Recipes:ItemLabel(id)
     if type(getIcon)=='function' then local ok,value=pcall(getIcon,id); if ok and (usable(value,'number') or usable(value,'string')) then icon=value end end
     return '|T'..tostring(icon or 134400)..':22:22:0:0|t |cffffffff'..(name or T('Завантаження назви…'))..'|r'
 end
+local itemDataEventPending=false
+local function fireItemDataChanged()
+    if itemDataEventPending then return end
+    local function flush()
+        itemDataEventPending=false
+        OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
+    end
+    if C_Timer and C_Timer.After then
+        itemDataEventPending=true
+        C_Timer.After(0.15,flush)
+    else
+        flush()
+    end
+end
 local itemEvents=CreateFrame('Frame')
 for _,event in ipairs({'GET_ITEM_INFO_RECEIVED','ITEM_DATA_LOAD_RESULT'}) do pcall(itemEvents.RegisterEvent,itemEvents,event) end
 itemEvents:SetScript('OnEvent',function(_,_,id,success)
@@ -1350,7 +1364,7 @@ itemEvents:SetScript('OnEvent',function(_,_,id,success)
         end
         itemDataRevision=itemDataRevision+1
         changed('itemData')
-        OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
+        fireItemDataChanged()
     end
     if t0 and OldKraken.PerfRecord then OldKraken:PerfRecord('wk.recipes.itemEvent', debugprofilestop() - t0) end
 end)
@@ -1364,21 +1378,36 @@ local function countCachedMasterRecipes(ownerName, profession, perfCounters)
     local key=ownerName..'\001'..(profession or 0)
     local cached=masterRecipeCountCache.counts[key]
     if cached~=nil then return cached end
-    if masterRecipeCountCache.complete and not (masterRecipeCountCache.dirty and masterRecipeCountCache.dirty[key]) then
+    local allKey=ownerName..'\0010'
+    if (masterRecipeCountCache.complete or masterRecipeCountCache.counts[allKey]~=nil) and not (masterRecipeCountCache.dirty and masterRecipeCountCache.dirty[key]) then
         masterRecipeCountCache.counts[key]=0
         return 0
     end
     if perfCounters then perfCounters.bucketCacheMiss=perfCounters.bucketCacheMiss+1 end
-    local count=0
+    local countsByKey={}
+    local total=0
     for _,r in pairs(bucket) do
         if perfCounters then perfCounters.scanned=perfCounters.scanned+1 end
-        if validRecord(r) and (not profession or r.profession==profession) and not isBindOnPickup(r, perfCounters, key) then
-            count=count+1
+        if validRecord(r) then
+            local kProf=ownerName..'\001'..r.profession
+            if countsByKey[kProf]==nil then countsByKey[kProf]=0 end
+            if not isBindOnPickup(r, perfCounters, kProf, nil, allKey) then
+                countsByKey[kProf]=countsByKey[kProf]+1
+                total=total+1
+            end
         end
     end
-    masterRecipeCountCache.counts[key]=count
-    if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[key]=nil end
-    return count
+    for k,c in pairs(countsByKey) do
+        masterRecipeCountCache.counts[k]=c
+        if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[k]=nil end
+    end
+    masterRecipeCountCache.counts[allKey]=total
+    if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[allKey]=nil end
+    if masterRecipeCountCache.counts[key]==nil then
+        masterRecipeCountCache.counts[key]=0
+        if masterRecipeCountCache.dirty then masterRecipeCountCache.dirty[key]=nil end
+    end
+    return masterRecipeCountCache.counts[key]
 end
 local function showItemTooltip(anchor,itemID,recipeID)
     if not GameTooltip then return end
@@ -2772,7 +2801,7 @@ function Recipes:FindMasters(itemID,recipeID,profession)
                 if safeText(name,1,128) and type(records)=='table' then
                     for _,r in pairs(records) do
                         if perf then scannedRecords=scannedRecords+1 end
-                        if validRecord(r) and r.item==itemID and (not profession or r.profession==profession) then
+                        if type(r)=='table' and r.item==itemID and (not profession or r.profession==profession) and validRecord(r) then
                             found[name]=math.max(found[name] or 0,r.seen)
                         end
                     end

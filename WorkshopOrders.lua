@@ -151,8 +151,8 @@ local function me()
     return nameOK(a) and a or nil
 end
 local changedPending=false
-local function changed()
-    if type(OldKraken.Fire)=='function' then OldKraken:Fire('WORKSHOP_ORDERS_CHANGED') end
+local function changed(skipEvent)
+    if not skipEvent and type(OldKraken.Fire)=='function' then OldKraken:Fire('WORKSHOP_ORDERS_CHANGED') end
     if changedPending then return end
     if not (window and window:IsShown()) then return end
     local function flush()
@@ -2097,7 +2097,7 @@ OldKraken:On('WORKSHOP_RECIPES_CHANGED',function() changed(); refreshCraftersPre
 OldKraken:On('WORKSHOP_INDEX_CHANGED',function() changed(); refreshCraftersPreview() end)
 
 OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED',function()
-    changed()
+    changed(true)
     if window and window.orderForm and isFrameVisible(window.createForm) then
         if type(window.orderForm.UpdateItemIcon)=='function' then window.orderForm.UpdateItemIcon() end
         if type(window.orderForm.UpdateOrderPreview)=='function' then window.orderForm.UpdateOrderPreview() end
