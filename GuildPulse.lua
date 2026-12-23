@@ -573,6 +573,60 @@ local function sortedTopClasses(stats, limit)
     return out
 end
 
+local function renderOrdersCard(ordersCard, openOrdersCount, availableOrdersCount, openOrders)
+    if not ordersCard then return end
+    ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), openOrdersCount))
+    if availableOrdersCount > 0 then
+        local onlineCol = getColor('online')
+        local hex = string.format('%02x%02x%02x', math.floor(onlineCol[1] * 255), math.floor(onlineCol[2] * 255), math.floor(onlineCol[3] * 255))
+        ordersCard.meta:SetText(string.format(T('|cff%sможу: %d|r'), hex, availableOrdersCount))
+    else
+        ordersCard.meta:SetText('')
+    end
+    local oCount = math.min(#openOrders, #ordersCard.rows)
+    setShown(ordersCard.empty, oCount == 0)
+    for i = 1, #ordersCard.rows do
+        local row = ordersCard.rows[i]
+        local o = openOrders[i]
+        if i <= oCount and o then
+            local isAssigned = o.status == 'assigned'
+            local onlineCol = getColor('online')
+            local goldCol = getColor('brandGold')
+            local dotCol = isAssigned and {0.48, 0.62, 0.96} or (o.canCraft and onlineCol or goldCol)
+            row.dot:SetColorTexture(dotCol[1], dotCol[2], dotCol[3], 1)
+            local qty = (tonumber(o.quantity) or 1) > 1 and (' ×' .. tostring(o.quantity)) or ''
+            row.item:SetText(tostring(o.item or '') .. qty)
+            row.prof:SetText(tostring(o.professionName or ''))
+            local hasReward = (tonumber(o.reward) or 0) > 0 or (tonumber(o.rewardSilver) or 0) > 0
+            if isAssigned then
+                row.reward:SetText(T('У роботі'))
+                row.reward:SetTextColor(0.56, 0.70, 0.98)
+            elseif o.canCraft then
+                row.reward:SetText(T('Можу взяти'))
+                row.reward:SetTextColor(onlineCol[1], onlineCol[2], onlineCol[3])
+            elseif hasReward then
+                row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            else
+                row.reward:SetText(T('Шукає майстра'))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+
+    if ordersCard.link and ordersCard.link.label then
+        local hiddenOrders = math.max(0, openOrdersCount - #ordersCard.rows)
+        if hiddenOrders > 0 then
+            ordersCard.link.label:SetText(string.format('%s (+%d) >', T('Майстерня'), hiddenOrders))
+        else
+            ordersCard.link.label:SetText(T('Майстерня >'))
+        end
+    end
+end
+
 local function renderActive(snap)
     local groupsCard = ui.activeGroupsCard
     local ordersCard = ui.activeOrdersCard
@@ -733,57 +787,7 @@ local function renderActive(snap)
         end
     end
 
-    ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), snap.openOrdersCount))
-    if snap.availableOrdersCount > 0 then
-        local onlineCol = getColor('online')
-        local hex = string.format('%02x%02x%02x', math.floor(onlineCol[1] * 255), math.floor(onlineCol[2] * 255), math.floor(onlineCol[3] * 255))
-        ordersCard.meta:SetText(string.format(T('|cff%sможу: %d|r'), hex, snap.availableOrdersCount))
-    else
-        ordersCard.meta:SetText('')
-    end
-    local oCount = math.min(#snap.orders, #ordersCard.rows)
-    setShown(ordersCard.empty, oCount == 0)
-    for i = 1, #ordersCard.rows do
-        local row = ordersCard.rows[i]
-        local o = snap.orders[i]
-        if i <= oCount and o then
-            local isAssigned = o.status == 'assigned'
-            local onlineCol = getColor('online')
-            local goldCol = getColor('brandGold')
-            local mutedCol = getColor('mutedText')
-            local dotCol = isAssigned and {0.48, 0.62, 0.96} or (o.canCraft and onlineCol or goldCol)
-            row.dot:SetColorTexture(dotCol[1], dotCol[2], dotCol[3], 1)
-            local qty = (tonumber(o.quantity) or 1) > 1 and (' ×' .. tostring(o.quantity)) or ''
-            row.item:SetText(tostring(o.item or '') .. qty)
-            row.prof:SetText(tostring(o.professionName or ''))
-            local hasReward = (tonumber(o.reward) or 0) > 0 or (tonumber(o.rewardSilver) or 0) > 0
-            if isAssigned then
-                row.reward:SetText(T('У роботі'))
-                row.reward:SetTextColor(0.56, 0.70, 0.98)
-            elseif o.canCraft then
-                row.reward:SetText(T('Можу взяти'))
-                row.reward:SetTextColor(onlineCol[1], onlineCol[2], onlineCol[3])
-            elseif hasReward then
-                row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
-                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
-            else
-                row.reward:SetText(T('Шукає майстра'))
-                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
-            end
-            row:Show()
-        else
-            row:Hide()
-        end
-    end
-
-    if ordersCard.link and ordersCard.link.label then
-        local hiddenOrders = math.max(0, snap.openOrdersCount - #ordersCard.rows)
-        if hiddenOrders > 0 then
-            ordersCard.link.label:SetText(string.format('%s (+%d) >', T('Майстерня'), hiddenOrders))
-        else
-            ordersCard.link.label:SetText(T('Майстерня >'))
-        end
-    end
+    renderOrdersCard(ordersCard, snap.openOrdersCount, snap.availableOrdersCount, snap.orders)
 
     local eventsCard = ui.activeEventsCard
     eventsCard.title:SetText(string.format('%s (%d)', T('Найближчі івенти'), snap.eventsCount))
@@ -1001,6 +1005,25 @@ local function onDataEvent()
     if pageFrame and pageFrame:IsShown() then
         Pulse:Refresh()
     end
+end
+
+local function onOrderItemDataEvent()
+    if not (pageFrame and pageFrame:IsShown()) then return end
+    if not (lastSnapshot and not lastSnapshot.isQuiet and (lastSnapshot.openOrdersCount or 0) > 0) then return end
+    local ordersCard = ui.activeOrdersCard
+    local orders = OldKraken.WorkshopOrders
+    if not (ordersCard and orders and type(orders.GetOpenCountsCached) == 'function') then return end
+    local openOrdersCount, availableOrdersCount, openOrders = orders:GetOpenCountsCached(#ordersCard.rows)
+    openOrdersCount = tonumber(openOrdersCount) or 0
+    availableOrdersCount = tonumber(availableOrdersCount) or 0
+    if type(openOrders) ~= 'table' then openOrders = {} end
+    if openOrdersCount ~= lastSnapshot.openOrdersCount then
+        Pulse:Refresh()
+        return
+    end
+    lastSnapshot.availableOrdersCount = availableOrdersCount
+    lastSnapshot.orders = openOrders
+    renderOrdersCard(ordersCard, openOrdersCount, availableOrdersCount, openOrders)
 end
 
 local function buildActiveView(parent)
@@ -1492,6 +1515,7 @@ if not listenersRegistered and type(OldKraken.On) == 'function' then
     for _, eventName in ipairs(REFRESH_EVENTS) do
         OldKraken:On(eventName, onDataEvent)
     end
+    OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED', onOrderItemDataEvent)
 end
 
 if OldKraken.UIHub and type(OldKraken.UIHub.RegisterPage) == 'function' then

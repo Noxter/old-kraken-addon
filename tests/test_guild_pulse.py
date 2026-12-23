@@ -1182,10 +1182,122 @@ def test_safe_navigation_real_methods():
     ''')
 
 
+def test_active_collapse_history_and_narrow_order_refresh():
+    lua = make_lua()
+    lua.execute((root / 'UIHub.lua').read_text(encoding='utf-8'))
+    lua.execute((root / 'GuildPulse.lua').read_text(encoding='utf-8'))
+    lua.execute('''
+        local calls = { stats = 0, orders = 0 }
+        local state = {
+            groups = {},
+            lfg = {},
+            events = { { key = 'e1', title = 'Raid', when = 1700000100, accepted = 10, size = 20 } },
+            orders = {},
+            hist = {},
+        }
+        for i = 1, 18 do
+            state.hist[i] = { eventType = 'join', player1 = 'P' .. i, approxTs = 1700000000 + i }
+        end
+        OldKraken.GroupFinder = {
+            GetPulseSummaryCached = function()
+                return { groupsCount = #state.groups, lfgCount = #state.lfg, groups = state.groups, lfg = state.lfg }
+            end,
+        }
+        OldKraken.GuildEvents = {
+            GetUpcomingCached = function() return #state.events, state.events end,
+        }
+        OldKraken.WorkshopOrders = {
+            GetOpenCountsCached = function()
+                calls.orders = calls.orders + 1
+                return #state.orders, 0, state.orders
+            end,
+        }
+        OldKraken.GuildStatics = { ListStaticsCached = function() return {} end }
+        OldKraken.GuildRoster = {
+            GetOnlineMembersCached = function() return 10, 100, {} end,
+            GetStatistics = function()
+                calls.stats = calls.stats + 1
+                return { classes = {}, levels = {} }
+            end,
+        }
+        OldKraken.GuildRosterHistory = { GetEntriesCached = function() return state.hist end }
+
+        local hub = OldKraken.UIHub
+        hub:Toggle()
+        assert(hub.currentPage == 'pulse')
+        local activeContainer = hub.pages.pulse.frame.children[2]
+        local groupsCard = activeContainer.children[1]
+        local ordersCard = activeContainer.children[2]
+        local groupsStrip = activeContainer.children[3]
+        local ordersStrip = activeContainer.children[4]
+        local histCard = activeContainer.children[5]
+
+        local function countShown(list)
+            local n = 0
+            for _, ch in ipairs(list or {}) do
+                if ch.IsShown and ch:IsShown() then n = n + 1 end
+            end
+            return n
+        end
+
+        -- 1. Both groups & orders empty (event present) -> 2 strips + 448px history (15 rows)
+        assert(not groupsCard:IsShown() and groupsStrip:IsShown())
+        assert(not ordersCard:IsShown() and ordersStrip:IsShown())
+        assert(histCard:IsShown() and histCard.height == 448)
+        assert(countShown(histCard.children) >= 15)
+
+        -- WORKSHOP_ITEM_DATA_CHANGED when 0 open orders -> strict no-op
+        calls.stats, calls.orders = 0, 0
+        OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
+        assert(calls.stats == 0 and calls.orders == 0, 'must no-op when 0 open orders')
+
+        -- 2. Groups empty, orders active -> 1 strip + orders card + 240px history (7 rows)
+        state.orders = { { item = 'Loading...', professionName = 'Alchemy', status = 'open', quantity = 1, reward = 10 } }
+        OldKraken.GuildPulse:Refresh()
+        assert(not groupsCard:IsShown() and groupsStrip:IsShown())
+        assert(ordersCard:IsShown() and not ordersStrip:IsShown())
+        assert(histCard:IsShown() and histCard.height == 240)
+
+        -- WORKSHOP_ITEM_DATA_CHANGED when openOrders > 0 -> updates order card ONLY, 0 GetStatistics
+        calls.stats, calls.orders = 0, 0
+        state.orders[1].item = 'Flask of Supreme Power'
+        OldKraken:Fire('WORKSHOP_ITEM_DATA_CHANGED')
+        assert(calls.orders == 1, 'expected narrow orders refresh')
+        assert(calls.stats == 0, 'must not call GetStatistics on item data change')
+        local function hasText(frame, target)
+            if frame.text == target then return true end
+            for _, ch in ipairs(frame.children or {}) do
+                if hasText(ch, target) then return true end
+            end
+            for _, fs in ipairs(frame.regions or {}) do
+                if fs.text == target then return true end
+            end
+            return false
+        end
+        assert(hasText(ordersCard, 'Flask of Supreme Power'), 'expected updated item name in orders card')
+
+        -- 3. Groups active, orders empty -> groups card + 1 strip + 204px history (6 rows)
+        state.orders = {}
+        state.groups = { { title = 'Strat', minLevel = 58, maxLevel = 60, owner = 'Noxter', classFile = 'WARRIOR', members = 3, maxSize = 5 } }
+        OldKraken.GuildPulse:Refresh()
+        assert(groupsCard:IsShown() and not groupsStrip:IsShown())
+        assert(not ordersCard:IsShown() and ordersStrip:IsShown())
+        assert(histCard:IsShown() and histCard.height == 204)
+
+        -- 4. Both active -> both full cards shown, strips & history hidden
+        state.orders = { { item = 'Flask of Supreme Power', professionName = 'Alchemy', status = 'open', quantity = 1, reward = 10 } }
+        OldKraken.GuildPulse:Refresh()
+        assert(groupsCard:IsShown() and not groupsStrip:IsShown())
+        assert(ordersCard:IsShown() and not ordersStrip:IsShown())
+        assert(not histCard:IsShown())
+    ''')
+
+
 if __name__ == '__main__':
     test_toc_and_lua51_syntax()
     test_registration_modes_events_geometry_and_navigation()
     test_real_cached_getters_no_mutation()
     test_workshop_orders_changed_event_visibility()
     test_safe_navigation_real_methods()
+    test_active_collapse_history_and_narrow_order_refresh()
     print('PASS: test_guild_pulse.py')
