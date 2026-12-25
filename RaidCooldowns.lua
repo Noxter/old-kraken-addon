@@ -1181,6 +1181,20 @@ local function registerGroupCastEvents()
     end
 end
 
+local function readLocalCooldownDuration(spellId, fallbackCd)
+    if isSecret(spellId) or type(spellId) ~= 'number' then return fallbackCd end
+    if not (C_Spell and type(C_Spell.GetSpellCooldown) == 'function') then return fallbackCd end
+    local ok, info = pcall(C_Spell.GetSpellCooldown, spellId)
+    if not ok or isSecret(info) or type(info) ~= 'table' then return fallbackCd end
+    local d = info.duration
+    if isSecret(d) or type(d) ~= 'number' then return fallbackCd end
+    local rounded = math.floor(d + 0.5)
+    if rounded >= 10 and rounded <= 7200 then
+        return rounded
+    end
+    return fallbackCd
+end
+
 local function broadcastLocalCast(def, cd)
     if RC._sampleShown or not def then return false end
     local inRaid = type(IsInRaid) == 'function' and IsInRaid()
@@ -1322,17 +1336,36 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
             }
         end
     end
+    local cd = def.cd
+    if unit == 'player' then
+        cd = readLocalCooldownDuration(spellId, def.cd)
+    end
     activeTimers[key] = {
         name = name,
         classFile = classFile or def.class,
         spellKey = def.key,
         icon = sIcon or FALLBACK_ICON,
         spellName = sName or def.label or def.key,
-        cd = def.cd,
-        expiresAt = now + def.cd,
+        cd = cd,
+        expiresAt = now + cd,
     }
     if unit == 'player' then
-        broadcastLocalCast(def, def.cd)
+        if C_Timer and type(C_Timer.After) == 'function' and not self._sampleShown then
+            local castNow = now
+            C_Timer.After(0.05, function()
+                if RC._sampleShown then return end
+                local realCd = readLocalCooldownDuration(spellId, cd)
+                local cur = activeTimers[key]
+                if cur then
+                    cur.cd = realCd
+                    cur.expiresAt = castNow + realCd
+                end
+                if widget and widget:IsShown() then RC:RefreshUI() end
+                broadcastLocalCast(def, realCd)
+            end)
+        else
+            broadcastLocalCast(def, cd)
+        end
     end
     if widget and widget:IsShown() then
         self:RefreshUI()

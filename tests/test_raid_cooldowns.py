@@ -556,6 +556,60 @@ def test_filter_popup_and_toggle():
     assert res is True
 
 
+def test_real_cooldown_duration():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = 1
+            _now = 100
+            local cdInfo = { duration = 180 } -- e.g., Forever Last Stand 3m instead of Classic 8m
+            C_Spell.GetSpellCooldown = function(id)
+                if id == 12975 then return cdInfo end
+                return nil
+            end
+            assert(rc:RecordCast('player', 12975) == true, 'Last Stand recorded')
+            local t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 180 and t.expiresAt == 280, 'uses real 180s cooldown duration')
+            assert(#sent == 1 and sent[1].payload == 'last_stand^180', 'broadcasts real 180s cooldown')
+
+            -- Deferred C_Timer.After path: initial cast reads GCD (1.5s -> fallback), 0.05s later reads real 240s
+            local timers = {}
+            C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+            cdInfo = { duration = 1.5 }
+            _now = 200
+            assert(rc:RecordCast('player', 12975) == true, 'deferred Last Stand recorded')
+            cdInfo = { duration = 240 }
+            assert(#timers == 1, 'schedules 0.05s cooldown read')
+            timers[1]()
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 240 and t.expiresAt == 440, 'updates local timer to real 240s cooldown')
+            assert(#sent == 2 and sent[2].payload == 'last_stand^240', 'broadcasts real 240s cooldown')
+
+            -- Secret duration falls back cleanly to def.cd
+            local secretDur = 555
+            issecretvalue = function(v) return v == secretDur end
+            cdInfo = { duration = secretDur }
+            C_Timer = nil
+            _now = 300
+            assert(rc:RecordCast('player', 12975) == true, 'secret duration cast recorded')
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 480 and t.expiresAt == 780, 'secret duration falls back to def.cd')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 if __name__ == "__main__":
     test_toc_and_rules()
     test_record_cast_base_and_alt_rank()
@@ -564,4 +618,5 @@ if __name__ == "__main__":
     test_secret_values_ignored()
     test_rcd_sync()
     test_filter_popup_and_toggle()
+    test_real_cooldown_duration()
     print("RaidCooldowns MVP checks passed")
