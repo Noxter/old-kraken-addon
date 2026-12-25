@@ -621,6 +621,19 @@ def test_sync_rotation_from_raid_idempotent_and_class_fallback():
             assert(s:GetRotationMemberInfo(static, 'SubB', 1).role == 'H', 'shaman role is H')
             assert(s:SetRotationRoleOverride(static, 1, 'SubB', nil) == nil, 'reset shaman role')
 
+            -- 3-role hybrid with middle baseRole 'H' must visit ALL roles: H -> D -> T -> nil (H)
+            static.roster[#static.roster + 1] = { name = 'HolyPal', classFile = 'PALADIN', role = 'H' }
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == 'D', 'hybrid base H step 1 -> D')
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == 'T', 'hybrid base H step 2 -> T')
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == nil, 'hybrid base H step 3 -> nil (restores H)')
+            assert(s:GetRotationMemberInfo(static, 'HolyPal', 1).role == 'H', 'hybrid base H restored')
+
+            -- Returned allowed-role lists must be copies (mutating caller list cannot corrupt module table)
+            local pRoles = s:GetAllowedRolesForClass('MAGE')
+            pRoles[2] = 'T'
+            local pRolesAgain = s:GetAllowedRolesForClass('MAGE')
+            assert(#pRolesAgain == 1 and pRolesAgain[1] == 'D', 'GetAllowedRolesForClass must return a copy')
+
             return true
         end)()
     """)

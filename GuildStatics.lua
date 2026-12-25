@@ -3010,14 +3010,20 @@ local function resolveRotationRosterMember(s, playerName)
     return nil
 end
 
+local function copyRoleList(list)
+    local out = {}
+    for i = 1, #list do out[i] = list[i] end
+    return out
+end
+
 function Statics:GetAllowedRolesForClass(classFile)
-    return getAllowedRolesForClass(classFile)
+    return copyRoleList(getAllowedRolesForClass(classFile))
 end
 
 function Statics:GetAllowedRotationRoles(staticOrId, playerName)
     local s = resolveRotationTarget(self, staticOrId)
     local classFile = resolveRotationPlayerClassFile(self, s, playerName)
-    return getAllowedRolesForClass(classFile)
+    return copyRoleList(getAllowedRolesForClass(classFile))
 end
 
 function Statics:SetRotationRoleOverride(staticOrId, presetIdx, playerName, role)
@@ -3076,12 +3082,14 @@ function Statics:CycleRotationRoleOverride(staticOrId, presetIdx, playerName)
         end
         if not foundIdx then
             nextRole = allowed[1]
+        elseif baseRole ~= nil then
+            -- Wrap around all allowed roles so a middle baseRole (e.g. H) still visits T
+            nextRole = allowed[(foundIdx % #allowed) + 1]
+            if nextRole == baseRole then nextRole = nil end
         elseif foundIdx < #allowed then
             nextRole = allowed[foundIdx + 1]
-        elseif cur ~= nil then
-            nextRole = nil
         else
-            nextRole = allowed[1]
+            nextRole = nil
         end
     end
     if nextRole ~= nil and nextRole == baseRole then

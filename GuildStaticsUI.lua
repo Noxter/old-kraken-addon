@@ -74,8 +74,57 @@ local rotationRoleMenu = nil
 local function closeRotationRoleMenu()
     if rotationRoleMenu then
         rotationRoleMenu:Hide()
-        rotationRoleMenu = nil
+        rotationRoleMenu._playerName = nil
     end
+end
+
+local function ensureRotationRoleMenu(hostParent)
+    if rotationRoleMenu then
+        rotationRoleMenu:SetParent(hostParent)
+        return rotationRoleMenu
+    end
+    local c = UIStyle.Colors
+    local rowH = 22
+    local width = 132
+    local menu = CreateFrame('Frame', nil, hostParent)
+    menu:SetSize(width, rowH * 4 + 8)
+    if menu.SetFrameStrata then menu:SetFrameStrata('DIALOG') end
+    if menu.SetToplevel then menu:SetToplevel(true) end
+    UIStyle.Panel(menu, 0, 0, width, rowH * 4 + 8)
+    menu:Hide()
+    menu._rows = {}
+    for i = 1, 4 do
+        local row = CreateFrame('Button', nil, menu)
+        row:SetSize(width - 8, rowH)
+        row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4, -4 - (i - 1) * rowH)
+        local activeBg = row:CreateTexture(nil, 'BACKGROUND')
+        activeBg:SetAllPoints(row)
+        if activeBg.SetColorTexture then
+            activeBg:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.14)
+        end
+        activeBg:Hide()
+        local hl = row:CreateTexture(nil, 'HIGHLIGHT')
+        hl:SetAllPoints(row)
+        if hl.SetColorTexture then
+            hl:SetColorTexture(c.primaryButton[1], c.primaryButton[2], c.primaryButton[3], 0.25)
+        end
+        row:SetHighlightTexture(hl)
+        local lbl = makeLabel(row, 12, false, c.text)
+        lbl:SetPoint('LEFT', row, 'LEFT', 8, 0)
+        lbl:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
+        lbl:SetJustifyH('LEFT')
+        row.activeBg = activeBg
+        row.lbl = lbl
+        row:SetScript('OnClick', function(self)
+            local cb = menu._onSelect
+            local val = self._val
+            closeRotationRoleMenu()
+            if cb then cb(val) end
+        end)
+        menu._rows[i] = row
+    end
+    rotationRoleMenu = menu
+    return menu
 end
 
 local function stopRotationDrag()
@@ -3770,7 +3819,7 @@ local function renderRotation()
     local zoneTargets = {}
 
     local function openRotationRoleMenu(btn, playerName, info)
-        local sameTarget = rotationRoleMenu and rotationRoleMenu._playerName == playerName
+        local sameTarget = rotationRoleMenu and rotationRoleMenu:IsShown() and rotationRoleMenu._playerName == playerName
         closeRotationRoleMenu()
         if sameTarget then return end
         local allowed = type(Statics.GetAllowedRotationRoles) == 'function'
@@ -3787,19 +3836,38 @@ local function renderRotation()
             items[#items + 1] = { value = '__reset__', label = 'Скинути роль' }
         end
         if GameTooltip then GameTooltip:Hide() end
-        local menu = buildFlatMenu(pageFrame, btn, 132, items, function()
-            return info and info.role or nil
-        end, function(val)
-            closeRotationRoleMenu()
+        local c = UIStyle.Colors
+        local curRole = info and info.role or nil
+        local menu = ensureRotationRoleMenu(pageFrame)
+        local rowH = 22
+        menu:SetSize(132, #items * rowH + 8)
+        menu:ClearAllPoints()
+        menu:SetPoint('TOPLEFT', btn, 'BOTTOMLEFT', 0, -2)
+        for i = 1, #menu._rows do
+            local row = menu._rows[i]
+            local it = items[i]
+            if it then
+                row._val = it.value
+                row.lbl:SetText(T(it.label))
+                local active = (it.value == curRole)
+                if active then row.activeBg:Show() else row.activeBg:Hide() end
+                local col = active and c.brandGold or c.text
+                row.lbl:SetTextColor(col[1], col[2], col[3])
+                row:Show()
+            else
+                row._val = nil
+                row:Hide()
+            end
+        end
+        menu._onSelect = function(val)
             if val == '__reset__' then
                 Statics:SetRotationRoleOverride(s, rotationPresetIdx, playerName, nil)
             else
                 Statics:SetRotationRoleOverride(s, rotationPresetIdx, playerName, val)
             end
             refreshUI()
-        end, 1)
+        end
         menu._playerName = playerName
-        rotationRoleMenu = menu
         menu:Show()
     end
 
@@ -3829,6 +3897,7 @@ local function renderRotation()
 
         btn:RegisterForDrag('LeftButton')
         btn:SetScript('OnDragStart', function()
+            closeRotationRoleMenu()
             rotationDragState = { zone = zone, g = gIdx, i = sIdx, name = playerName }
             rotationSelected = nil
             local ghost = ensureRotationGhost()
