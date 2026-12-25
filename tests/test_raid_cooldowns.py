@@ -466,6 +466,68 @@ def test_rcd_sync():
     assert res is True
 
 
+def test_filter_popup_and_toggle():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = 2
+            GetRaidRosterInfo = function(i)
+                if i == 1 then return 'DruidOne', 2, 1, 60, 'Druid', 'DRUID' end
+                if i == 2 then return 'LockOne', 0, 1, 60, 'Warlock', 'WARLOCK' end
+                return nil
+            end
+            UnitName = function(u)
+                if u == 'player' then return 'DruidOne' end
+                return nil
+            end
+            UnitClass = function(u)
+                if u == 'player' then return 'Druid', 'DRUID' end
+                return nil
+            end
+
+            OldKraken.events.INITIALIZED()
+            rc:Show()
+            assert(rc:IsSpellTracked('innervate') == true, 'default tracked')
+            assert(rc:SetSpellTracked('innervate', false) == true, 'disable innervate')
+            assert(rc:IsSpellTracked('innervate') == false, 'innervate now disabled')
+            assert(rc:SetSpellTracked('unknown_key', false) == false, 'unknown key rejected')
+
+            -- Even when locally hidden, player cast STILL records and broadcasts RCD to raid
+            assert(rc:RecordCast('player', 29166) == true, 'hidden player cast still recorded')
+            assert(rc:GetActiveTimers()['DruidOne:innervate'] ~= nil, 'timer preserved while hidden')
+            assert(#sent == 1 and sent[1].kind == 'RCD' and sent[1].payload == 'innervate^360', 'RCD still broadcast')
+
+            -- SetAllSpellsTracked(false/true)
+            assert(rc:SetAllSpellsTracked(false) == true, 'disable all')
+            assert(rc:IsSpellTracked('soulstone') == false, 'soulstone disabled')
+            assert(rc:SetAllSpellsTracked(true) == true, 'enable all')
+            assert(rc:IsSpellTracked('innervate') == true and rc:IsSpellTracked('soulstone') == true, 'all re-enabled')
+
+            -- Filter popup lifecycle
+            local beforePop = #_createdFrames
+            assert(rc:ToggleFilter() == true, 'open filter popup')
+            local pop = _createdFrames[beforePop + 1]
+            assert(pop and pop:IsShown(), 'filter popup shown')
+            assert(rc:ToggleFilter() == true, 'close filter popup')
+            assert(not pop:IsShown(), 'filter popup hidden')
+            assert(rc:ShowFilter() == true and pop:IsShown(), 're-open filter popup')
+            assert(rc:Hide() == true and not pop:IsShown(), 'hiding widget closes filter popup')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 if __name__ == "__main__":
     test_toc_and_rules()
     test_record_cast_base_and_alt_rank()
@@ -473,4 +535,5 @@ if __name__ == "__main__":
     test_talent_filtering()
     test_secret_values_ignored()
     test_rcd_sync()
+    test_filter_popup_and_toggle()
     print("RaidCooldowns MVP checks passed")

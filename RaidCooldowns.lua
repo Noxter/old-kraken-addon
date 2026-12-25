@@ -142,6 +142,8 @@ local rosterByKey = {}  -- ["playerName:spellKey"] = { name, classFile, spellKey
 local confirmedTalentKeys = {} -- ["playerName:spellKey"] = true once cast is observed in session
 local lastSentBySpell = {} -- [spellKey] = GetTime() for 1s broadcast dedup
 local widget = nil
+local filterPopup = nil
+local filterRows = {}
 local iconCells = {}
 local barRows = {}
 local colHeaders = {}
@@ -174,18 +176,275 @@ local function getSettings()
     if db.settings.raidCooldowns.layout ~= 'columns' then
         db.settings.raidCooldowns.layout = 'compact'
     end
+    if type(db.settings.raidCooldowns.disabled) ~= 'table' then
+        db.settings.raidCooldowns.disabled = {}
+    end
     db.settings.raidCooldowns.scale = clampScale(db.settings.raidCooldowns.scale)
     return db.settings.raidCooldowns
+end
+
+local function refreshFilterPopup()
+    if not filterPopup then return end
+    local cfg = getSettings()
+    local isCols = cfg and cfg.layout == 'columns'
+    if filterPopup.compactBtn and filterPopup.compactBtn.bg and filterPopup.compactBtn.label then
+        if isCols then
+            filterPopup.compactBtn.bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+            filterPopup.compactBtn.label:SetTextColor(0.72, 0.78, 0.88)
+        else
+            filterPopup.compactBtn.bg:SetColorTexture(0.20, 0.31, 0.56, 0.95)
+            filterPopup.compactBtn.label:SetTextColor(0.95, 0.97, 1.0)
+        end
+    end
+    if filterPopup.colsBtn and filterPopup.colsBtn.bg and filterPopup.colsBtn.label then
+        if isCols then
+            filterPopup.colsBtn.bg:SetColorTexture(0.20, 0.31, 0.56, 0.95)
+            filterPopup.colsBtn.label:SetTextColor(0.95, 0.97, 1.0)
+        else
+            filterPopup.colsBtn.bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+            filterPopup.colsBtn.label:SetTextColor(0.72, 0.78, 0.88)
+        end
+    end
+    for i = 1, #filterRows do
+        local row = filterRows[i]
+        local on = RC:IsSpellTracked(row.spellKey)
+        if row.checkFill then row.checkFill:SetShown(on) end
+        if row.icon then row.icon:SetAlpha(on and 1 or 0.45) end
+        if row.nameLbl then row.nameLbl:SetAlpha(on and 1 or 0.60) end
+    end
+end
+
+local function createFilterPopup()
+    if filterPopup then return filterPopup end
+    if type(CreateFrame) ~= 'function' then return nil end
+    local UIStyle = OldKraken.UIStyle
+    local c = (UIStyle and UIStyle.Colors) or {}
+    local popW = 216
+    local p = CreateFrame('Frame', nil, UIParent, 'BackdropTemplate')
+    p:SetSize(popW, 300)
+    p:SetFrameStrata('DIALOG')
+    p:SetMovable(true)
+    p:EnableMouse(true)
+    if p.SetClampedToScreen then p:SetClampedToScreen(true) end
+    p:RegisterForDrag('LeftButton')
+    p:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    p:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+    if p.SetBackdrop then
+        p:SetBackdrop({
+            bgFile = 'Interface\\Buttons\\WHITE8X8',
+            edgeFile = 'Interface\\Buttons\\WHITE8X8',
+            edgeSize = 1,
+        })
+        p:SetBackdropColor(0.035, 0.048, 0.072, 0.86)
+        local edge = c.panelEdge or { 0.16, 0.21, 0.29, 1 }
+        p:SetBackdropBorderColor(edge[1], edge[2], edge[3], 0.80)
+    end
+
+    local hdr = p:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    hdr:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, -8)
+    if UIStyle and UIStyle.Font then UIStyle.Font(hdr, 11, true) end
+    local gold = c.brandGold or { 0.88, 0.69, 0.32 }
+    hdr:SetTextColor(gold[1], gold[2], gold[3])
+    hdr:SetText(T('Фільтр КД'))
+
+    local closeBtn = CreateFrame('Button', nil, p)
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -5, -4)
+    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    closeTxt:SetAllPoints(closeBtn)
+    if UIStyle and UIStyle.Font then UIStyle.Font(closeTxt, 14, true) end
+    closeTxt:SetText('×')
+    closeTxt:SetTextColor(0.76, 0.82, 0.90)
+    closeBtn:SetScript('OnClick', function() RC:HideFilter() end)
+    closeBtn:SetScript('OnEnter', function() closeTxt:SetTextColor(1, 1, 1) end)
+    closeBtn:SetScript('OnLeave', function() closeTxt:SetTextColor(0.76, 0.82, 0.90) end)
+
+    -- Clear layout mode selector inside popup (replaces cryptic 1C/3C header button)
+    local function makeModeBtn(label, xOff, targetLayout)
+        local btn = CreateFrame('Button', nil, p)
+        btn:SetSize(94, 20)
+        btn:SetPoint('TOPLEFT', p, 'TOPLEFT', xOff, -28)
+        local bg = btn:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(btn)
+        bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+        btn.bg = bg
+        local txt = btn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        txt:SetAllPoints(btn)
+        if UIStyle and UIStyle.Font then UIStyle.Font(txt, 10, true) end
+        txt:SetText(label)
+        btn.label = txt
+        btn:SetScript('OnClick', function()
+            local cfg = getSettings()
+            if cfg then cfg.layout = targetLayout end
+            refreshFilterPopup()
+            if widget and widget:IsShown() then RC:RefreshUI() end
+        end)
+        return btn
+    end
+    p.compactBtn = makeModeBtn(T('Іконки'), 10, 'compact')
+    p.colsBtn = makeModeBtn(T('3 колонки'), 112, 'columns')
+
+    local y = -56
+    filterRows = {}
+    for _, cat in ipairs(CATEGORIES) do
+        local catLbl = p:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        catLbl:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, y)
+        if UIStyle and UIStyle.Font then UIStyle.Font(catLbl, 10, true) end
+        catLbl:SetTextColor(0.68, 0.76, 0.88)
+        catLbl:SetText(T(cat.label))
+        y = y - 16
+        for _, def in ipairs(SPELL_DEFS) do
+            if def.cat == cat.key then
+                local row = CreateFrame('Button', nil, p)
+                row:SetSize(popW - 20, 19)
+                row:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, y)
+                local box = row:CreateTexture(nil, 'BORDER')
+                box:SetSize(12, 12)
+                box:SetPoint('LEFT', row, 'LEFT', 0, 0)
+                box:SetColorTexture(0.26, 0.33, 0.44, 0.95)
+                local boxIn = row:CreateTexture(nil, 'ARTWORK')
+                boxIn:SetSize(10, 10)
+                boxIn:SetPoint('CENTER', box, 'CENTER', 0, 0)
+                boxIn:SetColorTexture(0.05, 0.07, 0.11, 1)
+                local checkFill = row:CreateTexture(nil, 'OVERLAY')
+                checkFill:SetSize(6, 6)
+                checkFill:SetPoint('CENTER', box, 'CENTER', 0, 0)
+                checkFill:SetColorTexture(0.41, 0.86, 0.55, 1)
+                row.checkFill = checkFill
+
+                local sName, sIcon = fetchSpellInfo(def.id)
+                local icon = row:CreateTexture(nil, 'ARTWORK')
+                icon:SetSize(15, 15)
+                icon:SetPoint('LEFT', box, 'RIGHT', 6, 0)
+                icon:SetTexture(sIcon or FALLBACK_ICON)
+                row.icon = icon
+
+                local r, g, b = classColor(def.class)
+                local nameLbl = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                nameLbl:SetPoint('LEFT', icon, 'RIGHT', 6, 0)
+                nameLbl:SetPoint('RIGHT', row, 'RIGHT', 0, 0)
+                nameLbl:SetJustifyH('LEFT')
+                nameLbl:SetWordWrap(false)
+                if UIStyle and UIStyle.Font then UIStyle.Font(nameLbl, 10, false) end
+                nameLbl:SetTextColor(r, g, b)
+                nameLbl:SetText(sName or def.label or def.key)
+                row.nameLbl = nameLbl
+                row.spellKey = def.key
+
+                row:SetScript('OnClick', function()
+                    RC:SetSpellTracked(def.key, not RC:IsSpellTracked(def.key))
+                end)
+                filterRows[#filterRows + 1] = row
+                y = y - 20
+            end
+        end
+        y = y - 6
+    end
+
+    local function makeFooterBtn(label, xOff, enableAll)
+        local btn = CreateFrame('Button', nil, p)
+        btn:SetSize(94, 20)
+        btn:SetPoint('TOPLEFT', p, 'TOPLEFT', xOff, y - 2)
+        local bg = btn:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(btn)
+        bg:SetColorTexture(0.11, 0.16, 0.24, 0.95)
+        local txt = btn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        txt:SetAllPoints(btn)
+        if UIStyle and UIStyle.Font then UIStyle.Font(txt, 10, true) end
+        txt:SetTextColor(0.84, 0.89, 0.96)
+        txt:SetText(label)
+        btn:SetScript('OnClick', function() RC:SetAllSpellsTracked(enableAll) end)
+        return btn
+    end
+    makeFooterBtn(T('Усі'), 10, true)
+    makeFooterBtn(T('Жодного'), 112, false)
+
+    p:SetHeight(math.abs(y) + 32)
+    p:Hide()
+    filterPopup = p
+    refreshFilterPopup()
+    return p
+end
+
+function RC:ShowFilter()
+    local p = createFilterPopup()
+    if not p then return false end
+    p:ClearAllPoints()
+    if widget and widget:IsShown() then
+        local openLeft = false
+        if type(widget.GetRight) == 'function' and UIParent and type(UIParent.GetRight) == 'function' then
+            local wr, pr = widget:GetRight(), UIParent:GetRight()
+            if wr and pr and (pr - wr) < 224 then openLeft = true end
+        end
+        if openLeft then
+            p:SetPoint('TOPRIGHT', widget, 'TOPLEFT', -6, 0)
+        else
+            p:SetPoint('TOPLEFT', widget, 'TOPRIGHT', 6, 0)
+        end
+    else
+        p:SetPoint('CENTER', UIParent, 'CENTER', 0, 0)
+    end
+    refreshFilterPopup()
+    p:Show()
+    return true
+end
+
+function RC:HideFilter()
+    if filterPopup then filterPopup:Hide() end
+    return true
+end
+
+function RC:ToggleFilter()
+    if filterPopup and filterPopup:IsShown() then
+        return self:HideFilter()
+    end
+    return self:ShowFilter()
+end
+
+function RC:IsSpellTracked(spellKey)
+    if type(spellKey) ~= 'string' or spellKey == '' then return false end
+    local cfg = getSettings()
+    if not cfg or type(cfg.disabled) ~= 'table' then return true end
+    return cfg.disabled[spellKey] ~= true
+end
+
+function RC:SetSpellTracked(spellKey, enabled)
+    if not defByKey[spellKey] then return false end
+    local cfg = getSettings()
+    if not cfg then return false end
+    if enabled == false then
+        cfg.disabled[spellKey] = true
+    else
+        cfg.disabled[spellKey] = nil
+    end
+    refreshFilterPopup()
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
+end
+
+function RC:SetAllSpellsTracked(enabled)
+    local cfg = getSettings()
+    if not cfg then return false end
+    if enabled == false then
+        for _, def in ipairs(SPELL_DEFS) do
+            cfg.disabled[def.key] = true
+        end
+    else
+        cfg.disabled = {}
+    end
+    refreshFilterPopup()
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
 end
 
 local function updateHeaderButtons()
     if not widget then return end
     local cfg = getSettings()
-    local isCols = cfg and cfg.layout == 'columns'
     local isLocked = cfg and cfg.locked == true
-    if widget.layoutBtn and widget.layoutBtn.label then
-        widget.layoutBtn.label:SetText(isCols and '1C' or '3C')
-    end
     if widget.lockBtn and widget.lockBtn.label then
         widget.lockBtn.label:SetText(isLocked and T('Lock') or T('Free'))
         if isLocked then
@@ -194,6 +453,7 @@ local function updateHeaderButtons()
             widget.lockBtn.label:SetTextColor(0.70, 0.76, 0.84)
         end
     end
+    refreshFilterPopup()
 end
 
 local function buildSnapshot(now)
@@ -203,16 +463,18 @@ local function buildSnapshot(now)
     for k, entry in pairs(activeTimers) do
         if entry.expiresAt > now then
             activeKeys[k] = true
-            activeList[#activeList + 1] = {
-                key = k,
-                name = entry.name,
-                classFile = entry.classFile,
-                spellKey = entry.spellKey,
-                icon = entry.icon or FALLBACK_ICON,
-                spellName = entry.spellName or entry.spellKey,
-                rem = entry.expiresAt - now,
-                cd = entry.cd or 1,
-            }
+            if RC:IsSpellTracked(entry.spellKey) then
+                activeList[#activeList + 1] = {
+                    key = k,
+                    name = entry.name,
+                    classFile = entry.classFile,
+                    spellKey = entry.spellKey,
+                    icon = entry.icon or FALLBACK_ICON,
+                    spellName = entry.spellName or entry.spellKey,
+                    rem = entry.expiresAt - now,
+                    cd = entry.cd or 1,
+                }
+            end
         else
             activeTimers[k] = nil
         end
@@ -226,14 +488,16 @@ local function buildSnapshot(now)
     -- Aggregate per-spell ready/active counts for the top icon strip
     local bySpell = {}
     for _, def in ipairs(SPELL_DEFS) do
-        local sName, sIcon = fetchSpellInfo(def.id)
-        bySpell[def.key] = {
-            def = def,
-            spellName = sName or def.label or def.key,
-            icon = sIcon or FALLBACK_ICON,
-            ready = {},
-            onCd = {},
-        }
+        if RC:IsSpellTracked(def.key) then
+            local sName, sIcon = fetchSpellInfo(def.id)
+            bySpell[def.key] = {
+                def = def,
+                spellName = sName or def.label or def.key,
+                icon = sIcon or FALLBACK_ICON,
+                ready = {},
+                onCd = {},
+            }
+        end
     end
     for k, entry in pairs(rosterByKey) do
         local bucket = bySpell[entry.spellKey]
@@ -332,7 +596,7 @@ function RC:RefreshUI()
         end
         local readyAll = {}
         for k, entry in pairs(rosterByKey) do
-            if not seenKeys[k] then
+            if not seenKeys[k] and RC:IsSpellTracked(entry.spellKey) then
                 local def = defByKey[entry.spellKey]
                 local catKey = (def and def.cat) or 'util'
                 readyAll[#readyAll + 1] = {
@@ -400,7 +664,11 @@ function RC:RefreshUI()
             end
         end
 
-        if widget.emptyLbl then widget.emptyLbl:SetShown(maxShown == 0) end
+        if widget.emptyLbl then
+            widget.emptyLbl:ClearAllPoints()
+            widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -44)
+            widget.emptyLbl:SetShown(maxShown == 0)
+        end
         widget:SetHeight(42 + math.max(1, maxShown) * (BAR_H + 2) + 8)
         ensureUpdateScript()
         return
@@ -485,6 +753,8 @@ function RC:RefreshUI()
 
     local hasAnything = (#iconList > 0 or shownBars > 0)
     if widget.emptyLbl then
+        widget.emptyLbl:ClearAllPoints()
+        widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -30)
         widget.emptyLbl:SetShown(not hasAnything)
     end
 
@@ -501,7 +771,7 @@ local function createWidget()
     local c = (UIStyle and UIStyle.Colors) or {}
     local f = CreateFrame('Frame', nil, UIParent, 'BackdropTemplate')
     f:SetSize(PANEL_W, 60)
-    f:SetFrameStrata('MEDIUM')
+    f:SetFrameStrata('HIGH')
     f:SetMovable(true)
     f:EnableMouse(true)
     if f.SetClampedToScreen then f:SetClampedToScreen(true) end
@@ -553,36 +823,44 @@ local function createWidget()
     title:SetText(T('Кулдауни рейду'))
 
     local closeBtn = CreateFrame('Button', nil, f)
-    closeBtn:SetSize(16, 16)
-    closeBtn:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -6, -5)
-    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -5, -4)
+    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
     closeTxt:SetAllPoints(closeBtn)
+    if UIStyle and UIStyle.Font then UIStyle.Font(closeTxt, 14, true) end
     closeTxt:SetText('×')
-    closeTxt:SetTextColor(0.70, 0.76, 0.84)
+    closeTxt:SetTextColor(0.76, 0.82, 0.90)
     closeBtn:SetScript('OnClick', function() RC:Hide() end)
+    closeBtn:SetScript('OnEnter', function() closeTxt:SetTextColor(1, 1, 1) end)
+    closeBtn:SetScript('OnLeave', function() closeTxt:SetTextColor(0.76, 0.82, 0.90) end)
 
-    local layoutBtn = CreateFrame('Button', nil, f)
-    layoutBtn:SetSize(22, 16)
-    layoutBtn:SetPoint('RIGHT', closeBtn, 'LEFT', -4, 0)
-    local layoutTxt = layoutBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    layoutTxt:SetAllPoints(layoutBtn)
-    if UIStyle and UIStyle.Font then UIStyle.Font(layoutTxt, 10, true) end
-    layoutTxt:SetTextColor(0.76, 0.83, 0.94)
-    layoutBtn.label = layoutTxt
-    layoutBtn:SetScript('OnClick', function() RC:ToggleLayout() end)
-    layoutBtn:SetScript('OnEnter', function(self)
+    local filterBtn = CreateFrame('Button', nil, f)
+    filterBtn:SetSize(16, 16)
+    filterBtn:SetPoint('RIGHT', closeBtn, 'LEFT', -4, 0)
+    local filterIcon = filterBtn:CreateTexture(nil, 'ARTWORK')
+    filterIcon:SetSize(13, 13)
+    filterIcon:SetPoint('CENTER', filterBtn, 'CENTER', 0, 0)
+    local addonName = (OldKraken and OldKraken.name) or 'OldKraken'
+    filterIcon:SetTexture('Interface\\AddOns\\' .. addonName .. '\\Media\\IconGear.tga')
+    filterIcon:SetAlpha(0.80)
+    filterBtn:SetScript('OnClick', function() RC:ToggleFilter() end)
+    filterBtn:SetScript('OnEnter', function(self)
+        filterIcon:SetAlpha(1.0)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
-        GameTooltip:SetText(T('Змінити вигляд'))
-        GameTooltip:AddLine(T('Перемикає між компактними іконками (1 колонка) і 3 колонками за категоріями.'), 0.78, 0.84, 0.92, true)
+        GameTooltip:SetText(T('Фільтр КД'))
+        GameTooltip:AddLine(T('Вибирає, які саме кулдауни показувати на вашому екрані (ваші касти все одно транслюються рейду).'), 0.78, 0.84, 0.92, true)
         GameTooltip:Show()
     end)
-    layoutBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
-    f.layoutBtn = layoutBtn
+    filterBtn:SetScript('OnLeave', function()
+        filterIcon:SetAlpha(0.80)
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    f.filterBtn = filterBtn
 
     local lockBtn = CreateFrame('Button', nil, f)
     lockBtn:SetSize(30, 16)
-    lockBtn:SetPoint('RIGHT', layoutBtn, 'LEFT', -4, 0)
+    lockBtn:SetPoint('RIGHT', filterBtn, 'LEFT', -4, 0)
     local lockTxt = lockBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
     lockTxt:SetAllPoints(lockBtn)
     if UIStyle and UIStyle.Font then UIStyle.Font(lockTxt, 10, true) end
@@ -747,6 +1025,7 @@ local function createWidget()
     f:SetScript('OnHide', function()
         updateElapsed = 0
         f:SetScript('OnUpdate', nil)
+        if filterPopup then filterPopup:Hide() end
     end)
 
     f:Hide()
