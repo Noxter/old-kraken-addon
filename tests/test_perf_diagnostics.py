@@ -1305,8 +1305,8 @@ def test_workshop_recipes_first_open_perf_labels():
         OldKraken.perfStats = {}
         itemFrame.scripts.OnEvent(itemFrame, 'GET_ITEM_INFO_RECEIVED', 77771, true)
         assert(OldKraken.perfStats['wk.recipes.chg.itemData'] and OldKraken.perfStats['wk.recipes.chg.itemData'].calls == 1)
-        assert(#afterQueue == 1)
-        afterQueue[1]()
+        assert(#afterQueue == 2) -- changed('itemData') + debounced fireItemDataChanged()
+        for _, fn in ipairs(afterQueue) do fn() end
 
         -- Hidden recipes frame: changed() records reason but does NOT schedule timer or increment coalesced
         local rv = OldKraken.UIHub.pages.workshop.frame.recipesView
@@ -2089,7 +2089,7 @@ def test_workshop_recipes_masters_counts_diagnostics():
         local unknown = OldKraken.perfStats['wk.recipes.masters.counts.unknownItemData']
         assert(miss and miss.calls == 1 and miss.items == 2, 'expected 2 bucket cache misses (Carol missing bucket excluded), got ' .. tostring(miss and miss.items))
         assert(scanned and scanned.calls == 1 and scanned.items == 7, 'expected 7 raw scanned records (4 Alice + 3 Bob), got ' .. tostring(scanned and scanned.items))
-        assert(unknown and unknown.calls == 1 and unknown.items == 3, 'expected 3 unknownItemData calls (Bob 9211/9212/9213), got ' .. tostring(unknown and unknown.items))
+        assert(unknown and unknown.calls == 1 and unknown.items == 4, 'expected 4 unknownItemData calls (Alice 9203 + Bob 9211/9212/9213 after single-pass per-master cache), got ' .. tostring(unknown and unknown.items))
         while #timers > 0 do local batch = timers; timers = {}; for _, fn in ipairs(batch) do fn() end end
 
         -- Warm-cache re-render (toggle onlineOnly to miss mastersCache while masterRecipeCountCache stays warm)
