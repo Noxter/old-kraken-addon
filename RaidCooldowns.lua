@@ -1350,10 +1350,13 @@ local function broadcastLocalKnownTalents(force)
     if not force and payload == lastKnownPayloadSent and (now - lastKnownBroadcastAt) < 10 then
         return false
     end
-    lastKnownPayloadSent = payload
-    lastKnownBroadcastAt = now
     local ok = comm:SendProtocol('RCDK', payload)
-    return ok == true
+    if ok == true then
+        lastKnownPayloadSent = payload
+        lastKnownBroadcastAt = now
+        return true
+    end
+    return false
 end
 
 function RC:ReceiveKnownSync(sender, _, payload)
@@ -1426,7 +1429,7 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
     if unit == 'player' then
         cd = readLocalCooldownDuration(spellId, def.cd)
     end
-    activeTimers[key] = {
+    local timerEntry = {
         name = name,
         classFile = classFile or def.class,
         spellKey = def.key,
@@ -1435,17 +1438,16 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
         cd = cd,
         expiresAt = now + cd,
     }
+    activeTimers[key] = timerEntry
     if unit == 'player' then
         if C_Timer and type(C_Timer.After) == 'function' and not self._sampleShown then
             local castNow = now
             C_Timer.After(0.05, function()
                 if RC._sampleShown then return end
+                if activeTimers[key] ~= timerEntry then return end
                 local realCd = readLocalCooldownDuration(spellId, cd)
-                local cur = activeTimers[key]
-                if cur then
-                    cur.cd = realCd
-                    cur.expiresAt = castNow + realCd
-                end
+                timerEntry.cd = realCd
+                timerEntry.expiresAt = castNow + realCd
                 if widget and widget:IsShown() then RC:RefreshUI() end
                 broadcastLocalCast(def, realCd)
             end)

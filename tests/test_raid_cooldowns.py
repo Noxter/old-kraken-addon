@@ -437,8 +437,10 @@ def test_rcd_sync():
         (function()
             local rc = OldKraken.RaidCooldowns
             local sent = {}
+            local allowSend = true
             OldKraken.Communication = {
                 SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
                     sent[#sent + 1] = { kind = kind, payload = payload }
                     return true
                 end,
@@ -500,8 +502,10 @@ def test_filter_popup_and_toggle():
         (function()
             local rc = OldKraken.RaidCooldowns
             local sent = {}
+            local allowSend = true
             OldKraken.Communication = {
                 SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
                     sent[#sent + 1] = { kind = kind, payload = payload }
                     return true
                 end,
@@ -562,8 +566,10 @@ def test_real_cooldown_duration():
         (function()
             local rc = OldKraken.RaidCooldowns
             local sent = {}
+            local allowSend = true
             OldKraken.Communication = {
                 SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
                     sent[#sent + 1] = { kind = kind, payload = payload }
                     return true
                 end,
@@ -604,6 +610,23 @@ def test_real_cooldown_duration():
             assert(rc:RecordCast('player', 12975) == true, 'secret duration cast recorded')
             t = rc:GetActiveTimers()['Leader:last_stand']
             assert(t and t.cd == 480 and t.expiresAt == 780, 'secret duration falls back to def.cd')
+
+            -- Stale deferred callback must NOT overwrite a newer timer entry for the same key
+            issecretvalue = nil
+            local staleTimers = {}
+            C_Timer = { After = function(_, fn) staleTimers[#staleTimers + 1] = fn end }
+            cdInfo = { duration = 180 }
+            _now = 400
+            assert(rc:RecordCast('player', 12975) == true, 'first cast schedules deferred read')
+            local firstCb = staleTimers[1]
+            local sentBefore = #sent
+            _now = 405
+            cdInfo = { duration = 300 }
+            assert(rc:RecordCast('player', 12975) == true, 'replacement cast creates new timer entry')
+            firstCb() -- stale callback from first cast must be ignored
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 300 and t.expiresAt == 705, 'stale callback must not overwrite newer timer')
+            assert(#sent == sentBefore, 'stale callback must not broadcast')
             return true
         end)()
     """)
@@ -616,8 +639,10 @@ def test_rcdk_exact_talents():
         (function()
             local rc = OldKraken.RaidCooldowns
             local sent = {}
+            local allowSend = true
             OldKraken.Communication = {
                 SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
                     sent[#sent + 1] = { kind = kind, payload = payload }
                     return true
                 end,
@@ -656,8 +681,18 @@ def test_rcdk_exact_talents():
             end
 
             OldKraken.events.INITIALIZED()
-            assert(#sent == 1 and sent[1].kind == 'RCDK' and sent[1].payload == 'last_stand', 'broadcasts exact known talent CDs')
-            -- Same payload within 10s is throttled
+            -- Reset throttle state and test failed initial send -> immediate retry succeeds
+            rc:Reset()
+            sent = {}
+            allowSend = false
+            _now = 100
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 0, 'failed send must not consume throttle window')
+            allowSend = true
+            _now = 102
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 1 and sent[1].kind == 'RCDK' and sent[1].payload == 'last_stand', 'retries and broadcasts exact known talent CDs after failed send')
+            -- Same payload within 10s AFTER a successful send is throttled
             _now = 105
             OldKraken.events.ROSTER_ADDON_CHANGED()
             assert(#sent == 1, 'identical RCDK throttled within 10s')
