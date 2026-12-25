@@ -633,55 +633,73 @@ function RC:RefreshUI()
         end
 
         local maxShown = 0
+        local visibleCols = 0
         for cIdx, cat in ipairs(CATEGORIES) do
-            local colX = 7 + (cIdx - 1) * (COL_W + COL_GAP)
             local hdr = colHeaders[cIdx]
             local lst = catLists[cat.key]
-            if hdr then
-                hdr:ClearAllPoints()
-                hdr:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -26)
-                hdr:SetText(string.format('%s (%d)', T(cat.label), #lst))
-                hdr:Show()
-            end
             local rowsForCol = colRows[cIdx]
-            local shownInCol = math.min(#lst, MAX_COL_ROWS)
-            if shownInCol > maxShown then maxShown = shownInCol end
-            for rIdx = 1, MAX_COL_ROWS do
-                local row = rowsForCol and rowsForCol[rIdx]
-                local item = lst[rIdx]
-                if row then
-                    if item then
-                        row:ClearAllPoints()
-                        row:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -42 - (rIdx - 1) * (BAR_H + 2))
-                        row.icon:SetTexture(item.icon or FALLBACK_ICON)
-                        local r, g, b = classColor(item.classFile)
-                        row.nameLbl:SetText(item.name)
-                        row.nameLbl:SetTextColor(r, g, b)
-                        row.timeLbl:SetText(formatRemaining(item.rem))
-                        if item.active then
-                            local frac = math.max(0, math.min(1, item.rem / item.cd))
-                            row.bar:SetWidth(math.max(1, math.floor(COL_W * frac)))
-                            row.bar:SetColorTexture(r, g, b, 0.42)
-                            row.bar:Show()
-                            row.timeLbl:SetTextColor(1, 0.85, 0.45)
+            if #lst > 0 then
+                visibleCols = visibleCols + 1
+                local colX = 7 + (visibleCols - 1) * (COL_W + COL_GAP)
+                if hdr then
+                    hdr:ClearAllPoints()
+                    hdr:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -26)
+                    hdr:SetText(string.format('%s (%d)', T(cat.label), #lst))
+                    hdr:Show()
+                end
+                local shownInCol = math.min(#lst, MAX_COL_ROWS)
+                if shownInCol > maxShown then maxShown = shownInCol end
+                for rIdx = 1, MAX_COL_ROWS do
+                    local row = rowsForCol and rowsForCol[rIdx]
+                    local item = lst[rIdx]
+                    if row then
+                        if item then
+                            row:ClearAllPoints()
+                            row:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -42 - (rIdx - 1) * (BAR_H + 2))
+                            row.icon:SetTexture(item.icon or FALLBACK_ICON)
+                            local r, g, b = classColor(item.classFile)
+                            row.nameLbl:SetText(item.name)
+                            row.nameLbl:SetTextColor(r, g, b)
+                            row.timeLbl:SetText(formatRemaining(item.rem))
+                            if item.active then
+                                local frac = math.max(0, math.min(1, item.rem / item.cd))
+                                row.bar:SetWidth(math.max(1, math.floor(COL_W * frac)))
+                                row.bar:SetColorTexture(r, g, b, 0.42)
+                                row.bar:Show()
+                                row.timeLbl:SetTextColor(1, 0.85, 0.45)
+                            else
+                                row.bar:Hide()
+                                row.timeLbl:SetTextColor(0.41, 0.86, 0.55)
+                            end
+                            row:Show()
                         else
-                            row.bar:Hide()
-                            row.timeLbl:SetTextColor(0.41, 0.86, 0.55)
+                            row:Hide()
                         end
-                        row:Show()
-                    else
-                        row:Hide()
                     end
+                end
+            else
+                if hdr then hdr:Hide() end
+                for rIdx = 1, MAX_COL_ROWS do
+                    local row = rowsForCol and rowsForCol[rIdx]
+                    if row then row:Hide() end
                 end
             end
         end
 
-        if widget.emptyLbl then
-            widget.emptyLbl:ClearAllPoints()
-            widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -44)
-            widget.emptyLbl:SetShown(maxShown == 0)
+        if visibleCols > 0 then
+            local dynW = 14 + visibleCols * COL_W + (visibleCols - 1) * COL_GAP
+            widget:SetWidth(math.max(PANEL_W, dynW))
+            if widget.emptyLbl then widget.emptyLbl:SetShown(false) end
+            widget:SetHeight(42 + math.max(1, maxShown) * (BAR_H + 2) + 8)
+        else
+            widget:SetWidth(PANEL_W)
+            if widget.emptyLbl then
+                widget.emptyLbl:ClearAllPoints()
+                widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -30)
+                widget.emptyLbl:SetShown(true)
+            end
+            widget:SetHeight(56)
         end
-        widget:SetHeight(42 + math.max(1, maxShown) * (BAR_H + 2) + 8)
         ensureUpdateScript()
         return
     end
