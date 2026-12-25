@@ -33,14 +33,14 @@ local SPELL_DEFS = {
     { key = 'innervate',         id = 29166, class = 'DRUID',   cd = 360,  label = 'Innervate',              cat = 'heal'  },
     { key = 'tranquility',       id = 740,   class = 'DRUID',   cd = 300,  label = 'Tranquility',            cat = 'heal'  },
     { key = 'shield_wall',       id = 871,   class = 'WARRIOR', cd = 1800, label = 'Shield Wall',            cat = 'saves' },
-    { key = 'last_stand',        id = 12975, class = 'WARRIOR', cd = 480,  label = 'Last Stand',             cat = 'saves' },
+    { key = 'last_stand',        id = 12975, class = 'WARRIOR', cd = 480,  label = 'Last Stand',             cat = 'saves', talentTree = 3, talentMin = 11 },
     { key = 'challenging_shout', id = 1161,  class = 'WARRIOR', cd = 600,  label = 'Challenging Shout',      cat = 'saves' },
     { key = 'lay_on_hands',      id = 633,   class = 'PALADIN', cd = 3600, label = 'Lay on Hands',           cat = 'heal'  },
     { key = 'divine_shield',     id = 642,   class = 'PALADIN', cd = 300,  label = 'Divine Shield',          cat = 'saves' },
     { key = 'bop',               id = 1022,  class = 'PALADIN', cd = 300,  label = 'Blessing of Protection', cat = 'saves' },
     { key = 'divine_interv',     id = 19752, class = 'PALADIN', cd = 3600, label = 'Divine Intervention',    cat = 'util'  },
-    { key = 'mana_tide',         id = 16190, class = 'SHAMAN',  cd = 300,  label = 'Mana Tide Totem',        cat = 'heal'  },
-    { key = 'power_infusion',    id = 10060, class = 'PRIEST',  cd = 180,  label = 'Power Infusion',         cat = 'heal'  },
+    { key = 'mana_tide',         id = 16190, class = 'SHAMAN',  cd = 300,  label = 'Mana Tide Totem',        cat = 'heal',  talentTree = 3, talentMin = 16 },
+    { key = 'power_infusion',    id = 10060, class = 'PRIEST',  cd = 180,  label = 'Power Infusion',         cat = 'heal',  talentTree = 1, talentMin = 31 },
     { key = 'soulstone',         id = 20707, class = 'WARLOCK', cd = 1800, label = 'Soulstone',              cat = 'util'  },
 }
 
@@ -55,8 +55,20 @@ for _, def in ipairs(SPELL_DEFS) do
     defByKey[def.key] = def
 end
 
+local function isSecret(value)
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return true end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return true end
+    end
+    return false
+end
+
 local function fetchSpellInfo(spellId)
-    if type(spellId) ~= 'number' then return nil, nil end
+    if isSecret(spellId) or type(spellId) ~= 'number' then return nil, nil end
     local cached = spellMetaCache[spellId]
     if cached ~= nil then
         if cached == false then return nil, nil end
@@ -65,9 +77,11 @@ local function fetchSpellInfo(spellId)
     local name, icon
     if C_Spell and type(C_Spell.GetSpellInfo) == 'function' then
         local ok, info = pcall(C_Spell.GetSpellInfo, spellId)
-        if ok and type(info) == 'table' then
-            name = info.name
-            icon = info.iconID or info.originalIconID
+        if ok and not isSecret(info) and type(info) == 'table' then
+            local infoName = info.name
+            local infoIcon = info.iconID or info.originalIconID
+            if not isSecret(infoName) then name = infoName end
+            if not isSecret(infoIcon) then icon = infoIcon end
         end
     end
     if type(name) == 'string' and name ~= '' then
@@ -91,7 +105,7 @@ local function ensureNameIndex()
 end
 
 local function matchSpellDef(spellId)
-    if type(spellId) ~= 'number' then return nil end
+    if isSecret(spellId) or type(spellId) ~= 'number' then return nil end
     local direct = defById[spellId]
     if direct then return direct end
     ensureNameIndex()
@@ -125,12 +139,15 @@ end
 -- State
 local activeTimers = {} -- ["playerName:spellKey"] = { name, classFile, spellKey, expiresAt, cd, icon, spellName }
 local rosterByKey = {}  -- ["playerName:spellKey"] = { name, classFile, spellKey, cd, icon, spellName }
+local confirmedTalentKeys = {} -- ["playerName:spellKey"] = true once cast is observed in session
+local lastSentBySpell = {} -- [spellKey] = GetTime() for 1s broadcast dedup
 local widget = nil
 local iconCells = {}
 local barRows = {}
 local colHeaders = {}
 local colRows = {}
 local eventFrame = nil
+local selfCastFrame = nil
 local updateElapsed = 0
 
 local function clampScale(val)
@@ -737,10 +754,58 @@ local function createWidget()
     return f
 end
 
-local function addUnitSpells(name, classFile)
+local function isLocalSpellKnown(spellId)
+    if type(spellId) ~= 'number' then return nil end
+    local fn = (type(IsPlayerSpell) == 'function' and IsPlayerSpell)
+        or (type(C_SpellBook) == 'table' and type(C_SpellBook.IsSpellKnown) == 'function' and C_SpellBook.IsSpellKnown)
+    if not fn then return nil end
+    local ok, known = pcall(fn, spellId)
+    if not ok then return nil end
+    return known == true
+end
+
+local function parseTreePoints(points, treeIndex)
+    if type(points) ~= 'string' then return nil end
+    local t1, t2, t3 = points:match('^(%d+)/(%d+)/(%d+)$')
+    if not t1 then return nil end
+    if treeIndex == 1 then return tonumber(t1) end
+    if treeIndex == 2 then return tonumber(t2) end
+    if treeIndex == 3 then return tonumber(t3) end
+    return nil
+end
+
+local function hasTalentCooldown(def, name, unit)
+    if not def.talentTree then return true end
+    local key = name .. ':' .. def.key
+    if confirmedTalentKeys[key] then return true end
+    local isSelf = (unit == 'player')
+    if not isSelf and type(UnitName) == 'function' then
+        local pName = UnitName('player')
+        if type(pName) == 'string' and pName ~= '' and name == pName then
+            isSelf = true
+        end
+    end
+    if isSelf then
+        local known = isLocalSpellKnown(def.id)
+        if known ~= nil then return known end
+    end
+    local comm = OldKraken.Communication
+    if comm and type(comm.GetRosterSpec) == 'function' then
+        local spec = comm:GetRosterSpec(name)
+        if type(spec) == 'table' and spec.points then
+            local pts = parseTreePoints(spec.points, def.talentTree)
+            if pts ~= nil then
+                return pts >= (def.talentMin or 1)
+            end
+        end
+    end
+    return false
+end
+
+local function addUnitSpells(name, classFile, unit, ignoreTalentFilter)
     if type(name) ~= 'string' or name == '' or type(classFile) ~= 'string' then return end
     for _, def in ipairs(SPELL_DEFS) do
-        if def.class == classFile then
+        if def.class == classFile and (ignoreTalentFilter or hasTalentCooldown(def, name, unit)) then
             local sName, sIcon = fetchSpellInfo(def.id)
             local key = name .. ':' .. def.key
             rosterByKey[key] = {
@@ -761,26 +826,26 @@ local function refreshRosterCache()
         local count = GetNumGroupMembers() or 0
         for i = 1, count do
             local rName, _, _, _, _, classFile = GetRaidRosterInfo(i)
-            addUnitSpells(rName, classFile)
+            addUnitSpells(rName, classFile, 'raid' .. i)
         end
     elseif type(UnitName) == 'function' and type(UnitClass) == 'function' then
         local pName = UnitName('player')
         local _, pClass = UnitClass('player')
-        addUnitSpells(pName, pClass)
+        addUnitSpells(pName, pClass, 'player')
         if type(IsInGroup) == 'function' and IsInGroup() and type(GetNumGroupMembers) == 'function' then
             local count = math.max(0, (GetNumGroupMembers() or 1) - 1)
             for i = 1, math.min(count, 4) do
                 local u = 'party' .. i
                 local n = UnitName(u)
                 local _, c = UnitClass(u)
-                addUnitSpells(n, c)
+                addUnitSpells(n, c, u)
             end
         end
     end
 end
 
 local function isTrackedCastUnit(unit)
-    if type(unit) ~= 'string' then return false end
+    if isSecret(unit) or type(unit) ~= 'string' then return false end
     if unit == 'player' then return true end
     local rIdx = unit:match('^raid(%d+)$')
     if rIdx then
@@ -810,7 +875,110 @@ local function registerGroupCastEvents()
     end
 end
 
+local function broadcastLocalCast(def, cd)
+    if RC._sampleShown or not def then return false end
+    local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+    local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+    if not (inRaid or inGroup) then return false end
+    local comm = OldKraken.Communication
+    if not comm or type(comm.SendProtocol) ~= 'function' then return false end
+    local now = nowClock()
+    local prev = lastSentBySpell[def.key]
+    if prev and (now - prev) < 1 then return false end
+    lastSentBySpell[def.key] = now
+    local ok = comm:SendProtocol('RCD', def.key .. '^' .. tostring(cd or def.cd))
+    return ok == true
+end
+
+local function resolveSenderIdentity(sender)
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' then return nil, nil end
+    local shortSender = sender:match('^([^%-]+)') or sender
+    local pName = type(UnitName) == 'function' and UnitName('player') or nil
+    if not isSecret(pName) and type(pName) == 'string' and pName ~= '' then
+        if sender == pName or shortSender == pName then
+            local _, cf = type(UnitClass) == 'function' and UnitClass('player')
+            return pName, (not isSecret(cf) and cf) or nil
+        end
+    end
+    if type(IsInRaid) == 'function' and IsInRaid() and type(GetNumGroupMembers) == 'function' and type(GetRaidRosterInfo) == 'function' then
+        local count = GetNumGroupMembers() or 0
+        for i = 1, count do
+            local rName, _, _, _, _, cf = GetRaidRosterInfo(i)
+            if not isSecret(rName) and type(rName) == 'string' and rName ~= '' then
+                local rShort = rName:match('^([^%-]+)') or rName
+                if sender == rName or shortSender == rShort then
+                    return rName, (not isSecret(cf) and cf) or nil
+                end
+            end
+        end
+    elseif type(IsInGroup) == 'function' and IsInGroup() and type(GetNumGroupMembers) == 'function' and type(UnitName) == 'function' then
+        local count = math.max(0, (GetNumGroupMembers() or 1) - 1)
+        for i = 1, math.min(count, 4) do
+            local u = 'party' .. i
+            local uName = UnitName(u)
+            if not isSecret(uName) and type(uName) == 'string' and uName ~= '' then
+                local uShort = uName:match('^([^%-]+)') or uName
+                if sender == uName or shortSender == uShort then
+                    local _, cf = type(UnitClass) == 'function' and UnitClass(u)
+                    return uName, (not isSecret(cf) and cf) or nil
+                end
+            end
+        end
+    end
+    return shortSender, nil
+end
+
+function RC:ApplyRemoteCast(sender, spellKey, cdSeconds)
+    if self._sampleShown then return false end
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' then return false end
+    if isSecret(spellKey) or type(spellKey) ~= 'string' then return false end
+    local def = defByKey[spellKey]
+    if not def then return false end
+    local cd = tonumber(cdSeconds)
+    if not cd or cd < 10 or cd > 7200 then cd = def.cd end
+    local name, classFile = resolveSenderIdentity(sender)
+    if not name or name == '' then return false end
+    local sName, sIcon = fetchSpellInfo(def.id)
+    local now = nowClock()
+    local key = name .. ':' .. def.key
+    if def.talentTree then
+        confirmedTalentKeys[key] = true
+        if not rosterByKey[key] then
+            rosterByKey[key] = {
+                name = name,
+                classFile = classFile or def.class,
+                spellKey = def.key,
+                cd = cd,
+                icon = sIcon or FALLBACK_ICON,
+                spellName = sName or def.label or def.key,
+            }
+        end
+    end
+    activeTimers[key] = {
+        name = name,
+        classFile = classFile or def.class,
+        spellKey = def.key,
+        icon = sIcon or FALLBACK_ICON,
+        spellName = sName or def.label or def.key,
+        cd = cd,
+        expiresAt = now + cd,
+    }
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
+end
+
+function RC:ReceiveSync(sender, _, payload)
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' or #sender > 128 then return false end
+    if isSecret(payload) or type(payload) ~= 'string' or payload == '' or #payload > 64 then return false end
+    local spellKey, cdRaw = payload:match('^([a-z_]+)%^(%d+)$')
+    if not spellKey then return false end
+    return self:ApplyRemoteCast(sender, spellKey, cdRaw)
+end
+
 function RC:RecordCast(unit, spellId, overrideName, overrideClass)
+    if isSecret(spellId) then return false end
     local def = matchSpellDef(spellId)
     if not def then return false end
     local name = overrideName
@@ -822,10 +990,24 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
         local _, cf = UnitClass(unit)
         classFile = cf
     end
-    if type(name) ~= 'string' or name == '' then return false end
+    if isSecret(name) or type(name) ~= 'string' or name == '' then return false end
+    if isSecret(classFile) then classFile = nil end
     local sName, sIcon = fetchSpellInfo(def.id)
     local now = nowClock()
     local key = name .. ':' .. def.key
+    if not self._sampleShown and def.talentTree then
+        confirmedTalentKeys[key] = true
+        if not rosterByKey[key] then
+            rosterByKey[key] = {
+                name = name,
+                classFile = classFile or def.class,
+                spellKey = def.key,
+                cd = def.cd,
+                icon = sIcon or FALLBACK_ICON,
+                spellName = sName or def.label or def.key,
+            }
+        end
+    end
     activeTimers[key] = {
         name = name,
         classFile = classFile or def.class,
@@ -835,6 +1017,9 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
         cd = def.cd,
         expiresAt = now + def.cd,
     }
+    if unit == 'player' then
+        broadcastLocalCast(def, def.cd)
+    end
     if widget and widget:IsShown() then
         self:RefreshUI()
     end
@@ -942,6 +1127,7 @@ end
 
 function RC:Reset()
     activeTimers = {}
+    confirmedTalentKeys = {}
     local cfg = getSettings()
     if cfg then
         cfg.point, cfg.x, cfg.y, cfg.scale = 'TOPRIGHT', -260, -180, 1
@@ -979,7 +1165,7 @@ function RC:ShowSample(mode)
             { name = 'Corvus Nightwing', classFile = 'WARLOCK' },
         }
         for _, m in ipairs(raid20) do
-            addUnitSpells(m.name, m.classFile)
+            addUnitSpells(m.name, m.classFile, nil, true)
         end
         activeSamples = {
             { name = 'Tarkan Windfury',  classFile = 'WARRIOR', def = defByKey.shield_wall,    rem = 1120 },
@@ -990,8 +1176,8 @@ function RC:ShowSample(mode)
             { name = 'Sera Whitefeather',classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 155  }, -- shows 0 ready on icon!
         }
     else
-        addUnitSpells('TankOne', 'WARRIOR')
-        addUnitSpells('DruidOne', 'DRUID')
+        addUnitSpells('TankOne', 'WARRIOR', nil, true)
+        addUnitSpells('DruidOne', 'DRUID', nil, true)
         activeSamples = {
             { name = 'TankOne',  classFile = 'WARRIOR', def = defByKey.shield_wall, rem = 420 },
             { name = 'DruidOne', classFile = 'DRUID',   def = defByKey.rebirth,     rem = 95  },
@@ -1071,6 +1257,18 @@ function RC:Initialize()
         pcall(eventFrame.RegisterEvent, eventFrame, 'GROUP_ROSTER_UPDATE')
         pcall(eventFrame.RegisterEvent, eventFrame, 'PLAYER_ENTERING_WORLD')
     end
+    -- Lightweight self-cast listener broadcasts own CDs to the raid even when panel is hidden
+    selfCastFrame = CreateFrame('Frame')
+    selfCastFrame:SetScript('OnEvent', function(_, _, unit, _, spellId)
+        if unit ~= 'player' or RC._sampleShown then return end
+        local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+        local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+        if not (inRaid or inGroup) then return end
+        RC:RecordCast('player', spellId)
+    end)
+    if type(selfCastFrame.RegisterUnitEvent) == 'function' then
+        pcall(selfCastFrame.RegisterUnitEvent, selfCastFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player')
+    end
     refreshRosterCache()
     registerGroupCastEvents()
     local cfg = getSettings()
@@ -1079,6 +1277,18 @@ function RC:Initialize()
     end
 end
 
+if OldKraken.Communication and type(OldKraken.Communication.RegisterHandler) == 'function' then
+    OldKraken.Communication:RegisterHandler('RCD', function(sender, _, payload)
+        RC:ReceiveSync(sender, nil, payload)
+    end)
+end
+
 if type(OldKraken.On) == 'function' then
-    OldKraken:On('READY', function() RC:Initialize() end)
+    OldKraken:On('INITIALIZED', function() RC:Initialize() end)
+    OldKraken:On('ROSTER_ADDON_CHANGED', function()
+        if not RC._sampleShown and widget and widget:IsShown() then
+            refreshRosterCache()
+            RC:RefreshUI()
+        end
+    end)
 end
