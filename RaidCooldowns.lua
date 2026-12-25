@@ -147,9 +147,12 @@ end
 local activeTimers = {} -- ["playerName:spellKey"] = { name, classFile, spellKey, expiresAt, cd, icon, spellName }
 local rosterByKey = {}  -- ["playerName:spellKey"] = { name, classFile, spellKey, cd, icon, spellName }
 local confirmedTalentKeys = {} -- ["playerName:spellKey"] = true once cast is observed in session
+local exactKnownTalentsByName = {} -- [playerName] = { [spellKey] = true } exact ground truth from RCDK
 local lastKnownSpecPointsByName = {} -- [playerName] = "t1/t2/t3" for respec invalidation
 local lastSentBySpell = {} -- [spellKey] = GetTime() for 1s broadcast dedup
 local lastRemoteByKey = {} -- ["playerName:spellKey"] = GetTime() for 2s inbound semantic dedup
+local lastKnownPayloadSent = nil
+local lastKnownBroadcastAt = 0
 local widget = nil
 local filterPopup = nil
 local filterRows = {}
@@ -1073,6 +1076,21 @@ end
 
 local function hasTalentCooldown(def, name, unit)
     if not def.talentTree then return true end
+    local isSelf = (unit == 'player')
+    if not isSelf and type(UnitName) == 'function' then
+        local pName = UnitName('player')
+        if type(pName) == 'string' and pName ~= '' and name == pName then
+            isSelf = true
+        end
+    end
+    if isSelf then
+        local known = isLocalSpellKnown(def.id)
+        if known ~= nil then return known end
+    end
+    local exact = exactKnownTalentsByName[name]
+    if exact ~= nil then
+        return exact[def.key] == true
+    end
     local comm = OldKraken.Communication
     local specPoints = nil
     if comm and type(comm.GetRosterSpec) == 'function' then
@@ -1088,17 +1106,6 @@ local function hasTalentCooldown(def, name, unit)
     end
     local key = name .. ':' .. def.key
     if confirmedTalentKeys[key] then return true end
-    local isSelf = (unit == 'player')
-    if not isSelf and type(UnitName) == 'function' then
-        local pName = UnitName('player')
-        if type(pName) == 'string' and pName ~= '' and name == pName then
-            isSelf = true
-        end
-    end
-    if isSelf then
-        local known = isLocalSpellKnown(def.id)
-        if known ~= nil then return known end
-    end
     if specPoints then
         local pts = parseTreePoints(specPoints, def.talentTree)
         if pts ~= nil then
@@ -1293,6 +1300,67 @@ function RC:ApplyRemoteCast(sender, spellKey, cdSeconds)
     return true
 end
 
+local function buildLocalKnownPayload()
+    local foundAnyApi = false
+    local learned = {}
+    for _, def in ipairs(SPELL_DEFS) do
+        if def.talentTree then
+            local known = isLocalSpellKnown(def.id)
+            if known ~= nil then
+                foundAnyApi = true
+                if known == true then
+                    learned[#learned + 1] = def.key
+                end
+            end
+        end
+    end
+    if not foundAnyApi then return nil end
+    if #learned == 0 then return '-' end
+    return table.concat(learned, ',')
+end
+
+local function broadcastLocalKnownTalents(force)
+    if RC._sampleShown then return false end
+    local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+    local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+    if not (inRaid or inGroup) then return false end
+    local comm = OldKraken.Communication
+    if not comm or type(comm.SendProtocol) ~= 'function' then return false end
+    local payload = buildLocalKnownPayload()
+    if not payload then return false end
+    local now = nowClock()
+    if not force and payload == lastKnownPayloadSent and (now - lastKnownBroadcastAt) < 10 then
+        return false
+    end
+    lastKnownPayloadSent = payload
+    lastKnownBroadcastAt = now
+    local ok = comm:SendProtocol('RCDK', payload)
+    return ok == true
+end
+
+function RC:ReceiveKnownSync(sender, _, payload)
+    if self._sampleShown then return false end
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' or #sender > 128 then return false end
+    if isSecret(payload) or type(payload) ~= 'string' or payload == '' or #payload > 128 then return false end
+    local name = resolveSenderIdentity(sender)
+    if not name or name == '' then return false end
+    local map = {}
+    if payload ~= '-' then
+        for token in payload:gmatch('[^,]+') do
+            local def = defByKey[token]
+            if not def or not def.talentTree then return false end
+            map[token] = true
+        end
+    end
+    exactKnownTalentsByName[name] = map
+    clearConfirmedTalentsForPlayer(name)
+    if widget and widget:IsShown() then
+        refreshRosterCache()
+        self:RefreshUI()
+    end
+    return true
+end
+
 function RC:ReceiveSync(sender, _, payload)
     if isSecret(sender) or type(sender) ~= 'string' or sender == '' or #sender > 128 then return false end
     if isSecret(payload) or type(payload) ~= 'string' or payload == '' or #payload > 64 then return false end
@@ -1475,8 +1543,11 @@ end
 function RC:Reset()
     activeTimers = {}
     confirmedTalentKeys = {}
+    exactKnownTalentsByName = {}
     lastKnownSpecPointsByName = {}
     lastRemoteByKey = {}
+    lastKnownPayloadSent = nil
+    lastKnownBroadcastAt = 0
     local cfg = getSettings()
     if cfg then
         cfg.point, cfg.x, cfg.y, cfg.scale = 'TOPRIGHT', -260, -180, 1
@@ -1582,6 +1653,7 @@ function RC:Initialize()
             end
             refreshRosterCache()
             registerGroupCastEvents()
+            broadcastLocalKnownTalents(false)
             if cfg and cfg.enabled == true then
                 if inRaid then
                     if not (widget and widget:IsShown()) then
@@ -1621,6 +1693,7 @@ function RC:Initialize()
     end
     refreshRosterCache()
     registerGroupCastEvents()
+    broadcastLocalKnownTalents(true)
     local cfg = getSettings()
     if cfg and cfg.enabled == true and type(IsInRaid) == 'function' and IsInRaid() then
         self:Show()
@@ -1631,14 +1704,20 @@ if OldKraken.Communication and type(OldKraken.Communication.RegisterHandler) == 
     OldKraken.Communication:RegisterHandler('RCD', function(sender, _, payload)
         RC:ReceiveSync(sender, nil, payload)
     end)
+    OldKraken.Communication:RegisterHandler('RCDK', function(sender, _, payload)
+        RC:ReceiveKnownSync(sender, nil, payload)
+    end)
 end
 
 if type(OldKraken.On) == 'function' then
     OldKraken:On('INITIALIZED', function() RC:Initialize() end)
     OldKraken:On('ROSTER_ADDON_CHANGED', function()
-        if not RC._sampleShown and widget and widget:IsShown() then
-            refreshRosterCache()
-            RC:RefreshUI()
+        if not RC._sampleShown then
+            broadcastLocalKnownTalents(false)
+            if widget and widget:IsShown() then
+                refreshRosterCache()
+                RC:RefreshUI()
+            end
         end
     end)
 end

@@ -47,7 +47,7 @@ GF2^KIND^ID^PART^COUNT^HEX
 ## 4. Пріоритети черги та обробка
 
 1. **Пріоритет 0 (Дії):** критичні транзакції та рішення (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`, `RCD`).
-2. **Пріоритет 1 (Знімки):** стани та оголошення (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`).
+2. **Пріоритет 1 (Знімки):** стани та оголошення (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`, `RCDK`).
 3. **Пріоритет 2 (Фонові запити):** синхронізація, каталоги, пінг (`QUERY`, `WKQUERY`, `WRQUERY`, `WRIDX` тощо).
 
 **Тікер вибірки з черги (`Pump`):** кожні 0,7 секунди надсилає наступний доступний пакет із найвищим пріоритетом.

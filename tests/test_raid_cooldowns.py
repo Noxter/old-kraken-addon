@@ -610,6 +610,92 @@ def test_real_cooldown_duration():
     assert res is True
 
 
+def test_rcdk_exact_talents():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+                GetRosterSpec = function(_, name)
+                    if name == 'DiscNoPI' then return { name = 'Discipline', points = '31/20/0' } end
+                    if name == 'DiscWithPI' then return { name = 'Discipline', points = '31/20/0' } end
+                    return nil
+                end,
+            }
+            local knownSelf = { [12975] = true, [16190] = false, [10060] = false }
+            IsPlayerSpell = function(id) return knownSelf[id] == true end
+            local roster = {
+                { 'ProtSelf', 'WARRIOR' },
+                { 'DiscNoPI', 'PRIEST' },
+                { 'DiscWithPI', 'PRIEST' },
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = #roster
+            _now = 100
+            UnitName = function(u)
+                if u == 'player' then return 'ProtSelf' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                return i and roster[i] and roster[i][1] or nil
+            end
+            UnitClass = function(u)
+                if u == 'player' then return 'Warrior', 'WARRIOR' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                local cf = i and roster[i] and roster[i][2] or nil
+                return cf, cf
+            end
+            GetRaidRosterInfo = function(i)
+                local m = roster[i]
+                if not m then return nil end
+                return m[1], 0, 1, 60, m[2], m[2]
+            end
+
+            OldKraken.events.INITIALIZED()
+            assert(#sent == 1 and sent[1].kind == 'RCDK' and sent[1].payload == 'last_stand', 'broadcasts exact known talent CDs')
+            -- Same payload within 10s is throttled
+            _now = 105
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 1, 'identical RCDK throttled within 10s')
+
+            rc:Show()
+            rc:ToggleLayout() -- columns
+            local function collectShownNames()
+                local out = {}
+                for _, f in ipairs(_createdFrames) do
+                    if type(f.nameLbl) == 'table' and type(f.nameLbl.GetText) == 'function' and f.IsShown and f:IsShown() then
+                        local n = f.nameLbl:GetText()
+                        if n and n ~= '' then out[n] = (out[n] or 0) + 1 end
+                    end
+                end
+                return out
+            end
+
+            -- Before RCDK: heuristic shows PI for both DiscNoPI and DiscWithPI
+            local shown = collectShownNames()
+            assert(shown.DiscNoPI == 1 and shown.DiscWithPI == 1, 'fallback heuristic before RCDK')
+
+            -- Exact RCDK beats points heuristic
+            assert(rc:ReceiveKnownSync('DiscNoPI-Realm', nil, '-') == true, 'RCDK none accepted')
+            assert(rc:ReceiveKnownSync('DiscWithPI-Realm', nil, 'power_infusion') == true, 'RCDK PI accepted')
+            shown = collectShownNames()
+            assert(shown.DiscNoPI == nil, 'exact RCDK hides PI even with 31 Disc points')
+            assert(shown.DiscWithPI == 1, 'exact RCDK shows PI when actually learned')
+
+            -- Validation: reject unknown sender, baseline spell, malformed key
+            assert(rc:ReceiveKnownSync('Stranger-Realm', nil, 'power_infusion') == false, 'unknown sender rejected')
+            assert(rc:ReceiveKnownSync('DiscNoPI', nil, 'innervate') == false, 'non-talent key rejected')
+            assert(rc:ReceiveKnownSync('DiscNoPI', nil, 'bad_key') == false, 'unknown key rejected')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 if __name__ == "__main__":
     test_toc_and_rules()
     test_record_cast_base_and_alt_rank()
@@ -619,4 +705,5 @@ if __name__ == "__main__":
     test_rcd_sync()
     test_filter_popup_and_toggle()
     test_real_cooldown_duration()
+    test_rcdk_exact_talents()
     print("RaidCooldowns MVP checks passed")

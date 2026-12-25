@@ -31,7 +31,7 @@ local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,LFGCAN=0,CEVRSVP=0,CVCANCEL=0,CEVAC
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
     STAPP=0,STAPPILVL=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,RCD=0,
     ANNOUNCE=1,UPDATE=1,BUMP=1,LFGPUB=1,LFGSYNC=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
-    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1}
+    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1,RCDK=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
 local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
 local WHISPER_ONLY_KINDS = { STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
@@ -125,9 +125,9 @@ local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true,
     GRALT = true, GRALTQ = true,
     STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STAPPILVL = true, STRESP = true,
     STFA = true, STFARELAY = true, STFAILVL = true, STFAINV = true, STFAINVR = true,
-    GCFG = true, GCFGQ = true, RCD = true }
+    GCFG = true, GCFGQ = true, RCD = true, RCDK = true }
 
-local GROUP_BROADCAST_KINDS = { RCD = true }
+local GROUP_BROADCAST_KINDS = { RCD = true, RCDK = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
