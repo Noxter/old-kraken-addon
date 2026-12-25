@@ -1231,13 +1231,14 @@ local function resolveSenderIdentity(sender)
             end
         end
     end
-    return shortSender, nil
+    return nil, nil
 end
 
 function RC:ApplyRemoteCast(sender, spellKey, cdSeconds)
     if self._sampleShown then return false end
     if isSecret(sender) or type(sender) ~= 'string' or sender == '' then return false end
     if isSecret(spellKey) or type(spellKey) ~= 'string' then return false end
+    if isSecret(cdSeconds) then return false end
     local def = defByKey[spellKey]
     if not def then return false end
     local cd = tonumber(cdSeconds)
@@ -1290,8 +1291,8 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
     if isSecret(spellId) then return false end
     local def = matchSpellDef(spellId)
     if not def then return false end
-    local name = overrideName
-    local classFile = overrideClass
+    local name = (not isSecret(overrideName)) and overrideName or nil
+    local classFile = (not isSecret(overrideClass)) and overrideClass or nil
     if unit ~= nil and isSecret(unit) then
         if not name or name == '' then return false end
     else

@@ -40,7 +40,7 @@
 
 ### Пріоритети й черга
 
-- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`); **2** — решта.
+- Пріоритети (`PRIORITY`): **0** — дії (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`, `RCD`); **1** — знімки (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`); **2** — решта.
 - `Pump` (тікер **0,7 с**) бере найменший пріоритет, `break` на 0.
 - **Правило порядку: «знімок ніколи не має обганяти рішення, яке на нього посилається»** — `GROUP_SNAPSHOTS = {ANNOUNCE, UPDATE, SYNC, CANCEL, BUMP}` переставляються перед рішенням через `job.recordKey` (перші два запакованих поля). Не ламай це.
 - Черга обмежена: пріоритет 0 → до `MAX_QUEUE`, інакше до `BACKGROUND_LIMIT`. Переповнення → `stats.backpressure++`, `false, 'queue full'`.

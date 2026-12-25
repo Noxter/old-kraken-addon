@@ -485,6 +485,9 @@ def test_rcd_sync():
             assert(rc:ReceiveSync('ShamanThree', nil, 'unknown_spell^300') == false, 'unknown spellKey rejected')
             assert(rc:ReceiveSync('ShamanThree', nil, 'badpayload') == false, 'malformed payload rejected')
             assert(rc:ReceiveSync('', nil, 'mana_tide^300') == false, 'empty sender rejected')
+            -- Sender not present in current raid/party roster must be rejected strictly
+            assert(rc:ReceiveSync('Stranger-Realm', nil, 'mana_tide^300') == false, 'unknown sender outside roster rejected')
+            assert(rc:GetActiveTimers()['Stranger:mana_tide'] == nil, 'no timer created for unknown sender')
             return true
         end)()
     """)
