@@ -79,9 +79,16 @@ local function fetchSpellInfo(spellId)
         local ok, info = pcall(C_Spell.GetSpellInfo, spellId)
         if ok and not isSecret(info) and type(info) == 'table' then
             local infoName = info.name
-            local infoIcon = info.iconID or info.originalIconID
             if not isSecret(infoName) then name = infoName end
-            if not isSecret(infoIcon) then icon = infoIcon end
+            local iconPrimary = info.iconID
+            if not isSecret(iconPrimary) and iconPrimary ~= nil then
+                icon = iconPrimary
+            else
+                local iconFallback = info.originalIconID
+                if not isSecret(iconFallback) and iconFallback ~= nil then
+                    icon = iconFallback
+                end
+            end
         end
     end
     if type(name) == 'string' and name ~= '' then
@@ -140,7 +147,9 @@ end
 local activeTimers = {} -- ["playerName:spellKey"] = { name, classFile, spellKey, expiresAt, cd, icon, spellName }
 local rosterByKey = {}  -- ["playerName:spellKey"] = { name, classFile, spellKey, cd, icon, spellName }
 local confirmedTalentKeys = {} -- ["playerName:spellKey"] = true once cast is observed in session
+local lastKnownSpecPointsByName = {} -- [playerName] = "t1/t2/t3" for respec invalidation
 local lastSentBySpell = {} -- [spellKey] = GetTime() for 1s broadcast dedup
+local lastRemoteByKey = {} -- ["playerName:spellKey"] = GetTime() for 2s inbound semantic dedup
 local widget = nil
 local filterPopup = nil
 local filterRows = {}
@@ -1053,8 +1062,30 @@ local function parseTreePoints(points, treeIndex)
     return nil
 end
 
+local function clearConfirmedTalentsForPlayer(name)
+    if type(name) ~= 'string' or name == '' then return end
+    for _, def in ipairs(SPELL_DEFS) do
+        if def.talentTree then
+            confirmedTalentKeys[name .. ':' .. def.key] = nil
+        end
+    end
+end
+
 local function hasTalentCooldown(def, name, unit)
     if not def.talentTree then return true end
+    local comm = OldKraken.Communication
+    local specPoints = nil
+    if comm and type(comm.GetRosterSpec) == 'function' then
+        local spec = comm:GetRosterSpec(name)
+        if type(spec) == 'table' and type(spec.points) == 'string' then
+            specPoints = spec.points
+            local prevPoints = lastKnownSpecPointsByName[name]
+            if prevPoints ~= nil and prevPoints ~= specPoints then
+                clearConfirmedTalentsForPlayer(name)
+            end
+            lastKnownSpecPointsByName[name] = specPoints
+        end
+    end
     local key = name .. ':' .. def.key
     if confirmedTalentKeys[key] then return true end
     local isSelf = (unit == 'player')
@@ -1068,14 +1099,10 @@ local function hasTalentCooldown(def, name, unit)
         local known = isLocalSpellKnown(def.id)
         if known ~= nil then return known end
     end
-    local comm = OldKraken.Communication
-    if comm and type(comm.GetRosterSpec) == 'function' then
-        local spec = comm:GetRosterSpec(name)
-        if type(spec) == 'table' and spec.points then
-            local pts = parseTreePoints(spec.points, def.talentTree)
-            if pts ~= nil then
-                return pts >= (def.talentMin or 1)
-            end
+    if specPoints then
+        local pts = parseTreePoints(specPoints, def.talentTree)
+        if pts ~= nil then
+            return pts >= (def.talentMin or 1)
         end
     end
     return false
@@ -1214,12 +1241,15 @@ function RC:ApplyRemoteCast(sender, spellKey, cdSeconds)
     local def = defByKey[spellKey]
     if not def then return false end
     local cd = tonumber(cdSeconds)
-    if not cd or cd < 10 or cd > 7200 then cd = def.cd end
+    if not cd or math.floor(cd) ~= cd or cd < 10 or cd > 7200 then return false end
     local name, classFile = resolveSenderIdentity(sender)
     if not name or name == '' then return false end
-    local sName, sIcon = fetchSpellInfo(def.id)
     local now = nowClock()
     local key = name .. ':' .. def.key
+    local prevRemote = lastRemoteByKey[key]
+    if prevRemote and (now - prevRemote) < 2 then return false end
+    lastRemoteByKey[key] = now
+    local sName, sIcon = fetchSpellInfo(def.id)
     if def.talentTree then
         confirmedTalentKeys[key] = true
         if not rosterByKey[key] then
@@ -1262,12 +1292,16 @@ function RC:RecordCast(unit, spellId, overrideName, overrideClass)
     if not def then return false end
     local name = overrideName
     local classFile = overrideClass
-    if (not name or name == '') and unit and type(UnitName) == 'function' then
-        name = UnitName(unit)
-    end
-    if (not classFile or classFile == '') and unit and type(UnitClass) == 'function' then
-        local _, cf = UnitClass(unit)
-        classFile = cf
+    if unit ~= nil and isSecret(unit) then
+        if not name or name == '' then return false end
+    else
+        if (not name or name == '') and unit and type(UnitName) == 'function' then
+            name = UnitName(unit)
+        end
+        if (not classFile or classFile == '') and unit and type(UnitClass) == 'function' then
+            local _, cf = UnitClass(unit)
+            classFile = cf
+        end
     end
     if isSecret(name) or type(name) ~= 'string' or name == '' then return false end
     if isSecret(classFile) then classFile = nil end
@@ -1407,6 +1441,8 @@ end
 function RC:Reset()
     activeTimers = {}
     confirmedTalentKeys = {}
+    lastKnownSpecPointsByName = {}
+    lastRemoteByKey = {}
     local cfg = getSettings()
     if cfg then
         cfg.point, cfg.x, cfg.y, cfg.scale = 'TOPRIGHT', -260, -180, 1
@@ -1529,6 +1565,7 @@ function RC:Initialize()
             local cfg = getSettings()
             if RC._sampleShown or not (cfg and cfg.enabled == true) then return end
             if not isTrackedCastUnit(unit) then return end
+            if unit == 'player' and selfCastFrame then return end
             RC:RecordCast(unit, spellId)
         end
     end)

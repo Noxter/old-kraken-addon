@@ -195,7 +195,12 @@ def test_event_registration_and_preview_lifecycle():
             assert(evFrame._unitEvents.UNIT_SPELLCAST_SUCCEEDED == nil, 'RegisterUnitEvent must not be used')
 
             -- Verify multiple units tracked simultaneously + non-group units ignored
+            local selfFrame = _createdFrames[2]
+            assert(selfFrame ~= nil, 'selfCastFrame must be created')
+            -- eventFrame skips player when selfCastFrame is active (no double processing)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player', nil, 29166)
+            assert(rc:GetActiveTimers()['Leader:innervate'] == nil, 'eventFrame must skip player when selfCastFrame handles it')
+            selfFrame._scripts.OnEvent(selfFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player', nil, 29166)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid1', nil, 871)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid20', nil, 20484)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'party4', nil, 29166)
@@ -391,6 +396,15 @@ def test_talent_filtering():
             OldKraken.events.ROSTER_ADDON_CHANGED()
             shown = collectShownNames()
             assert(shown.ShadowPriest == 1, 'Respecced Disc priest appears after ROSTER_ADDON_CHANGED')
+
+            -- Confirmed talent key is invalidated when a player changes spec and loses the talent (without calling Reset)
+            specs.MysteryPriest = { name = 'Discipline', points = '31/20/0' }
+            OldKraken.events.ROSTER_ADDON_CHANGED() -- establishes baseline spec points
+            _now = 1000 -- expire the earlier PI timer so only confirmedTalentKeys/spec decides visibility
+            specs.MysteryPriest = { name = 'Shadow', points = '13/0/38' }
+            OldKraken.events.ROSTER_ADDON_CHANGED() -- respec invalidates confirmedTalentKeys for MysteryPriest
+            shown = collectShownNames()
+            assert(shown.MysteryPriest == nil, 'Respecced MysteryPriest must not keep stale PI confirmation')
             return true
         end)()
     """)
@@ -455,6 +469,17 @@ def test_rcd_sync():
             assert(rc:ReceiveSync('ShamanThree-Realm', nil, 'mana_tide^300') == true, 'valid remote RCD accepted')
             local st = rc:GetActiveTimers()['ShamanThree:mana_tide']
             assert(st and st.classFile == 'SHAMAN' and st.cd == 300 and st.expiresAt == 500, 'remote Mana Tide tracked')
+
+            -- Semantic inbound dedup: replayed RCD within 2s must not push expiresAt
+            _now = 201
+            assert(rc:ReceiveSync('ShamanThree-Realm', nil, 'mana_tide^300') == false, 'duplicate RCD within 2s rejected')
+            assert(rc:GetActiveTimers()['ShamanThree:mana_tide'].expiresAt == 500, 'expiresAt must remain unchanged')
+
+            -- Out-of-range cd must be strictly rejected (not replaced with default)
+            _now = 210
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^5') == false, 'cd < 10 rejected')
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^99999') == false, 'cd > 7200 rejected')
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^abc') == false, 'non-numeric cd rejected')
 
             -- Receiving invalid/malformed/unknown RCD rejected safely
             assert(rc:ReceiveSync('ShamanThree', nil, 'unknown_spell^300') == false, 'unknown spellKey rejected')
