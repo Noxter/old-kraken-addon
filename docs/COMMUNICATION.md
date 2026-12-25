@@ -6,7 +6,7 @@
 
 ## 1. Канал та префікс
 
-- **Канал за замовчуванням:** `GUILD` — через нього йдуть усі `GF2`-повідомлення, крім адресних запитів рецептів (`WRGET`/`WRPAGE`), точкових відповідей `GRALT` на `GRALTQ` та приватного обміну заявками, їх Item Level sidecar та запрошеннями статиків (`STAPP`/`STAPPILVL`/`STRESP`/`STFAINV`/`STFAINVR`); обмін відбувається всередині гільдії, зовнішні сервери не використовуються.
+- **Канал за замовчуванням:** `GUILD` — через нього йдуть усі `GF2`-повідомлення, крім адресних запитів рецептів (`WRGET`/`WRPAGE`), точкових відповідей `GRALT` на `GRALTQ`, приватного обміну заявками, їх Item Level sidecar та запрошеннями статиків (`STAPP`/`STAPPILVL`/`STRESP`/`STFAINV`/`STFAINVR`), а також групової трансляції рейдових кулдаунів (`RCD`, канал `RAID` або `PARTY` через `GROUP_BROADCAST_KINDS`, без фолбеку в `GUILD`); обмін відбувається всередині гільдії/групи, зовнішні сервери не використовуються.
 - **Адресні запити та відповіді:** `WRGET`/`WRPAGE` та адресовані відповіді `GRALT` надсилаються точковим `WHISPER`, коли ціль — інший гравець із сумісною версією (`0.5.8-alpha.2` або новішою); для `WRGET`/`WRPAGE` інакше використовується `GUILD`, тоді як адресований `GRALT` без доступного `WHISPER` не фолбечиться в `GUILD`. Вхідні `WHISPER` приймаються лише для `UNICAST_KINDS` (`WRGET`, `WRPAGE`, `GRALT`, `STAPP`, `STAPPILVL`, `STRESP`, `STFAINV`, `STFAINVR`) від відомих клієнтів гільдії; `STAPP`, `STAPPILVL`, `STRESP`, `STFAINV` і `STFAINVR` є `WHISPER`-only і не переходять у `GUILD`.
 - **Префікс повідомлень:** `OLDKRKN`.
 - Реєстрація префікса виконується під час `PLAYER_LOGIN` через `C_ChatInfo.RegisterAddonMessagePrefix`.
@@ -46,7 +46,7 @@ GF2^KIND^ID^PART^COUNT^HEX
 
 ## 4. Пріоритети черги та обробка
 
-1. **Пріоритет 0 (Дії):** критичні транзакції та рішення (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`).
+1. **Пріоритет 0 (Дії):** критичні транзакції та рішення (`JOIN`, `RESPONSE`, `CANCEL`, `LFGCAN`, `CEVRSVP`, `CEVACT`, `CVCANCEL`, `WOREQ`, `WOACT`, `WOPAY`, `WOPAYR`, `WORESULT`, `WORESR`, `STAPP`, `STAPPILVL`, `STRESP`, `STDEL`, `STFAINV`, `STFAINVR`, `RCD`).
 2. **Пріоритет 1 (Знімки):** стани та оголошення (`ANNOUNCE`, `UPDATE`, `BUMP`, `LFGPUB`, `LFGSYNC`, `WORDER`, `CVNEW`, `CVSTATE`, `CEVENT`, `CEVAST`, `CEVMETA`, `STNEW`, `STUPD`, `STSYNC`, `STFA`, `STFARELAY`, `STFAILVL`).
 3. **Пріоритет 2 (Фонові запити):** синхронізація, каталоги, пінг (`QUERY`, `WKQUERY`, `WRQUERY`, `WRIDX` тощо).
 
