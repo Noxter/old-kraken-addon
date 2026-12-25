@@ -1734,8 +1734,8 @@ end
 local function readableFont(text,size)
     local font = OldKraken.UIStyle and OldKraken.UIStyle.FontPath and OldKraken.UIStyle.FontPath() or (type(text.GetFont)=='function' and text:GetFont() or nil)
     if type(font)~='string' or font=='' then font=STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF' end
-    text:SetFont(font,size,'OUTLINE')
-    text:SetShadowColor(0,0,0,0.9); text:SetShadowOffset(1,-1)
+    text:SetFont(font,size,'')
+    text:SetShadowColor(0,0,0,0.5); text:SetShadowOffset(1,-1)
 end
 local function largeRoleIcon(role,size)
     return ((catalog.roleIcons[role] or ''):gsub(':16:16:',':'..size..':'..size..':',1))

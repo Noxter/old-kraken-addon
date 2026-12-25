@@ -2090,8 +2090,8 @@ local function switchTab(nextTab)
 end
 local function readableFont(text,size,spacing)
     local font = OldKraken.UIStyle and OldKraken.UIStyle.FontPath and OldKraken.UIStyle.FontPath() or text:GetFont()
-    if font then text:SetFont(font,size,'OUTLINE') end
-    text:SetShadowColor(0,0,0,1); text:SetShadowOffset(1,-1)
+    if font then text:SetFont(font,size,'') end
+    text:SetShadowColor(0,0,0,0.5); text:SetShadowOffset(1,-1)
     if spacing then text:SetSpacing(spacing) end
 end
 local function createWindow(parent)

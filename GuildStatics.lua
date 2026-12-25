@@ -2702,11 +2702,22 @@ local function cloneRotationPreset(p)
             groups[g] = cloneArray(p.groups[g])
         end
     end
+    local roleOverrides = nil
+    if type(p.roleOverrides) == 'table' then
+        roleOverrides = {}
+        for k, v in pairs(p.roleOverrides) do
+            if type(k) == 'string' and (v == 'T' or v == 'H' or v == 'D') then
+                roleOverrides[k] = v
+            end
+        end
+        if next(roleOverrides) == nil then roleOverrides = nil end
+    end
     return {
         id = p.id or ('rot-' .. tostring(math.random(100000, 999999))),
         name = sanitizeSingleLineUtf8(tostring(p.name or ''), ROTATION_NAME_MAX_BYTES),
         groups = groups,
         bench = cloneArray(p.bench),
+        roleOverrides = roleOverrides,
     }
 end
 
@@ -2949,11 +2960,93 @@ local PURE_DPS_CLASSES = {
     HUNTER = true,
     WARLOCK = true,
 }
-local ROLE_OVERRIDE_CYCLE = {
-    T = 'H',
-    H = 'D',
-    D = nil,
+local DEFAULT_ROLE_CYCLE = { 'T', 'H', 'D' }
+local CLASS_ALLOWED_ROLES = {
+    WARRIOR = { 'T', 'D' },
+    PALADIN = { 'T', 'H', 'D' },
+    DRUID   = { 'T', 'H', 'D' },
+    SHAMAN  = { 'T', 'H', 'D' },
+    PRIEST  = { 'H', 'D' },
+    MAGE    = { 'D' },
+    ROGUE   = { 'D' },
+    HUNTER  = { 'D' },
+    WARLOCK = { 'D' },
 }
+
+local function getAllowedRolesForClass(classFile)
+    if classFile and CLASS_ALLOWED_ROLES[classFile] then
+        return CLASS_ALLOWED_ROLES[classFile]
+    end
+    return DEFAULT_ROLE_CYCLE
+end
+
+local function isRoleAllowedForClass(classFile, role)
+    local allowed = getAllowedRolesForClass(classFile)
+    for i = 1, #allowed do
+        if allowed[i] == role then return true end
+    end
+    return false
+end
+
+local function resolveRotationPlayerClassFile(self, s, playerName)
+    if type(s) == 'table' and type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and m.name == playerName and m.classFile then
+                return m.classFile
+            end
+        end
+    end
+    return lookupExternalClassFile(self, playerName)
+end
+
+local function resolveRotationRosterMember(s, playerName)
+    if type(s) == 'table' and type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and m.name == playerName then
+                return m
+            end
+        end
+    end
+    return nil
+end
+
+function Statics:GetAllowedRolesForClass(classFile)
+    return getAllowedRolesForClass(classFile)
+end
+
+function Statics:GetAllowedRotationRoles(staticOrId, playerName)
+    local s = resolveRotationTarget(self, staticOrId)
+    local classFile = resolveRotationPlayerClassFile(self, s, playerName)
+    return getAllowedRolesForClass(classFile)
+end
+
+function Statics:SetRotationRoleOverride(staticOrId, presetIdx, playerName, role)
+    local s = resolveRotationTarget(self, staticOrId)
+    if type(s) ~= 'table' or type(s.rotations) ~= 'table' then return nil end
+    if type(playerName) ~= 'string' or playerName == '' then return nil end
+    local preset = s.rotations[tonumber(presetIdx) or 1]
+    if type(preset) ~= 'table' then return nil end
+    if role == nil then
+        if type(preset.roleOverrides) == 'table' then
+            preset.roleOverrides[playerName] = nil
+            if next(preset.roleOverrides) == nil then preset.roleOverrides = nil end
+        end
+        return nil
+    end
+    local classFile = resolveRotationPlayerClassFile(self, s, playerName)
+    if not isRoleAllowedForClass(classFile, role) then return nil end
+    local rosterMember = resolveRotationRosterMember(s, playerName)
+    if rosterMember and rosterMember.role == role then
+        if type(preset.roleOverrides) == 'table' then
+            preset.roleOverrides[playerName] = nil
+            if next(preset.roleOverrides) == nil then preset.roleOverrides = nil end
+        end
+        return role
+    end
+    if type(preset.roleOverrides) ~= 'table' then preset.roleOverrides = {} end
+    preset.roleOverrides[playerName] = role
+    return role
+end
 
 function Statics:CycleRotationRoleOverride(staticOrId, presetIdx, playerName)
     local s = resolveRotationTarget(self, staticOrId)
@@ -2961,29 +3054,50 @@ function Statics:CycleRotationRoleOverride(staticOrId, presetIdx, playerName)
     if type(playerName) ~= 'string' or playerName == '' then return nil end
     local preset = s.rotations[tonumber(presetIdx) or 1]
     if type(preset) ~= 'table' then return nil end
-    if type(preset.roleOverrides) ~= 'table' then preset.roleOverrides = {} end
-    local cur = preset.roleOverrides[playerName]
-    local nextRole
-    if cur == nil then
-        nextRole = 'T'
-    else
-        nextRole = ROLE_OVERRIDE_CYCLE[cur]
+    local classFile = resolveRotationPlayerClassFile(self, s, playerName)
+    local allowed = getAllowedRolesForClass(classFile)
+    if #allowed <= 1 then
+        if type(preset.roleOverrides) == 'table' then
+            preset.roleOverrides[playerName] = nil
+        end
+        return nil
     end
-    preset.roleOverrides[playerName] = nextRole
+    local rosterMember = resolveRotationRosterMember(s, playerName)
+    local baseRole = rosterMember and rosterMember.role or nil
+    local cur = type(preset.roleOverrides) == 'table' and preset.roleOverrides[playerName] or nil
+    local effectiveCur = cur or baseRole
+    local nextRole
+    if effectiveCur == nil then
+        nextRole = allowed[1]
+    else
+        local foundIdx = nil
+        for i = 1, #allowed do
+            if allowed[i] == effectiveCur then foundIdx = i; break end
+        end
+        if not foundIdx then
+            nextRole = allowed[1]
+        elseif foundIdx < #allowed then
+            nextRole = allowed[foundIdx + 1]
+        elseif cur ~= nil then
+            nextRole = nil
+        else
+            nextRole = allowed[1]
+        end
+    end
+    if nextRole ~= nil and nextRole == baseRole then
+        nextRole = nil
+    end
+    if type(preset.roleOverrides) ~= 'table' and nextRole ~= nil then preset.roleOverrides = {} end
+    if type(preset.roleOverrides) == 'table' then
+        preset.roleOverrides[playerName] = nextRole
+        if next(preset.roleOverrides) == nil then preset.roleOverrides = nil end
+    end
     return nextRole
 end
 
 function Statics:GetRotationMemberInfo(staticOrId, playerName, presetIdx)
     local s = resolveRotationTarget(self, staticOrId)
     if type(s) ~= 'table' then return nil end
-    if type(s.roster) == 'table' then
-        for _, m in ipairs(s.roster) do
-            if type(m) == 'table' and m.name == playerName then
-                return m
-            end
-        end
-    end
-    local extClass = lookupExternalClassFile(self, playerName)
     local overrideRole = nil
     if type(s.rotations) == 'table' then
         local preset = s.rotations[tonumber(presetIdx) or 1]
@@ -2993,6 +3107,27 @@ function Statics:GetRotationMemberInfo(staticOrId, playerName, presetIdx)
                 overrideRole = ov
             end
         end
+    end
+    if type(s.roster) == 'table' then
+        for _, m in ipairs(s.roster) do
+            if type(m) == 'table' and m.name == playerName then
+                if overrideRole and isRoleAllowedForClass(m.classFile, overrideRole) then
+                    return {
+                        name = m.name,
+                        classFile = m.classFile,
+                        role = overrideRole,
+                        reserve = m.reserve,
+                        baseRole = m.role,
+                        isRoleOverridden = true,
+                    }
+                end
+                return m
+            end
+        end
+    end
+    local extClass = lookupExternalClassFile(self, playerName)
+    if overrideRole and not isRoleAllowedForClass(extClass, overrideRole) then
+        overrideRole = nil
     end
     local role = overrideRole or ((extClass and PURE_DPS_CLASSES[extClass]) and 'D' or nil)
     if extClass or role then

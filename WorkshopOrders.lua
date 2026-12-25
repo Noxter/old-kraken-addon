@@ -39,8 +39,8 @@ local function recipePlaceholder() return T('Обрати рецепт') end
 
 local function readableFont(text,size,spacing)
     local font = OldKraken.UIStyle and OldKraken.UIStyle.FontPath and OldKraken.UIStyle.FontPath() or text:GetFont()
-    if font then text:SetFont(font,size,'OUTLINE') end
-    text:SetShadowColor(0,0,0,1); text:SetShadowOffset(1,-1)
+    if font then text:SetFont(font,size,'') end
+    text:SetShadowColor(0,0,0,0.5); text:SetShadowOffset(1,-1)
     if spacing then text:SetSpacing(spacing) end
 end
 local function textOK(s,min,max) return type(s)=='string' and #s>=min and #s<=max and not s:find('[%z\1-\31\127]') end
