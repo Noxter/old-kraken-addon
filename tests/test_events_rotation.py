@@ -216,6 +216,89 @@ def test_event_rotation_mvp():
 
         assert(st:OpenSmartRotation('event') == true)
         assert(st:OpenSmartRotation('static') == false, 'static mode must fail when player owns no static')
+
+        -- Review gap 1: party pruning when IsInRaid() == false must keep party1..party4 members
+        _IS_IN_RAID = false
+        _RAID_MEMBERS = {}
+        local origUnitName = UnitName
+        UnitName = function(u)
+            if u == 'party1' then return 'PartyPal', 'Test Realm' end
+            return origUnitName(u)
+        end
+        local ok5, key5 = ev:Create('Party Keep', 'Desc', GetServerTime() + 7200, 'raid', 10, '')
+        assert(ok5 and key5)
+        local e5 = store.owned[key5]
+        e5.people = { ['PartyPal Test Realm'] = 'dps', ['LeavePal Test Realm'] = 'healer' }
+        e5.statuses = { ['PartyPal Test Realm'] = 'accepted', ['LeavePal Test Realm'] = 'accepted' }
+        st:EnsureDefaultRotation(ev:GetRotationTarget(key5))
+        e5.people['PartyPal Test Realm'] = nil; e5.statuses['PartyPal Test Realm'] = nil
+        e5.people['LeavePal Test Realm'] = nil; e5.statuses['LeavePal Test Realm'] = nil
+        local pParty = st:EnsureDefaultRotation(ev:GetRotationTarget(key5))[1]
+        local foundParty, foundLeave = false, false
+        for g = 1, #pParty.groups do
+            for _, n in ipairs(pParty.groups[g]) do
+                if n == 'PartyPal Test Realm' then foundParty = true end
+                if n == 'LeavePal Test Realm' then foundLeave = true end
+            end
+        end
+        assert(foundParty == true, 'party member must not be pruned when raid is disbanded')
+        assert(foundLeave == false, 'unsubscribed non-party member must be pruned')
+        UnitName = origUnitName
+
+        -- Review gap 2: accepted <-> reserve status sync (without clobbering manual move when status unchanged)
+        local ok6, key6 = ev:Create('Status Sync', 'Desc', GetServerTime() + 7200, 'raid', 10, '')
+        assert(ok6 and key6)
+        local e6 = store.owned[key6]
+        e6.people = { ['SwapA Test Realm'] = 'tank', ['SwapB Test Realm'] = 'dps' }
+        e6.statuses = { ['SwapA Test Realm'] = 'accepted', ['SwapB Test Realm'] = 'reserve' }
+        local p6 = st:EnsureDefaultRotation(ev:GetRotationTarget(key6))[1]
+        local function inGroup(preset, name)
+            for g = 1, #preset.groups do
+                for _, n in ipairs(preset.groups[g]) do if n == name then return true end end
+            end
+            return false
+        end
+        local function inBench(preset, name)
+            for _, n in ipairs(preset.bench) do if n == name then return true end end
+            return false
+        end
+        assert(inGroup(p6, 'SwapA Test Realm') and inBench(p6, 'SwapB Test Realm'))
+
+        -- Status changes: SwapA accepted->reserve, SwapB reserve->accepted
+        e6.statuses['SwapA Test Realm'] = 'reserve'
+        e6.statuses['SwapB Test Realm'] = 'accepted'
+        p6 = st:EnsureDefaultRotation(ev:GetRotationTarget(key6))[1]
+        assert(inBench(p6, 'SwapA Test Realm') and not inGroup(p6, 'SwapA Test Realm'), 'accepted->reserve must move to bench')
+        assert(inGroup(p6, 'SwapB Test Realm') and not inBench(p6, 'SwapB Test Realm'), 'reserve->accepted must move to open group')
+
+        -- Manual move with unchanged status must NOT be reverted
+        assert(st:MoveRotationEntry(ev:GetRotationTarget(key6), 1, 'group', 1, 1, 'bench'))
+        p6 = st:EnsureDefaultRotation(ev:GetRotationTarget(key6))[1]
+        assert(inBench(p6, 'SwapB Test Realm'), 'manual move with unchanged status must be preserved')
+
+        -- Review gap 3: role change in event reflects when reopening rotation target
+        e6.people['SwapB Test Realm'] = 'healer'
+        local infoAfterRole = st:GetRotationMemberInfo(ev:GetRotationTarget(key6), 'SwapB Test Realm', 1)
+        assert(infoAfterRole and infoAfterRole.role == 'H', 'updated event role must be reflected in rotation')
+
+        -- Review gap 4: owner canJoin == true with staticToggle + rotationBtn both visible (no overlap)
+        e6.staticOrigin = true
+        e6.staticOnly = true
+        ev:ShowEvent(key6)
+        assert(ui.join:IsShown() == true, 'unsigned owner must have join shown')
+        assert(ui.staticToggle:IsShown() == true, 'staticOrigin owner must have staticToggle shown')
+        assert(ui.rotationBtn:IsShown() == true, 'owner must have rotationBtn shown')
+        local rotX = ui.rotationBtn._x or (ui.rotationBtn._points and ui.rotationBtn._points[1] and ui.rotationBtn._points[1][4])
+        local stX = ui.staticToggle._x or (ui.staticToggle._points and ui.staticToggle._points[1] and ui.staticToggle._points[1][4])
+        local rotW = ui.rotationBtn._w or ui.rotationBtn:GetWidth()
+        local stW = ui.staticToggle._w or ui.staticToggle:GetWidth()
+        assert(rotX and stX and rotW and stW)
+        assert(rotX >= ui.leaveBaseX, 'rotationBtn must not overflow left edge of details panel')
+        assert(rotX + rotW <= stX, 'rotationBtn must not overlap staticToggle')
+        local reX = ui.reannounce._x or (ui.reannounce._points and ui.reannounce._points[1] and ui.reannounce._points[1][4])
+        if reX then
+            assert(stX + stW <= reX, 'staticToggle must not overlap reannounce')
+        end
     """)
     print('Events boss rotation MVP checks passed')
 

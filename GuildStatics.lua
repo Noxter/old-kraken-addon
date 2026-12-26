@@ -2712,12 +2712,23 @@ local function cloneRotationPreset(p)
         end
         if next(roleOverrides) == nil then roleOverrides = nil end
     end
+    local syncedStatuses = nil
+    if type(p.syncedStatuses) == 'table' then
+        syncedStatuses = {}
+        for k, v in pairs(p.syncedStatuses) do
+            if type(k) == 'string' and (v == 'accepted' or v == 'reserve') then
+                syncedStatuses[k] = v
+            end
+        end
+        if next(syncedStatuses) == nil then syncedStatuses = nil end
+    end
     return {
         id = p.id or ('rot-' .. tostring(math.random(100000, 999999))),
         name = sanitizeSingleLineUtf8(tostring(p.name or ''), ROTATION_NAME_MAX_BYTES),
         groups = groups,
         bench = cloneArray(p.bench),
         roleOverrides = roleOverrides,
+        syncedStatuses = syncedStatuses,
     }
 end
 
@@ -2789,26 +2800,70 @@ function Statics:GetRotations(staticOrId)
     return s.rotations
 end
 
-local function getCurrentRaidMemberSet()
+local function getCurrentGroupMemberSet()
     local set = {}
-    if type(IsInRaid) ~= 'function' or not IsInRaid() then return set end
-    if type(GetNumGroupMembers) ~= 'function' or type(GetRaidRosterInfo) ~= 'function' then return set end
-    local count = GetNumGroupMembers() or 0
-    for i = 1, count do
-        local rName = GetRaidRosterInfo(i)
-        if type(rName) == 'string' and rName ~= '' then
-            set[rName] = true
+    if type(IsInRaid) == 'function' and IsInRaid() then
+        if type(GetNumGroupMembers) == 'function' and type(GetRaidRosterInfo) == 'function' then
+            local count = GetNumGroupMembers() or 0
+            for i = 1, count do
+                local rName = GetRaidRosterInfo(i)
+                if type(rName) == 'string' and rName ~= '' then
+                    set[rName] = true
+                end
+            end
+        end
+        return set
+    end
+    if type(UnitName) == 'function' then
+        for i = 1, 4 do
+            local ok, first, last = pcall(UnitName, 'party' .. i)
+            if ok and type(first) == 'string' and first ~= '' then
+                set[first] = true
+                if type(last) == 'string' and last ~= '' then
+                    set[first .. ' ' .. last] = true
+                    set[first .. '-' .. last] = true
+                end
+            end
         end
     end
     return set
 end
 
-local function pruneRotationArray(arr, allowed, inRaid)
+local function removeNameFromArray(arr, target)
+    if type(arr) ~= 'table' then return false end
+    local removed = false
+    local write = 1
+    for read = 1, #arr do
+        if arr[read] == target then
+            removed = true
+        else
+            arr[write] = arr[read]
+            write = write + 1
+        end
+    end
+    for i = write, #arr do
+        arr[i] = nil
+    end
+    return removed
+end
+
+local function placeNameInFirstOpenGroup(preset, gCount, memberName)
+    for g = 1, gCount do
+        if type(preset.groups[g]) ~= 'table' then preset.groups[g] = {} end
+        if #preset.groups[g] < ROTATION_GROUP_SIZE then
+            preset.groups[g][#preset.groups[g] + 1] = memberName
+            return true
+        end
+    end
+    return false
+end
+
+local function pruneRotationArray(arr, allowed, inGroup)
     if type(arr) ~= 'table' then return end
     local write = 1
     for read = 1, #arr do
         local memberName = arr[read]
-        if type(memberName) == 'string' and memberName ~= '' and (allowed[memberName] or inRaid[memberName]) then
+        if type(memberName) == 'string' and memberName ~= '' and (allowed[memberName] or inGroup[memberName]) then
             arr[write] = memberName
             write = write + 1
         end
@@ -2831,7 +2886,7 @@ function Statics:EnsureDefaultRotation(staticOrId)
     local hasRoster = type(s.roster) == 'table' and #s.roster > 0
     local shouldPrune = s.pruneUnlisted == true
     local allowed = nil
-    local inRaid = nil
+    local inGroup = nil
     if shouldPrune then
         allowed = {}
         if type(s.roster) == 'table' then
@@ -2841,7 +2896,7 @@ function Statics:EnsureDefaultRotation(staticOrId)
                 end
             end
         end
-        inRaid = getCurrentRaidMemberSet()
+        inGroup = getCurrentGroupMemberSet()
     end
     for _, p in ipairs(s.rotations) do
         if type(p.groups) ~= 'table' then p.groups = {} end
@@ -2851,16 +2906,23 @@ function Statics:EnsureDefaultRotation(staticOrId)
         if type(p.bench) ~= 'table' then p.bench = {} end
         if shouldPrune then
             for g = 1, #p.groups do
-                pruneRotationArray(p.groups[g], allowed, inRaid)
+                pruneRotationArray(p.groups[g], allowed, inGroup)
             end
-            pruneRotationArray(p.bench, allowed, inRaid)
+            pruneRotationArray(p.bench, allowed, inGroup)
             if type(p.roleOverrides) == 'table' then
                 for k in pairs(p.roleOverrides) do
-                    if not allowed[k] and not inRaid[k] then
+                    if not allowed[k] and not inGroup[k] then
                         p.roleOverrides[k] = nil
                     end
                 end
                 if next(p.roleOverrides) == nil then p.roleOverrides = nil end
+            end
+            if type(p.syncedStatuses) == 'table' then
+                for k in pairs(p.syncedStatuses) do
+                    if not allowed[k] then
+                        p.syncedStatuses[k] = nil
+                    end
+                end
             end
         end
         if hasRoster then
@@ -2879,25 +2941,56 @@ function Statics:EnsureDefaultRotation(staticOrId)
                     present[memberName] = true
                 end
             end
+            if s.isEvent == true and type(p.syncedStatuses) ~= 'table' then
+                p.syncedStatuses = {}
+            end
             for _, m in ipairs(s.roster) do
-                if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' and not present[m.name] then
-                    if s.isEvent == true and m.reserve ~= true then
-                        local placed = false
-                        for g = 1, gCount do
-                            if #p.groups[g] < ROTATION_GROUP_SIZE then
-                                p.groups[g][#p.groups[g] + 1] = m.name
-                                placed = true
-                                break
+                if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' then
+                    local curStatus = (m.reserve == true) and 'reserve' or 'accepted'
+                    if not present[m.name] then
+                        if s.isEvent == true and curStatus == 'accepted' then
+                            if not placeNameInFirstOpenGroup(p, gCount, m.name) then
+                                p.bench[#p.bench + 1] = m.name
                             end
-                        end
-                        if not placed then
+                        else
                             p.bench[#p.bench + 1] = m.name
                         end
-                    else
-                        p.bench[#p.bench + 1] = m.name
+                        present[m.name] = true
+                    elseif s.isEvent == true then
+                        local prevStatus = p.syncedStatuses[m.name]
+                        if prevStatus ~= nil and prevStatus ~= curStatus then
+                            if curStatus == 'reserve' then
+                                local wasInGroup = false
+                                for g = 1, #p.groups do
+                                    if removeNameFromArray(p.groups[g], m.name) then
+                                        wasInGroup = true
+                                    end
+                                end
+                                if wasInGroup then
+                                    local alreadyBench = false
+                                    for i = 1, #p.bench do
+                                        if p.bench[i] == m.name then alreadyBench = true; break end
+                                    end
+                                    if not alreadyBench then
+                                        p.bench[#p.bench + 1] = m.name
+                                    end
+                                end
+                            elseif curStatus == 'accepted' then
+                                if removeNameFromArray(p.bench, m.name) then
+                                    if not placeNameInFirstOpenGroup(p, gCount, m.name) then
+                                        p.bench[#p.bench + 1] = m.name
+                                    end
+                                end
+                            end
+                        end
                     end
-                    present[m.name] = true
+                    if s.isEvent == true then
+                        p.syncedStatuses[m.name] = curStatus
+                    end
                 end
+            end
+            if s.isEvent == true and type(p.syncedStatuses) == 'table' and next(p.syncedStatuses) == nil then
+                p.syncedStatuses = nil
             end
         end
     end

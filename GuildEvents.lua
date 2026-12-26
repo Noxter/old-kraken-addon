@@ -2272,32 +2272,36 @@ refresh=function()
             local dw = window.detailsWidth or 400
             local reJoinY = window.embedded and -484 or (window.leaveY - 39)
             local reJoinH = window.embedded and 28 or 32
+            local cancelW = dw >= 380 and 138 or 118
             local stShown = window.staticToggle and window.staticToggle:IsShown()
-            local stX, stY = nil, nil
-            if stShown then
-                local stW = math.min(170, math.max(138, dw - 150))
-                stY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
-                stX = canJoin and (window.leaveBaseX + dw - 138 - stW - 6) or (window.leaveBaseX + dw - stW)
-                window.staticToggle:ClearAllPoints()
-                window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, stY)
-                window.staticToggle:SetSize(stW, canJoin and reJoinH or 28)
+            local rotShown = window.rotationBtn and window.rotationBtn:IsShown()
+            local rowY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
+            local rowH = canJoin and reJoinH or 28
+            local rowRightEdge = canJoin and (window.leaveBaseX + dw - cancelW - 6) or (window.leaveBaseX + dw)
+            local availW = math.max(100, rowRightEdge - window.leaveBaseX)
+            local stX, stW = nil, nil
+            local rotX, rotW = nil, nil
+            if stShown and rotShown then
+                rotW = canJoin and math.min(96, math.max(82, math.floor(availW * 0.36))) or 104
+                stW = canJoin and math.max(120, availW - rotW - 6) or math.min(170, math.max(138, availW - rotW - 6))
+                stX = rowRightEdge - stW
+                rotX = math.max(window.leaveBaseX, stX - rotW - 6)
+            elseif stShown then
+                stW = math.min(170, math.max(138, availW))
+                stX = rowRightEdge - stW
+            elseif rotShown then
+                rotW = math.min(104, availW)
+                rotX = rowRightEdge - rotW
             end
-            if window.rotationBtn and window.rotationBtn:IsShown() then
-                local rotW = 104
-                local cancelW = dw >= 380 and 138 or 118
-                local rotY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
-                local rotH = canJoin and reJoinH or 28
-                local rotX
-                if stShown and stX then
-                    rotX = stX - rotW - 6
-                elseif canJoin then
-                    rotX = window.leaveBaseX + dw - cancelW - rotW - 6
-                else
-                    rotX = window.leaveBaseX + dw - rotW
-                end
+            if stShown and stX and stW then
+                window.staticToggle:ClearAllPoints()
+                window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, rowY)
+                window.staticToggle:SetSize(stW, rowH)
+            end
+            if rotShown and rotX and rotW then
                 window.rotationBtn:ClearAllPoints()
-                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rotY)
-                window.rotationBtn:SetSize(rotW, rotH)
+                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rowY)
+                window.rotationBtn:SetSize(rotW, rowH)
             end
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
