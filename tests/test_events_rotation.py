@@ -316,16 +316,38 @@ def test_event_rotation_mvp():
         assert(ui.join:IsShown() == true, 'unsigned owner must have join shown')
         assert(ui.staticToggle:IsShown() == true, 'staticOrigin owner must have staticToggle shown')
         assert(ui.rotationBtn:IsShown() == true, 'owner must have rotationBtn shown')
-        local rotX = ui.rotationBtn._x or (ui.rotationBtn._points and ui.rotationBtn._points[1] and ui.rotationBtn._points[1][4])
-        local stX = ui.staticToggle._x or (ui.staticToggle._points and ui.staticToggle._points[1] and ui.staticToggle._points[1][4])
-        local rotW = ui.rotationBtn._w or ui.rotationBtn:GetWidth()
-        local stW = ui.staticToggle._w or ui.staticToggle:GetWidth()
-        assert(rotX and stX and rotW and stW)
-        assert(rotX >= ui.leaveBaseX, 'rotationBtn must not overflow left edge of details panel')
-        assert(rotX + rotW <= stX, 'rotationBtn must not overlap staticToggle')
-        local reX = ui.reannounce._x or (ui.reannounce._points and ui.reannounce._points[1] and ui.reannounce._points[1][4])
-        if reX then
-            assert(stX + stW <= reX, 'staticToggle must not overlap reannounce')
+        local function getRect(btn)
+            local x = btn._x or (btn._points and btn._points[1] and btn._points[1][4])
+            local y = btn._y or (btn._points and btn._points[1] and btn._points[1][5])
+            local w = btn._w or btn:GetWidth()
+            local h = btn._h or btn:GetHeight()
+            return x, y, w, h
+        end
+        local function noOverlap(a, b, msg)
+            local ax, ay, aw, ah = getRect(a)
+            local bx, by, bw, bh = getRect(b)
+            assert(ax and bx and aw and bw, msg .. ' (missing coords)')
+            if ay and by and ah and bh then
+                -- Y grows upward in WoW coordinates (negative offsets below TOPLEFT)
+                local sepY = (ay - ah >= by) or (by - bh >= ay)
+                local sepX = (ax + aw <= bx) or (bx + bw <= ax)
+                assert(sepX or sepY, msg)
+            else
+                assert(ax + aw <= bx, msg)
+            end
+        end
+        local rotX = getRect(ui.rotationBtn)
+        assert(rotX and rotX >= ui.leaveBaseX, 'rotationBtn must not overflow left edge of details panel')
+        noOverlap(ui.rotationBtn, ui.staticToggle, 'rotationBtn must not overlap staticToggle')
+        if ui.staticSyncBtn and ui.staticSyncBtn:IsShown() then
+            noOverlap(ui.rotationBtn, ui.staticSyncBtn, 'rotationBtn must not overlap staticSyncBtn')
+            noOverlap(ui.staticToggle, ui.staticSyncBtn, 'staticToggle must not overlap staticSyncBtn')
+            if ui.reannounce and ui.reannounce:IsShown() then
+                noOverlap(ui.staticSyncBtn, ui.reannounce, 'staticSyncBtn must not overlap reannounce')
+            end
+        end
+        if ui.reannounce and ui.reannounce:IsShown() then
+            noOverlap(ui.staticToggle, ui.reannounce, 'staticToggle must not overlap reannounce')
         end
     """)
     print('Events boss rotation MVP checks passed')

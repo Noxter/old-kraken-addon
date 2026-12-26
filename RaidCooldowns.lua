@@ -1,7 +1,7 @@
 -- Lightweight passive raid cooldown tracker for WoW Forever 1.60.1.
 -- Uses UNIT_SPELLCAST_SUCCEEDED + C_Spell.GetSpellInfo (legacy CLEU API is nil on Forever).
 -- Layout: compact ready-count icon strip on top + active cooldown bars underneath (scales cleanly to 40-man).
--- Zero network traffic, no external libraries, no XML layout.
+-- Lightweight RCD/RCDK sync over PARTY/RAID via Communication.lua (no GUILD broadcast, no external libraries, no XML layout).
 
 local RC = {}
 OldKraken.RaidCooldowns = RC
