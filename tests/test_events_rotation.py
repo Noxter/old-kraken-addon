@@ -217,32 +217,60 @@ def test_event_rotation_mvp():
         assert(st:OpenSmartRotation('event') == true)
         assert(st:OpenSmartRotation('static') == false, 'static mode must fail when player owns no static')
 
-        -- Review gap 1: party pruning when IsInRaid() == false must keep party1..party4 members
+        -- Review gap 1: party pruning when IsInRaid() == false must keep all party1..party4 members
+        -- and preserve syncedStatuses so re-signup as reserve moves them to bench.
         _IS_IN_RAID = false
         _RAID_MEMBERS = {}
         local origUnitName = UnitName
         UnitName = function(u)
-            if u == 'party1' then return 'PartyPal', 'Test Realm' end
+            if u == 'party1' then return 'PartyOne', 'Test Realm' end
+            if u == 'party2' then return 'PartyTwo', 'Test Realm' end
+            if u == 'party3' then return 'PartyThree', 'Test Realm' end
+            if u == 'party4' then return 'PartyFour', 'Test Realm' end
             return origUnitName(u)
         end
         local ok5, key5 = ev:Create('Party Keep', 'Desc', GetServerTime() + 7200, 'raid', 10, '')
         assert(ok5 and key5)
         local e5 = store.owned[key5]
-        e5.people = { ['PartyPal Test Realm'] = 'dps', ['LeavePal Test Realm'] = 'healer' }
-        e5.statuses = { ['PartyPal Test Realm'] = 'accepted', ['LeavePal Test Realm'] = 'accepted' }
+        e5.people = {
+            ['PartyOne Test Realm'] = 'dps',
+            ['PartyTwo Test Realm'] = 'dps',
+            ['PartyThree Test Realm'] = 'healer',
+            ['PartyFour Test Realm'] = 'tank',
+            ['LeavePal Test Realm'] = 'healer',
+        }
+        e5.statuses = {
+            ['PartyOne Test Realm'] = 'accepted',
+            ['PartyTwo Test Realm'] = 'accepted',
+            ['PartyThree Test Realm'] = 'accepted',
+            ['PartyFour Test Realm'] = 'accepted',
+            ['LeavePal Test Realm'] = 'accepted',
+        }
         st:EnsureDefaultRotation(ev:GetRotationTarget(key5))
-        e5.people['PartyPal Test Realm'] = nil; e5.statuses['PartyPal Test Realm'] = nil
-        e5.people['LeavePal Test Realm'] = nil; e5.statuses['LeavePal Test Realm'] = nil
+        e5.people = {}
+        e5.statuses = {}
         local pParty = st:EnsureDefaultRotation(ev:GetRotationTarget(key5))[1]
-        local foundParty, foundLeave = false, false
+        local partyFound = {}
+        local foundLeave = false
         for g = 1, #pParty.groups do
             for _, n in ipairs(pParty.groups[g]) do
-                if n == 'PartyPal Test Realm' then foundParty = true end
+                partyFound[n] = true
                 if n == 'LeavePal Test Realm' then foundLeave = true end
             end
         end
-        assert(foundParty == true, 'party member must not be pruned when raid is disbanded')
+        assert(partyFound['PartyOne Test Realm'] and partyFound['PartyTwo Test Realm']
+            and partyFound['PartyThree Test Realm'] and partyFound['PartyFour Test Realm'],
+            'all party1..party4 members must not be pruned when raid is disbanded')
         assert(foundLeave == false, 'unsubscribed non-party member must be pruned')
+        assert(pParty.syncedStatuses and pParty.syncedStatuses['PartyOne Test Realm'] == 'accepted',
+            'syncedStatuses must be preserved for unsubscribed member kept in party')
+        -- Re-signup as reserve while still in party must move member to bench
+        e5.people['PartyOne Test Realm'] = 'dps'
+        e5.statuses['PartyOne Test Realm'] = 'reserve'
+        local pPartyRes = st:EnsureDefaultRotation(ev:GetRotationTarget(key5))[1]
+        local p1InBench = false
+        for _, n in ipairs(pPartyRes.bench) do if n == 'PartyOne Test Realm' then p1InBench = true end end
+        assert(p1InBench == true, 're-signup as reserve after staying in party must move to bench')
         UnitName = origUnitName
 
         -- Review gap 2: accepted <-> reserve status sync (without clobbering manual move when status unchanged)

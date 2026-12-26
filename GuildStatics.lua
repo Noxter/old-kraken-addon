@@ -2919,7 +2919,7 @@ function Statics:EnsureDefaultRotation(staticOrId)
             end
             if type(p.syncedStatuses) == 'table' then
                 for k in pairs(p.syncedStatuses) do
-                    if not allowed[k] then
+                    if not allowed[k] and not inGroup[k] then
                         p.syncedStatuses[k] = nil
                     end
                 end
