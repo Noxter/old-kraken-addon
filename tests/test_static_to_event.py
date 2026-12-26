@@ -364,6 +364,42 @@ def test_add_missing_from_static_event():
             assert(ev2.sourceStaticId == 'st-2', 'chosen staticId must be saved locally')
             assert(ev2.people['BetaGuy'] == 'dps', 'BetaGuy must be added')
 
+            -- 3b. Selecting a static whose roster is empty or already synced still saves sourceStaticId without bumping rev
+            staticsById['st-empty'] = {
+                id = 'st-empty',
+                name = 'Empty Static',
+                rl = 'Leader',
+                size = 20,
+                roster = {},
+            }
+            local ok3, key3 = OldKraken.GuildEvents:Create('Empty Link', 'desc', now + 86400, 'raid', 20, 'hyjalsummit', initial, true)
+            assert(ok3 == true and key3, 'Create empty link event must succeed')
+            local ev3 = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key3]
+            local rev3 = ev3.rev
+            local eOk, eAdded = OldKraken.GuildEvents:AddMissingFromStatic(key3, 'st-empty')
+            assert(eOk == true and eAdded == 0, 'empty static sync must succeed with 0 added')
+            assert(ev3.sourceStaticId == 'st-empty', 'sourceStaticId must be persisted even when roster is empty')
+            assert(ev3.rev == rev3, 'rev must not bump when roster is empty')
+
+            staticsById['st-same'] = {
+                id = 'st-same',
+                name = 'Already Synced',
+                rl = 'Leader',
+                size = 20,
+                roster = {
+                    { name = 'TankOne', role = 'T' },
+                    { name = 'HealOne', role = 'H' },
+                },
+            }
+            local ok4, key4 = OldKraken.GuildEvents:Create('Same Link', 'desc', now + 86400, 'raid', 20, 'hyjalsummit', initial, true)
+            assert(ok4 == true and key4, 'Create same link event must succeed')
+            local ev4 = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key4]
+            local rev4 = ev4.rev
+            local sOk, sAdded = OldKraken.GuildEvents:AddMissingFromStatic(key4, 'st-same')
+            assert(sOk == true and sAdded == 0, 'already-synced static must succeed with 0 added')
+            assert(ev4.sourceStaticId == 'st-same', 'sourceStaticId must be persisted even when 0 members added')
+            assert(ev4.rev == rev4, 'rev must not bump when 0 members added')
+
             -- 4. Non-staticOnly event rejects sync
             assert(OldKraken.GuildEvents:SetStaticOnly(key, false) == true, 'SetStaticOnly(false) must succeed')
             local openOk, openErr = OldKraken.GuildEvents:AddMissingFromStatic(key)

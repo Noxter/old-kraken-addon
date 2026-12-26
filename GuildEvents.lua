@@ -1283,21 +1283,30 @@ function Events:AddMissingFromStatic(key, staticId)
         end
     end
     if not s then return false, 'no_static' end
+    local linkChanged = false
+    if type(s.id) == 'string' and s.id ~= '' and e.sourceStaticId ~= s.id then
+        e.sourceStaticId = s.id
+        e.staticOrigin = true
+        linkChanged = true
+    end
     local roster = nil
     if type(statics.BuildEventSeed) == 'function' then
         local seed = statics:BuildEventSeed(s)
         roster = seed and seed.roster or nil
     end
-    if type(roster) ~= 'table' or #roster == 0 then return true, 0, s.name end
+    if type(roster) ~= 'table' or #roster == 0 then
+        if linkChanged then save() end
+        return true, 0, s.name
+    end
     local added = addRosterMembersToEvent(e, roster)
     if added > 0 then
-        e.sourceStaticId = s.id
-        e.staticOrigin = true
         e.rev = e.rev + 1
         dirty[key] = true
         if hasEventMeta(e) then metaDirty[key] = true end
         save()
         fire()
+    elseif linkChanged then
+        save()
     end
     return true, added, s.name
 end
