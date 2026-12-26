@@ -51,6 +51,7 @@
 
 - Автоматизовані перевірки: `python3 tests/test_static_to_event.py`, `python3 tests/test_events_edit.py`, `python3 tests/test_events_attendance_notes.py`, `python3 tests/test_events_relay_authority.py`, `python3 tests/test_events_assistants.py`, `python3 tests/test_events_ui.py`, `python3 tests/test_events_reminders.py`.
 - Покрито: створення події зі статика з `staticOnly = true` (7-польовий `CEVMETA`), блокування запису стороннього гравця через `CEVRSVP` та `Events:Signup`, допуск учасника зі складу статика, перемикання `Events:SetStaticOnly(key, false/true)` із bump `rev` (зворотна сумісність 6-польового `CEVMETA`) та синк `CVNEW` + `CEVMETA` на клієнт стороннього гравця.
+- **§67 (`+ Із статика`):** `test_add_missing_from_static_event` і `test_add_missing_from_static_locale_and_ui_strings` у `tests/test_static_to_event.py` перевіряють додавання нових `main`/`reserve` учасників у `staticOnly`-подію без перезапису `rejected`, no-op без bump `rev` при `added == 0`, збереження локального `sourceStaticId` навіть для порожнього або вже синхронізованого ростера, `choose_static` для РЛ із кількома статиками, відмову на відкритій події та наявність EN-перекладів у `Locale.lua`. Live QA у грі для §67 ще не проводився.
 - Локальна ручна перевірка у WoW Forever `1.60.1`: `CheckButton`-перемикачі у `summaryBar` без відсутнього гліфа `✓`, автофокус на щойно створеному івенті, закріплений рядок фільтрів над скролом у `GuildStaticsUI` (`browse` і `freeAgents`) та скидання `listScroll` на верх при відкритті статика / зміні вкладки.
 
 ### Святкове оформлення
