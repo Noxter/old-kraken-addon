@@ -477,7 +477,7 @@ local function collectSnapshot()
                 local entry = allEntries[i]
                 if type(entry) == 'table' and entry.eventType ~= 'invite' then
                     historyEntries[#historyEntries + 1] = entry
-                    if #historyEntries >= 6 then break end
+                    if #historyEntries >= 15 then break end
                 end
             end
         end
@@ -573,8 +573,126 @@ local function sortedTopClasses(stats, limit)
     return out
 end
 
+local function renderOrdersCard(ordersCard, openOrdersCount, availableOrdersCount, openOrders)
+    if not ordersCard then return end
+    ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), openOrdersCount))
+    if availableOrdersCount > 0 then
+        local onlineCol = getColor('online')
+        local hex = string.format('%02x%02x%02x', math.floor(onlineCol[1] * 255), math.floor(onlineCol[2] * 255), math.floor(onlineCol[3] * 255))
+        ordersCard.meta:SetText(string.format(T('|cff%sможу: %d|r'), hex, availableOrdersCount))
+    else
+        ordersCard.meta:SetText('')
+    end
+    local oCount = math.min(#openOrders, #ordersCard.rows)
+    setShown(ordersCard.empty, oCount == 0)
+    for i = 1, #ordersCard.rows do
+        local row = ordersCard.rows[i]
+        local o = openOrders[i]
+        if i <= oCount and o then
+            local isAssigned = o.status == 'assigned'
+            local onlineCol = getColor('online')
+            local goldCol = getColor('brandGold')
+            local dotCol = isAssigned and {0.48, 0.62, 0.96} or (o.canCraft and onlineCol or goldCol)
+            row.dot:SetColorTexture(dotCol[1], dotCol[2], dotCol[3], 1)
+            local qty = (tonumber(o.quantity) or 1) > 1 and (' ×' .. tostring(o.quantity)) or ''
+            row.item:SetText(tostring(o.item or '') .. qty)
+            row.prof:SetText(tostring(o.professionName or ''))
+            local hasReward = (tonumber(o.reward) or 0) > 0 or (tonumber(o.rewardSilver) or 0) > 0
+            if isAssigned then
+                row.reward:SetText(T('У роботі'))
+                row.reward:SetTextColor(0.56, 0.70, 0.98)
+            elseif o.canCraft then
+                row.reward:SetText(T('Можу взяти'))
+                row.reward:SetTextColor(onlineCol[1], onlineCol[2], onlineCol[3])
+            elseif hasReward then
+                row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            else
+                row.reward:SetText(T('Шукає майстра'))
+                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
+            end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+
+    if ordersCard.link and ordersCard.link.label then
+        local hiddenOrders = math.max(0, openOrdersCount - #ordersCard.rows)
+        if hiddenOrders > 0 then
+            ordersCard.link.label:SetText(string.format('%s (+%d) >', T('Майстерня'), hiddenOrders))
+        else
+            ordersCard.link.label:SetText(T('Майстерня >'))
+        end
+    end
+end
+
 local function renderActive(snap)
     local groupsCard = ui.activeGroupsCard
+    local ordersCard = ui.activeOrdersCard
+    local groupsStrip = ui.activeGroupsStrip
+    local ordersStrip = ui.activeOrdersStrip
+    local histCard = ui.activeHistoryCard
+    local groupsEmpty = (snap.groupsCount == 0 and snap.lfgCount == 0)
+    local ordersEmpty = (snap.openOrdersCount == 0)
+
+    if groupsStrip and ordersStrip and histCard then
+        setShown(groupsCard, not groupsEmpty)
+        setShown(groupsStrip, groupsEmpty)
+        setShown(ordersCard, not ordersEmpty)
+        setShown(ordersStrip, ordersEmpty)
+
+        local y = 0
+        if groupsEmpty then
+            groupsStrip:ClearAllPoints()
+            groupsStrip:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            if groupsStrip.meta then groupsStrip.meta:SetText(string.format(T('%d гр. · %d LFG'), snap.groupsCount, snap.lfgCount)) end
+            y = y - 52
+        else
+            groupsCard:ClearAllPoints()
+            groupsCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            y = y - 296
+        end
+
+        if ordersEmpty then
+            ordersStrip:ClearAllPoints()
+            ordersStrip:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            if ordersStrip.meta then ordersStrip.meta:SetText(string.format('(%d)', snap.openOrdersCount)) end
+            y = y - 52
+        else
+            ordersCard:ClearAllPoints()
+            ordersCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            y = y - 260
+        end
+
+        if groupsEmpty or ordersEmpty then
+            local histH = 552 + y
+            local maxHistRows = math.max(0, math.floor((histH - 46) / 26))
+            maxHistRows = math.min(maxHistRows, #histCard.rows)
+            histCard:ClearAllPoints()
+            histCard:SetPoint('TOPLEFT', ui.activeContainer, 'TOPLEFT', 0, y)
+            histCard:SetSize(COL_W, histH)
+            local hCount = math.min(#snap.historyEntries, maxHistRows)
+            setShown(histCard.empty, hCount == 0)
+            for i = 1, #histCard.rows do
+                local row = histCard.rows[i]
+                local entry = snap.historyEntries[i]
+                if i <= hCount and entry then
+                    local text, col = formatHistoryEntry(entry)
+                    row.dot:SetColorTexture(col[1], col[2], col[3], 1)
+                    row.text:SetText(text)
+                    if row.time then row.time:SetText(formatHistoryTime(entry)) end
+                    row:Show()
+                else
+                    row:Hide()
+                end
+            end
+            histCard:Show()
+        else
+            histCard:Hide()
+        end
+    end
+
     groupsCard.meta:SetText('')
     if groupsCard.groupsLink then
         local glText = snap.groupsCount > 0 and string.format('%s (%d) >', T('Усі групи'), snap.groupsCount) or (T('Усі групи') .. ' >')
@@ -669,58 +787,7 @@ local function renderActive(snap)
         end
     end
 
-    local ordersCard = ui.activeOrdersCard
-    ordersCard.title:SetText(string.format('%s (%d)', T('Замовлення майстерні'), snap.openOrdersCount))
-    if snap.availableOrdersCount > 0 then
-        local onlineCol = getColor('online')
-        local hex = string.format('%02x%02x%02x', math.floor(onlineCol[1] * 255), math.floor(onlineCol[2] * 255), math.floor(onlineCol[3] * 255))
-        ordersCard.meta:SetText(string.format(T('|cff%sможу: %d|r'), hex, snap.availableOrdersCount))
-    else
-        ordersCard.meta:SetText('')
-    end
-    local oCount = math.min(#snap.orders, #ordersCard.rows)
-    setShown(ordersCard.empty, oCount == 0)
-    for i = 1, #ordersCard.rows do
-        local row = ordersCard.rows[i]
-        local o = snap.orders[i]
-        if i <= oCount and o then
-            local isAssigned = o.status == 'assigned'
-            local onlineCol = getColor('online')
-            local goldCol = getColor('brandGold')
-            local mutedCol = getColor('mutedText')
-            local dotCol = isAssigned and {0.48, 0.62, 0.96} or (o.canCraft and onlineCol or goldCol)
-            row.dot:SetColorTexture(dotCol[1], dotCol[2], dotCol[3], 1)
-            local qty = (tonumber(o.quantity) or 1) > 1 and (' ×' .. tostring(o.quantity)) or ''
-            row.item:SetText(tostring(o.item or '') .. qty)
-            row.prof:SetText(tostring(o.professionName or ''))
-            local hasReward = (tonumber(o.reward) or 0) > 0 or (tonumber(o.rewardSilver) or 0) > 0
-            if isAssigned then
-                row.reward:SetText(T('У роботі'))
-                row.reward:SetTextColor(0.56, 0.70, 0.98)
-            elseif o.canCraft then
-                row.reward:SetText(T('Можу взяти'))
-                row.reward:SetTextColor(onlineCol[1], onlineCol[2], onlineCol[3])
-            elseif hasReward then
-                row.reward:SetText(formatMoney(o.reward, o.rewardSilver))
-                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
-            else
-                row.reward:SetText(T('Шукає майстра'))
-                row.reward:SetTextColor(goldCol[1], goldCol[2], goldCol[3])
-            end
-            row:Show()
-        else
-            row:Hide()
-        end
-    end
-
-    if ordersCard.link and ordersCard.link.label then
-        local hiddenOrders = math.max(0, snap.openOrdersCount - #ordersCard.rows)
-        if hiddenOrders > 0 then
-            ordersCard.link.label:SetText(string.format('%s (+%d) >', T('Майстерня'), hiddenOrders))
-        else
-            ordersCard.link.label:SetText(T('Майстерня >'))
-        end
-    end
+    renderOrdersCard(ordersCard, snap.openOrdersCount, snap.availableOrdersCount, snap.orders)
 
     local eventsCard = ui.activeEventsCard
     eventsCard.title:SetText(string.format('%s (%d)', T('Найближчі івенти'), snap.eventsCount))
@@ -940,6 +1007,25 @@ local function onDataEvent()
     end
 end
 
+local function onOrderItemDataEvent()
+    if not (pageFrame and pageFrame:IsShown()) then return end
+    if not (lastSnapshot and not lastSnapshot.isQuiet and (lastSnapshot.openOrdersCount or 0) > 0) then return end
+    local ordersCard = ui.activeOrdersCard
+    local orders = OldKraken.WorkshopOrders
+    if not (ordersCard and orders and type(orders.GetOpenCountsCached) == 'function') then return end
+    local openOrdersCount, availableOrdersCount, openOrders = orders:GetOpenCountsCached(#ordersCard.rows)
+    openOrdersCount = tonumber(openOrdersCount) or 0
+    availableOrdersCount = tonumber(availableOrdersCount) or 0
+    if type(openOrders) ~= 'table' then openOrders = {} end
+    if openOrdersCount ~= lastSnapshot.openOrdersCount then
+        Pulse:Refresh()
+        return
+    end
+    lastSnapshot.availableOrdersCount = availableOrdersCount
+    lastSnapshot.orders = openOrders
+    renderOrdersCard(ordersCard, openOrdersCount, availableOrdersCount, openOrders)
+end
+
 local function buildActiveView(parent)
     local container = CreateFrame('Frame', nil, parent)
     container:SetPoint('TOPLEFT', parent, 'TOPLEFT', 0, -50)
@@ -1081,6 +1167,60 @@ local function buildActiveView(parent)
     ordersCard.createBtn = makeButton(ordersCard, T('+ Нове замовлення'), 156, 26, nil, openCreateOrder)
     ordersCard.createBtn:SetPoint('BOTTOMLEFT', ordersCard, 'BOTTOMLEFT', 12, 10)
     ui.activeOrdersCard = ordersCard
+
+    -- Left column compact strips (shown when Groups/LFG or Workshop Orders are empty in active mode).
+    local function makeCompactStrip(yPos, titleText, titleW, btnText, btnW, onBtnClick)
+        local strip = makePanel(container, 0, yPos, COL_W, 44, 'buttonEdge')
+        local dot = makeDot(strip, 6, muted)
+        dot:SetPoint('LEFT', strip, 'LEFT', 12, 0)
+        local title = makeLabel(strip, 12, true, text)
+        title:SetPoint('LEFT', strip, 'LEFT', 26, 0)
+        title:SetWidth(titleW)
+        title:SetJustifyH('LEFT')
+        title:SetText(titleText)
+        local btn = makeButton(strip, btnText, btnW, 24, nil, onBtnClick)
+        btn:SetPoint('RIGHT', strip, 'RIGHT', -10, 0)
+        local metaX = 26 + titleW + 8
+        local metaW = math.max(40, COL_W - metaX - btnW - 18)
+        local meta = makeLabel(strip, 11, false, muted)
+        meta:SetPoint('LEFT', strip, 'LEFT', metaX, 0)
+        meta:SetWidth(metaW)
+        meta:SetJustifyH('LEFT')
+        strip.title = title
+        strip.meta = meta
+        strip.button = btn
+        strip:Hide()
+        return strip
+    end
+
+    ui.activeGroupsStrip = makeCompactStrip(0, T('Групи та LFG'), 96, T('+ Група'), 96, function() openGroups('create') end)
+    ui.activeOrdersStrip = makeCompactStrip(-52, T('Замовлення майстерні'), 154, T('+ Нове замовлення'), 146, openCreateOrder)
+
+    -- Left column expanded history card (shown when Groups/LFG and/or Workshop Orders collapse).
+    local activeHistCard = makePanel(container, 0, -104, COL_W, 448)
+    makeCardHeader(activeHistCard, T('Останні події ростера'), T('Історія >'), 80, openRosterHistoryReadOnly)
+    activeHistCard.rows = {}
+    for i = 1, 15 do
+        local row = makeRowButton(activeHistCard, 8, -38 - (i - 1) * 26, COL_W - 16, 24)
+        row.dot = makeDot(row, 6, muted)
+        row.dot:SetPoint('LEFT', row, 'LEFT', 8, 0)
+        row.time = makeLabel(row, 10, false, muted)
+        row.time:SetPoint('RIGHT', row, 'RIGHT', -8, 0)
+        row.time:SetWidth(72)
+        row.time:SetJustifyH('RIGHT')
+        row.text = makeLabel(row, 11, false, text)
+        row.text:SetPoint('LEFT', row, 'LEFT', 22, 0)
+        row.text:SetWidth(COL_W - 16 - 22 - 86)
+        row.text:SetJustifyH('LEFT')
+        row:SetScript('OnClick', openRosterHistoryReadOnly)
+        activeHistCard.rows[i] = row
+    end
+    activeHistCard.empty = makeLabel(activeHistCard, 12, false, muted)
+    activeHistCard.empty:SetPoint('TOPLEFT', activeHistCard, 'TOPLEFT', 16, -52)
+    activeHistCard.empty:SetText(T('Немає збережених подій ростера'))
+    activeHistCard.empty:Hide()
+    activeHistCard:Hide()
+    ui.activeHistoryCard = activeHistCard
 
     -- Right Top: Найближчі івенти (y = 0, h = 192)
     local eventsCard = makePanel(container, RIGHT_X, 0, COL_W, 192)
@@ -1264,8 +1404,8 @@ local function buildQuietView(parent)
         row.time:SetWidth(72)
         row.time:SetJustifyH('RIGHT')
         row.text = makeLabel(row, 11, false, text)
-        row.text:SetPoint('LEFT', row.dot, 'RIGHT', 8, 0)
-        row.text:SetPoint('RIGHT', row.time, 'LEFT', -6, 0)
+        row.text:SetPoint('LEFT', row, 'LEFT', 22, 0)
+        row.text:SetWidth(COL_W - 16 - 22 - 86)
         row.text:SetJustifyH('LEFT')
         row:SetScript('OnClick', openRosterHistoryReadOnly)
         histCard.rows[i] = row
@@ -1375,6 +1515,7 @@ if not listenersRegistered and type(OldKraken.On) == 'function' then
     for _, eventName in ipairs(REFRESH_EVENTS) do
         OldKraken:On(eventName, onDataEvent)
     end
+    OldKraken:On('WORKSHOP_ITEM_DATA_CHANGED', onOrderItemDataEvent)
 end
 
 if OldKraken.UIHub and type(OldKraken.UIHub.RegisterPage) == 'function' then

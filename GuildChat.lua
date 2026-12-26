@@ -1028,7 +1028,7 @@ local function renderMessages()
     end
 
     if pageState.countLabel then
-        pageState.countLabel:SetText(string.format(T('Показано %d з %d рядків за 7 днів · ПКМ по імені — меню · Shift+коліщатко — на початок / в кінець'), #list, total))
+        pageState.countLabel:SetText(string.format(T('Показано %d з %d (онлайн-історія за 7 днів) · ПКМ по імені — меню · Shift+коліщатко — на початок / в кінець'), #list, total))
     end
     updateOnlineCount()
     syncScrollbar()
@@ -1086,7 +1086,7 @@ function GuildChat:OnMessageAdded(entry, pruned)
         syncScrollbar()
     end
     if pageState.countLabel then
-        pageState.countLabel:SetText(string.format(T('Показано %d з %d рядків за 7 днів · ПКМ по імені — меню · Shift+коліщатко — на початок / в кінець'), pageState.visibleCount or 0, total))
+        pageState.countLabel:SetText(string.format(T('Показано %d з %d (онлайн-історія за 7 днів) · ПКМ по імені — меню · Shift+коліщатко — на початок / в кінець'), pageState.visibleCount or 0, total))
     end
 end
 

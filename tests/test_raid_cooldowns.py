@@ -92,6 +92,8 @@ def make_event_env():
                     if k == 'CreateFontString' or k == 'CreateTexture' or k == 'CreateFrame' then
                         return function() return makeDummy() end
                     end
+                    if k == 'SetText' then return function(_, txt) self._text = txt end end
+                    if k == 'GetText' then return function() return self._text end end
                     if k == 'GetPoint' then return function() return 'TOPRIGHT', nil, 'TOPRIGHT', -260, -180 end end
                     if k == 'GetStringWidth' then return function() return 40 end end
                     if k == 'GetWidth' then return function() return 180 end end
@@ -152,7 +154,9 @@ def test_event_registration_and_preview_lifecycle():
     res = lua.eval("""
         (function()
             local rc = OldKraken.RaidCooldowns
-            rc:Initialize()
+            assert(OldKraken.events.READY == nil, 'must not subscribe to nonexistent READY event')
+            assert(type(OldKraken.events.INITIALIZED) == 'function', 'must subscribe to INITIALIZED')
+            OldKraken.events.INITIALIZED()
             local evFrame = _createdFrames[1]
             assert(evFrame ~= nil, 'eventFrame must be created')
 
@@ -167,7 +171,7 @@ def test_event_registration_and_preview_lifecycle():
             assert(#_globalFrameNames == 0, 'must not create named global frame')
             assert(evFrame._events.UNIT_SPELLCAST_SUCCEEDED == nil, 'preview must not register live casts')
 
-            local widget = _createdFrames[2]
+            local widget = _createdFrames[3]
             assert(widget and widget:IsShown(), 'preview widget shown')
             assert(widget:GetScript('OnUpdate') ~= nil, 'OnUpdate active while sample timers tick')
 
@@ -191,7 +195,12 @@ def test_event_registration_and_preview_lifecycle():
             assert(evFrame._unitEvents.UNIT_SPELLCAST_SUCCEEDED == nil, 'RegisterUnitEvent must not be used')
 
             -- Verify multiple units tracked simultaneously + non-group units ignored
+            local selfFrame = _createdFrames[2]
+            assert(selfFrame ~= nil, 'selfCastFrame must be created')
+            -- eventFrame skips player when selfCastFrame is active (no double processing)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player', nil, 29166)
+            assert(rc:GetActiveTimers()['Leader:innervate'] == nil, 'eventFrame must skip player when selfCastFrame handles it')
+            selfFrame._scripts.OnEvent(selfFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player', nil, 29166)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid1', nil, 871)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid20', nil, 20484)
             evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'party4', nil, 29166)
@@ -292,8 +301,444 @@ def test_record_cast_base_and_alt_rank():
     assert res is True
 
 
+def test_talent_filtering():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local specs = {
+                DiscPriest = { name = 'Discipline', points = '31/20/0' },
+                ShadowPriest = { name = 'Shadow', points = '13/0/38' },
+                RestoShaman = { name = 'Restoration', points = '0/11/40' },
+                HybridShaman = { name = 'Elemental', points = '35/0/16' },
+                EleShaman = { name = 'Elemental', points = '31/5/15' },
+                BalanceDruid = { name = 'Balance', points = '31/0/20' },
+                FuryWar = { name = 'Fury', points = '17/34/0' },
+                ProtWar = { name = 'Protection', points = '11/5/35' },
+            }
+            OldKraken.Communication = {
+                GetRosterSpec = function(_, name) return specs[name] end,
+            }
+            local knownSelf = { [10060] = false }
+            IsPlayerSpell = function(id) return knownSelf[id] == true end
+
+            local roster = {
+                { 'SelfPriest', 'PRIEST' },
+                { 'DiscPriest', 'PRIEST' },
+                { 'ShadowPriest', 'PRIEST' },
+                { 'MysteryPriest', 'PRIEST' },
+                { 'RestoShaman', 'SHAMAN' },
+                { 'HybridShaman', 'SHAMAN' },
+                { 'EleShaman', 'SHAMAN' },
+                { 'BalanceDruid', 'DRUID' },
+                { 'FuryWar', 'WARRIOR' },
+                { 'ProtWar', 'WARRIOR' },
+                { 'LockOne', 'WARLOCK' },
+            }
+            _inRaid = true
+            _groupMembers = #roster
+            UnitName = function(u)
+                if u == 'player' then return 'SelfPriest' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                return i and roster[i] and roster[i][1] or nil
+            end
+            UnitClass = function(u)
+                if u == 'player' then return 'Priest', 'PRIEST' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                local cf = i and roster[i] and roster[i][2] or nil
+                return cf, cf
+            end
+            GetRaidRosterInfo = function(i)
+                local m = roster[i]
+                if not m then return nil end
+                return m[1], 0, 1, 60, m[2], m[2]
+            end
+
+            OldKraken.events.INITIALIZED()
+            rc:Show()
+            local widget = _createdFrames[3]
+            assert(widget and widget:IsShown(), 'widget shown')
+            rc:ToggleLayout() -- columns mode
+
+            local function collectShownNames()
+                local out = {}
+                for _, f in ipairs(_createdFrames) do
+                    if type(f.nameLbl) == 'table' and type(f.nameLbl.GetText) == 'function' and f.IsShown and f:IsShown() then
+                        local n = f.nameLbl:GetText()
+                        if n and n ~= '' then
+                            out[n] = (out[n] or 0) + 1
+                        end
+                    end
+                end
+                return out
+            end
+
+            local shown = collectShownNames()
+            assert(shown.SelfPriest == nil, 'Shadow player must not show Power Infusion')
+            assert(shown.ShadowPriest == nil, 'ShadowPriest (13/0/38) must not show Power Infusion')
+            assert(shown.MysteryPriest == nil, 'Unknown Priest must not show Power Infusion before cast')
+            assert(shown.DiscPriest == 1, 'DiscPriest (31/20/0) must show Power Infusion')
+            assert(shown.RestoShaman == 1, 'RestoShaman (0/11/40) must show Mana Tide')
+            assert(shown.HybridShaman == 1, 'HybridShaman (35/0/16) must show Mana Tide on Forever (16pt)')
+            assert(shown.EleShaman == nil, 'EleShaman (31/5/15) must not show Mana Tide (below 16pt)')
+            assert(shown.BalanceDruid == 3, 'BalanceDruid always shows baseline Rebirth + Innervate + Tranquility')
+            assert(shown.FuryWar == 2, 'FuryWar (17/34/0) shows SW + CS, not Last Stand')
+            assert(shown.ProtWar == 3, 'ProtWar (11/5/35) shows SW + LS + CS')
+            assert(shown.LockOne == 1, 'Warlock always shows baseline Soulstone')
+
+            -- Casting a talent spell confirms it for MysteryPriest
+            assert(rc:RecordCast('raid4', 10060, 'MysteryPriest', 'PRIEST') == true, 'PI cast recorded')
+            shown = collectShownNames()
+            assert(shown.MysteryPriest == 1, 'MysteryPriest now tracked after real cast')
+
+            -- ROSTER_ADDON_CHANGED refreshes when ShadowPriest respecs to Disc
+            specs.ShadowPriest = { name = 'Discipline', points = '31/20/0' }
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            shown = collectShownNames()
+            assert(shown.ShadowPriest == 1, 'Respecced Disc priest appears after ROSTER_ADDON_CHANGED')
+
+            -- Confirmed talent key is invalidated when a player changes spec and loses the talent (without calling Reset)
+            specs.MysteryPriest = { name = 'Discipline', points = '31/20/0' }
+            OldKraken.events.ROSTER_ADDON_CHANGED() -- establishes baseline spec points
+            _now = 1000 -- expire the earlier PI timer so only confirmedTalentKeys/spec decides visibility
+            specs.MysteryPriest = { name = 'Shadow', points = '13/0/38' }
+            OldKraken.events.ROSTER_ADDON_CHANGED() -- respec invalidates confirmedTalentKeys for MysteryPriest
+            shown = collectShownNames()
+            assert(shown.MysteryPriest == nil, 'Respecced MysteryPriest must not keep stale PI confirmation')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_secret_values_ignored():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local secretMarker = 999999
+            issecretvalue = function(v) return v == secretMarker or v == 'secret_unit' end
+            OldKraken.events.INITIALIZED()
+            rc:Show()
+            local evFrame = _createdFrames[1]
+            assert(rc:RecordCast('raid3', secretMarker, 'ShamanOne', 'SHAMAN') == false, 'secret spellId must be ignored safely')
+            evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'raid3', nil, secretMarker)
+            evFrame._scripts.OnEvent(evFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'secret_unit', nil, 16190)
+            assert(next(rc:GetActiveTimers()) == nil, 'no timers created from secret values')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_rcd_sync():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            local allowSend = true
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+            }
+            -- Solo cast must NOT broadcast
+            _inRaid = false
+            _isInGroup = false
+            assert(rc:RecordCast('player', 29166) == true, 'solo player cast recorded')
+            assert(#sent == 0, 'solo cast must not send RCD')
+
+            -- In raid: broadcasts RCD once (1s dedup)
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = 3
+            GetRaidRosterInfo = function(i)
+                if i == 1 then return 'Leader', 2, 1, 60, 'Druid', 'DRUID' end
+                if i == 2 then return 'TankOne', 0, 1, 60, 'Warrior', 'WARRIOR' end
+                if i == 3 then return 'ShamanThree', 0, 4, 60, 'Shaman', 'SHAMAN' end
+                return nil
+            end
+            _now = 200
+            assert(rc:RecordCast('player', 29166) == true, 'raid player cast recorded')
+            assert(rc:RecordCast('player', 29166) == true, 'duplicate player cast within 1s')
+            assert(#sent == 1, 'must dedup RCD within 1s')
+            assert(sent[1].kind == 'RCD' and sent[1].payload == 'innervate^360', 'valid RCD payload')
+
+            -- Receiving valid RCD from raid3 starts timer even if raid3 spellId was secret
+            assert(rc:ReceiveSync('ShamanThree-Realm', nil, 'mana_tide^300') == true, 'valid remote RCD accepted')
+            local st = rc:GetActiveTimers()['ShamanThree:mana_tide']
+            assert(st and st.classFile == 'SHAMAN' and st.cd == 300 and st.expiresAt == 500, 'remote Mana Tide tracked')
+
+            -- Semantic inbound dedup: replayed RCD within 2s must not push expiresAt
+            _now = 201
+            assert(rc:ReceiveSync('ShamanThree-Realm', nil, 'mana_tide^300') == false, 'duplicate RCD within 2s rejected')
+            assert(rc:GetActiveTimers()['ShamanThree:mana_tide'].expiresAt == 500, 'expiresAt must remain unchanged')
+
+            -- Out-of-range cd must be strictly rejected (not replaced with default)
+            _now = 210
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^5') == false, 'cd < 10 rejected')
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^99999') == false, 'cd > 7200 rejected')
+            assert(rc:ReceiveSync('ShamanThree', nil, 'mana_tide^abc') == false, 'non-numeric cd rejected')
+
+            -- Receiving invalid/malformed/unknown RCD rejected safely
+            assert(rc:ReceiveSync('ShamanThree', nil, 'unknown_spell^300') == false, 'unknown spellKey rejected')
+            assert(rc:ReceiveSync('ShamanThree', nil, 'badpayload') == false, 'malformed payload rejected')
+            assert(rc:ReceiveSync('', nil, 'mana_tide^300') == false, 'empty sender rejected')
+            -- Sender not present in current raid/party roster must be rejected strictly
+            assert(rc:ReceiveSync('Stranger-Realm', nil, 'mana_tide^300') == false, 'unknown sender outside roster rejected')
+            assert(rc:GetActiveTimers()['Stranger:mana_tide'] == nil, 'no timer created for unknown sender')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_filter_popup_and_toggle():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            local allowSend = true
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = 2
+            GetRaidRosterInfo = function(i)
+                if i == 1 then return 'DruidOne', 2, 1, 60, 'Druid', 'DRUID' end
+                if i == 2 then return 'LockOne', 0, 1, 60, 'Warlock', 'WARLOCK' end
+                return nil
+            end
+            UnitName = function(u)
+                if u == 'player' then return 'DruidOne' end
+                return nil
+            end
+            UnitClass = function(u)
+                if u == 'player' then return 'Druid', 'DRUID' end
+                return nil
+            end
+
+            OldKraken.events.INITIALIZED()
+            rc:Show()
+            assert(rc:IsSpellTracked('innervate') == true, 'default tracked')
+            assert(rc:SetSpellTracked('innervate', false) == true, 'disable innervate')
+            assert(rc:IsSpellTracked('innervate') == false, 'innervate now disabled')
+            assert(rc:SetSpellTracked('unknown_key', false) == false, 'unknown key rejected')
+
+            -- Even when locally hidden, player cast STILL records and broadcasts RCD to raid
+            assert(rc:RecordCast('player', 29166) == true, 'hidden player cast still recorded')
+            assert(rc:GetActiveTimers()['DruidOne:innervate'] ~= nil, 'timer preserved while hidden')
+            assert(#sent == 1 and sent[1].kind == 'RCD' and sent[1].payload == 'innervate^360', 'RCD still broadcast')
+
+            -- SetAllSpellsTracked(false/true)
+            assert(rc:SetAllSpellsTracked(false) == true, 'disable all')
+            assert(rc:IsSpellTracked('soulstone') == false, 'soulstone disabled')
+            assert(rc:SetAllSpellsTracked(true) == true, 'enable all')
+            assert(rc:IsSpellTracked('innervate') == true and rc:IsSpellTracked('soulstone') == true, 'all re-enabled')
+
+            -- Filter popup lifecycle
+            local beforePop = #_createdFrames
+            assert(rc:ToggleFilter() == true, 'open filter popup')
+            local pop = _createdFrames[beforePop + 1]
+            assert(pop and pop:IsShown(), 'filter popup shown')
+            assert(rc:ToggleFilter() == true, 'close filter popup')
+            assert(not pop:IsShown(), 'filter popup hidden')
+            assert(rc:ShowFilter() == true and pop:IsShown(), 're-open filter popup')
+            assert(rc:Hide() == true and not pop:IsShown(), 'hiding widget closes filter popup')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_real_cooldown_duration():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            local allowSend = true
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = 1
+            _now = 100
+            local cdInfo = { duration = 180 } -- e.g., Forever Last Stand 3m instead of Classic 8m
+            C_Spell.GetSpellCooldown = function(id)
+                if id == 12975 then return cdInfo end
+                return nil
+            end
+            assert(rc:RecordCast('player', 12975) == true, 'Last Stand recorded')
+            local t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 180 and t.expiresAt == 280, 'uses real 180s cooldown duration')
+            assert(#sent == 1 and sent[1].payload == 'last_stand^180', 'broadcasts real 180s cooldown')
+
+            -- Deferred C_Timer.After path: initial cast reads GCD (1.5s -> fallback), 0.05s later reads real 240s
+            local timers = {}
+            C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+            cdInfo = { duration = 1.5 }
+            _now = 200
+            assert(rc:RecordCast('player', 12975) == true, 'deferred Last Stand recorded')
+            cdInfo = { duration = 240 }
+            assert(#timers == 1, 'schedules 0.05s cooldown read')
+            timers[1]()
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 240 and t.expiresAt == 440, 'updates local timer to real 240s cooldown')
+            assert(#sent == 2 and sent[2].payload == 'last_stand^240', 'broadcasts real 240s cooldown')
+
+            -- Secret duration falls back cleanly to def.cd
+            local secretDur = 555
+            issecretvalue = function(v) return v == secretDur end
+            cdInfo = { duration = secretDur }
+            C_Timer = nil
+            _now = 300
+            assert(rc:RecordCast('player', 12975) == true, 'secret duration cast recorded')
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 480 and t.expiresAt == 780, 'secret duration falls back to def.cd')
+
+            -- Stale deferred callback must NOT overwrite a newer timer entry for the same key
+            issecretvalue = nil
+            local staleTimers = {}
+            C_Timer = { After = function(_, fn) staleTimers[#staleTimers + 1] = fn end }
+            cdInfo = { duration = 180 }
+            _now = 400
+            assert(rc:RecordCast('player', 12975) == true, 'first cast schedules deferred read')
+            local firstCb = staleTimers[1]
+            local sentBefore = #sent
+            _now = 405
+            cdInfo = { duration = 300 }
+            assert(rc:RecordCast('player', 12975) == true, 'replacement cast creates new timer entry')
+            firstCb() -- stale callback from first cast must be ignored
+            t = rc:GetActiveTimers()['Leader:last_stand']
+            assert(t and t.cd == 300 and t.expiresAt == 705, 'stale callback must not overwrite newer timer')
+            assert(#sent == sentBefore, 'stale callback must not broadcast')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_rcdk_exact_talents():
+    lua = make_event_env()
+    res = lua.eval("""
+        (function()
+            local rc = OldKraken.RaidCooldowns
+            local sent = {}
+            local allowSend = true
+            OldKraken.Communication = {
+                SendProtocol = function(_, kind, payload)
+                    if not allowSend then return false, 'transport unavailable' end
+                    sent[#sent + 1] = { kind = kind, payload = payload }
+                    return true
+                end,
+                GetRosterSpec = function(_, name)
+                    if name == 'DiscNoPI' then return { name = 'Discipline', points = '31/20/0' } end
+                    if name == 'DiscWithPI' then return { name = 'Discipline', points = '31/20/0' } end
+                    return nil
+                end,
+            }
+            local knownSelf = { [12975] = true, [16190] = false, [10060] = false }
+            IsPlayerSpell = function(id) return knownSelf[id] == true end
+            local roster = {
+                { 'ProtSelf', 'WARRIOR' },
+                { 'DiscNoPI', 'PRIEST' },
+                { 'DiscWithPI', 'PRIEST' },
+            }
+            _inRaid = true
+            _isInGroup = true
+            _groupMembers = #roster
+            _now = 100
+            UnitName = function(u)
+                if u == 'player' then return 'ProtSelf' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                return i and roster[i] and roster[i][1] or nil
+            end
+            UnitClass = function(u)
+                if u == 'player' then return 'Warrior', 'WARRIOR' end
+                local i = tonumber(tostring(u):match('^raid(%d+)$'))
+                local cf = i and roster[i] and roster[i][2] or nil
+                return cf, cf
+            end
+            GetRaidRosterInfo = function(i)
+                local m = roster[i]
+                if not m then return nil end
+                return m[1], 0, 1, 60, m[2], m[2]
+            end
+
+            OldKraken.events.INITIALIZED()
+            -- Reset throttle state and test failed initial send -> immediate retry succeeds
+            rc:Reset()
+            sent = {}
+            allowSend = false
+            _now = 100
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 0, 'failed send must not consume throttle window')
+            allowSend = true
+            _now = 102
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 1 and sent[1].kind == 'RCDK' and sent[1].payload == 'last_stand', 'retries and broadcasts exact known talent CDs after failed send')
+            -- Same payload within 10s AFTER a successful send is throttled
+            _now = 105
+            OldKraken.events.ROSTER_ADDON_CHANGED()
+            assert(#sent == 1, 'identical RCDK throttled within 10s')
+
+            rc:Show()
+            rc:ToggleLayout() -- columns
+            local function collectShownNames()
+                local out = {}
+                for _, f in ipairs(_createdFrames) do
+                    if type(f.nameLbl) == 'table' and type(f.nameLbl.GetText) == 'function' and f.IsShown and f:IsShown() then
+                        local n = f.nameLbl:GetText()
+                        if n and n ~= '' then out[n] = (out[n] or 0) + 1 end
+                    end
+                end
+                return out
+            end
+
+            -- Before RCDK: heuristic shows PI for both DiscNoPI and DiscWithPI
+            local shown = collectShownNames()
+            assert(shown.DiscNoPI == 1 and shown.DiscWithPI == 1, 'fallback heuristic before RCDK')
+
+            -- Exact RCDK beats points heuristic
+            assert(rc:ReceiveKnownSync('DiscNoPI-Realm', nil, '-') == true, 'RCDK none accepted')
+            assert(rc:ReceiveKnownSync('DiscWithPI-Realm', nil, 'power_infusion') == true, 'RCDK PI accepted')
+            shown = collectShownNames()
+            assert(shown.DiscNoPI == nil, 'exact RCDK hides PI even with 31 Disc points')
+            assert(shown.DiscWithPI == 1, 'exact RCDK shows PI when actually learned')
+
+            -- Validation: reject unknown sender, baseline spell, malformed key
+            assert(rc:ReceiveKnownSync('Stranger-Realm', nil, 'power_infusion') == false, 'unknown sender rejected')
+            assert(rc:ReceiveKnownSync('DiscNoPI', nil, 'innervate') == false, 'non-talent key rejected')
+            assert(rc:ReceiveKnownSync('DiscNoPI', nil, 'bad_key') == false, 'unknown key rejected')
+            return true
+        end)()
+    """)
+    assert res is True
+
+
 if __name__ == "__main__":
     test_toc_and_rules()
     test_record_cast_base_and_alt_rank()
     test_event_registration_and_preview_lifecycle()
+    test_talent_filtering()
+    test_secret_values_ignored()
+    test_rcd_sync()
+    test_filter_popup_and_toggle()
+    test_real_cooldown_duration()
+    test_rcdk_exact_talents()
     print("RaidCooldowns MVP checks passed")

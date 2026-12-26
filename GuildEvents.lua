@@ -411,6 +411,9 @@ local function restoreMeta(valid, saved)
     end
     if saved.staticOnly == true then valid.staticOnly = true end
     if saved.staticOrigin == true and valid.owner == identity then valid.staticOrigin = true end
+    if valid.owner == identity and type(saved.sourceStaticId) == 'string' and saved.sourceStaticId ~= '' then
+        valid.sourceStaticId = saved.sourceStaticId
+    end
     if type(saved.metaRev) == 'number' and saved.metaRev == valid.rev then valid.metaRev = saved.metaRev end
     if saved.hasMeta == true or hasEventMeta(valid) then valid.hasMeta = true end
 end
@@ -893,7 +896,129 @@ function Events:CanManageSignups(key)
     return active and canManageSignups(events[key], identity) or false
 end
 
-function Events:Create(title, description, when, kind, size, activity, initialRoster, staticOnly)
+local EVENT_ROLE_TO_ROTATION = { tank = 'T', healer = 'H', dps = 'D' }
+
+local function buildEventRotationTarget(key, e)
+    if not active or not storage or type(key) ~= 'string' or type(e) ~= 'table' then return nil end
+    if e.owner ~= identity or e.cancelled or e.relayed then return nil end
+    if type(storage.rotations) ~= 'table' then storage.rotations = {} end
+    if type(storage.rotations[key]) ~= 'table' then storage.rotations[key] = {} end
+    local classes = participantClasses()
+    local names = {}
+    if type(e.people) == 'table' then
+        for name in pairs(e.people) do
+            if type(name) == 'string' and name ~= '' then
+                names[#names + 1] = name
+            end
+        end
+    end
+    table.sort(names)
+    local roster = {}
+    for i = 1, #names do
+        local name = names[i]
+        local st = type(e.statuses) == 'table' and e.statuses[name] or nil
+        local att = type(e.attendance) == 'table' and e.attendance[name] or nil
+        if att ~= 'maybe' and (st == 'accepted' or st == 'reserve') then
+            local eventRole = e.people[name]
+            roster[#roster + 1] = {
+                name = name,
+                classFile = classes and classes[name] or nil,
+                role = EVENT_ROLE_TO_ROTATION[eventRole],
+                reserve = (st == 'reserve'),
+            }
+        end
+    end
+    return {
+        id = 'event:' .. key,
+        name = e.title or '',
+        size = tonumber(e.size) or 20,
+        roster = roster,
+        rotations = storage.rotations[key],
+        isEvent = true,
+        pruneUnlisted = true,
+    }
+end
+
+function Events:GetRotationTarget(key)
+    local e = type(key) == 'string' and events[key] or nil
+    if not e then return nil end
+    return buildEventRotationTarget(key, e)
+end
+
+function Events:GetNearestOwnedEventKey()
+    if not active then return nil end
+    local now = type(GetServerTime) == 'function' and GetServerTime() or 0
+    local bestRaidKey, bestRaidDist = nil, nil
+    local bestAnyKey, bestAnyDist = nil, nil
+    for key, e in pairs(events) do
+        if type(e) == 'table' and e.owner == identity and not e.cancelled and not e.relayed then
+            local w = tonumber(e.when) or 0
+            -- Prefer ongoing or upcoming events (allow up to 3h after start)
+            if w >= now - 10800 then
+                local dist = math.abs(w - now)
+                if e.kind == 'raid' then
+                    if not bestRaidDist or dist < bestRaidDist then
+                        bestRaidKey, bestRaidDist = key, dist
+                    end
+                end
+                if not bestAnyDist or dist < bestAnyDist then
+                    bestAnyKey, bestAnyDist = key, dist
+                end
+            end
+        end
+    end
+    return bestRaidKey or bestAnyKey
+end
+
+function Events:OpenRotation(key)
+    local target = self:GetRotationTarget(key)
+    if not target then return false end
+    local statics = OldKraken.GuildStatics
+    if not statics or type(statics.OpenRotationForTarget) ~= 'function' then return false end
+    local opened = statics:OpenRotationForTarget(target, 'events')
+    if opened and type(statics.SetLastRotationSource) == 'function' then
+        statics:SetLastRotationSource('event', key)
+    end
+    return opened
+end
+
+local function addRosterMembersToEvent(e, roster)
+    if type(e) ~= 'table' or type(roster) ~= 'table' then return 0 end
+    e.people = type(e.people) == 'table' and e.people or {}
+    e.statuses = type(e.statuses) == 'table' and e.statuses or {}
+    local existing, accepted = 0, 0
+    for name in pairs(e.people) do
+        existing = existing + 1
+        if (e.statuses[name] or 'accepted') == 'accepted' then
+            accepted = accepted + 1
+        end
+    end
+    local maxPeople = 100
+    local maxSize = tonumber(e.size) or 20
+    local added = 0
+    for _, member in ipairs(roster) do
+        if existing + added >= maxPeople then break end
+        if type(member) == 'table' and validText(member.name, 1, 128) and roles[member.role] and not e.people[member.name] then
+            local st = member.status == 'reserve' and 'reserve' or 'accepted'
+            if st == 'accepted' and accepted >= maxSize then
+                st = 'reserve'
+            end
+            local prevRole, prevStatus = e.people[member.name], e.statuses[member.name]
+            e.people[member.name] = member.role
+            e.statuses[member.name] = st
+            if #encode(e) > 2560 then
+                e.people[member.name] = prevRole
+                e.statuses[member.name] = prevStatus
+                break
+            end
+            added = added + 1
+            if st == 'accepted' then accepted = accepted + 1 end
+        end
+    end
+    return added
+end
+
+function Events:Create(title, description, when, kind, size, activity, initialRoster, staticOnly, sourceStaticId)
     if not active or count(events) >= 100 then return false end
     local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
     if not validSize then return false end
@@ -907,28 +1032,12 @@ function Events:Create(title, description, when, kind, size, activity, initialRo
     elseif hasInitialRoster then
         e.staticOrigin = true
     end
+    if type(sourceStaticId) == 'string' and sourceStaticId ~= '' then
+        e.sourceStaticId = sourceStaticId
+        e.staticOrigin = true
+    end
     if type(initialRoster) == 'table' then
-        local added = 0
-        local accepted = 0
-        for _, member in ipairs(initialRoster) do
-            if added >= 100 then break end
-            if type(member) == 'table' and validText(member.name, 1, 128) and roles[member.role] and not e.people[member.name] then
-                local st = member.status == 'reserve' and 'reserve' or 'accepted'
-                if st == 'accepted' and accepted >= validSize then
-                    st = 'reserve'
-                end
-                local prevRole, prevStatus = e.people[member.name], e.statuses[member.name]
-                e.people[member.name] = member.role
-                e.statuses[member.name] = st
-                if #encode(e) > 2560 then
-                    e.people[member.name] = prevRole
-                    e.statuses[member.name] = prevStatus
-                    break
-                end
-                added = added + 1
-                if st == 'accepted' then accepted = accepted + 1 end
-            end
-        end
+        addRosterMembersToEvent(e, initialRoster)
     end
     local key=eventKey(identity,id); events[key]=e; directEvents[key]=e; dirty[key]=true; newDirty[key]=true
     if hasEventMeta(e) then metaDirty[key]=true end
@@ -1101,7 +1210,9 @@ function Events:Cancel(key)
     if not fitCancellation(e) then
         e.cancelled=false; e.rev=e.rev-1; e.notes, e.attendance, e.staticOnly = prevNotes, prevAttendance, prevStaticOnly; return false
     end
-    metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true; save(); fire(); return true
+    metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true
+    if storage and type(storage.rotations) == 'table' then storage.rotations[key] = nil end
+    save(); fire(); return true
 end
 function Events:SetStaticOnly(key, enabled)
     local e = events[key]
@@ -1121,6 +1232,83 @@ function Events:SetStaticOnly(key, enabled)
     save()
     fire()
     return true
+end
+function Events:GetStaticSyncCandidates(key)
+    local e = events[key]
+    if not active or not e or e.owner ~= identity or e.cancelled or e.relayed then return {} end
+    local statics = OldKraken.GuildStatics
+    if not statics then return {} end
+    if type(e.sourceStaticId) == 'string' and e.sourceStaticId ~= '' and type(statics.GetStatic) == 'function' then
+        local linked = statics:GetStatic(e.sourceStaticId)
+        if type(linked) == 'table' and linked.rl == identity then
+            return { linked }
+        end
+    end
+    local out = {}
+    if type(statics.ListStatics) == 'function' then
+        local list = statics:ListStatics()
+        if type(list) == 'table' then
+            for i = 1, #list do
+                local s = list[i]
+                if type(s) == 'table' and s.rl == identity then
+                    out[#out + 1] = s
+                end
+            end
+        end
+    end
+    return out
+end
+function Events:AddMissingFromStatic(key, staticId)
+    local e = events[key]
+    if not active or not e then return false, 'not_found' end
+    if e.owner ~= identity or e.cancelled or e.relayed then return false, 'not_owner' end
+    if e.staticOnly ~= true then return false, 'not_static_only' end
+    if type(e.rev) ~= 'number' or e.rev % 1 ~= 0 or e.rev < 1 or e.rev >= MAX_REV then return false, 'max_rev' end
+    local statics = OldKraken.GuildStatics
+    if not statics then return false, 'no_statics' end
+    local s = nil
+    local targetId = (type(staticId) == 'string' and staticId ~= '') and staticId or e.sourceStaticId
+    if type(targetId) == 'string' and targetId ~= '' and type(statics.GetStatic) == 'function' then
+        local candidate = statics:GetStatic(targetId)
+        if type(candidate) == 'table' and candidate.rl == identity then
+            s = candidate
+        end
+    end
+    if not s and not (type(staticId) == 'string' and staticId ~= '') then
+        local candidates = self:GetStaticSyncCandidates(key)
+        if #candidates == 1 then
+            s = candidates[1]
+        elseif #candidates > 1 then
+            return false, 'choose_static'
+        end
+    end
+    if not s then return false, 'no_static' end
+    local linkChanged = false
+    if type(s.id) == 'string' and s.id ~= '' and e.sourceStaticId ~= s.id then
+        e.sourceStaticId = s.id
+        e.staticOrigin = true
+        linkChanged = true
+    end
+    local roster = nil
+    if type(statics.BuildEventSeed) == 'function' then
+        local seed = statics:BuildEventSeed(s)
+        roster = seed and seed.roster or nil
+    end
+    if type(roster) ~= 'table' or #roster == 0 then
+        if linkChanged then save() end
+        return true, 0, s.name
+    end
+    local added = addRosterMembersToEvent(e, roster)
+    if added > 0 then
+        e.rev = e.rev + 1
+        dirty[key] = true
+        if hasEventMeta(e) then metaDirty[key] = true end
+        save()
+        fire()
+    elseif linkChanged then
+        save()
+    end
+    return true, added, s.name
 end
 function Events:Signup(key, role, attendance, note)
     local e=events[key]
@@ -1734,8 +1922,8 @@ end
 local function readableFont(text,size)
     local font = OldKraken.UIStyle and OldKraken.UIStyle.FontPath and OldKraken.UIStyle.FontPath() or (type(text.GetFont)=='function' and text:GetFont() or nil)
     if type(font)~='string' or font=='' then font=STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF' end
-    text:SetFont(font,size,'OUTLINE')
-    text:SetShadowColor(0,0,0,0.9); text:SetShadowOffset(1,-1)
+    text:SetFont(font,size,'')
+    text:SetShadowColor(0,0,0,0.5); text:SetShadowOffset(1,-1)
 end
 local function largeRoleIcon(role,size)
     return ((catalog.roleIcons[role] or ''):gsub(':16:16:',':'..size..':'..size..':',1))
@@ -2142,17 +2330,26 @@ refresh=function()
         local canJoin=not e.relayed and not pending and not blockedByStatic and (not e.people[identity] or e.statuses[identity]=='rejected')
         local hasReannounce = window.reannounce and window.reannounce:IsShown()
         local canToggleStatic = own and not e.cancelled and not e.relayed and (e.staticOnly == true or e.staticOrigin == true)
+        local canSyncStatic = own and not e.cancelled and not e.relayed and e.staticOnly == true
         if window.staticToggle then
             window.staticToggle:SetShown(canToggleStatic)
             if canToggleStatic then
                 window.staticToggle:SetText(e.staticOnly == true and T('Відкрити донабір') or T('Закрити для статика'))
             end
         end
+        if window.staticSyncBtn then
+            window.staticSyncBtn:SetShown(canSyncStatic)
+        end
+        local canOpenRotation = own and not e.cancelled and not e.relayed
+        if window.rotationBtn then
+            window.rotationBtn:SetShown(canOpenRotation)
+        end
         window.join:SetShown(canJoin)
         window.roleSelector:SetShown(canJoin)
         if window.detailsScroll then
-            local staticExtraH = (canToggleStatic and not canJoin) and 34 or 0
-            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or (432 - staticExtraH)) or (canJoin and 250 or (284 - staticExtraH))
+            local extraBottomH = ((canToggleStatic or canOpenRotation or canSyncStatic) and not canJoin) and 34 or 0
+            local extraJoinTopH = (canJoin and canSyncStatic and window.embedded) and 32 or 0
+            local viewH = window.embedded and (canJoin and ((hasReannounce and 360 or 394) - extraJoinTopH) or (432 - extraBottomH)) or (canJoin and 250 or (284 - extraBottomH))
             window.detailsScroll:SetHeight(viewH)
             if window.detailsScroll.UpdateScrollChildRect then window.detailsScroll:UpdateScrollChildRect() end
             local contentH = window.detailsContent and window.detailsContent:GetHeight() or 250
@@ -2180,13 +2377,83 @@ refresh=function()
             local dw = window.detailsWidth or 400
             local reJoinY = window.embedded and -484 or (window.leaveY - 39)
             local reJoinH = window.embedded and 28 or 32
-            if window.staticToggle and window.staticToggle:IsShown() then
-                local stW = math.min(170, math.max(138, dw - 150))
-                local stY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
-                local stX = canJoin and (window.leaveBaseX + dw - 138 - stW - 6) or (window.leaveBaseX + dw - stW)
+            local cancelW = dw >= 380 and 138 or 118
+            local stShown = window.staticToggle and window.staticToggle:IsShown()
+            local rotShown = window.rotationBtn and window.rotationBtn:IsShown()
+            local syncShown = window.staticSyncBtn and window.staticSyncBtn:IsShown()
+            local rowY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
+            local rowH = canJoin and reJoinH or 28
+            local rowRightEdge = canJoin and (window.leaveBaseX + dw - cancelW - 6) or (window.leaveBaseX + dw)
+            local availW = math.max(100, rowRightEdge - window.leaveBaseX)
+            local stX, stW = nil, nil
+            local rotX, rotY, rotW = nil, rowY, nil
+            local syncX, syncY, syncW = nil, rowY, nil
+            local grid2x2 = canJoin and stShown and rotShown and syncShown and hasReannounce
+            if grid2x2 then
+                local halfW = math.floor((dw - 6) / 2)
+                local topRowY = window.embedded and (reJoinY + 32) or (reJoinY - 32)
+                rotX, rotY, rotW = window.leaveBaseX, topRowY, halfW
+                syncX, syncY, syncW = window.leaveBaseX + halfW + 6, topRowY, dw - halfW - 6
+                stX, stW = window.leaveBaseX, halfW
+            elseif stShown and rotShown and syncShown and not canJoin then
+                rotW = dw >= 380 and 96 or 84
+                syncW = dw >= 380 and 120 or 106
+                stW = math.min(170, math.max(136, availW - rotW - syncW - 12))
+                stX = rowRightEdge - stW
+                syncX = stX - syncW - 6
+                rotX = math.max(window.leaveBaseX, syncX - rotW - 6)
+            elseif stShown and rotShown then
+                rotW = canJoin and math.min(96, math.max(82, math.floor(availW * 0.36))) or 104
+                stW = canJoin and math.max(120, availW - rotW - 6) or math.min(170, math.max(138, availW - rotW - 6))
+                stX = rowRightEdge - stW
+                rotX = math.max(window.leaveBaseX, stX - rotW - 6)
+                if syncShown then
+                    syncW = math.min(126, availW)
+                    syncX = rowRightEdge - syncW
+                    syncY = window.embedded and (reJoinY + 32) or (reJoinY - 32)
+                end
+            elseif stShown then
+                stW = math.min(170, math.max(138, availW))
+                stX = rowRightEdge - stW
+                if syncShown then
+                    syncW = math.min(126, availW)
+                    if not canJoin and availW >= stW + syncW + 6 then
+                        syncX = stX - syncW - 6
+                    else
+                        syncX = rowRightEdge - syncW
+                        syncY = window.embedded and (reJoinY + 32) or (reJoinY - 32)
+                    end
+                end
+            elseif rotShown then
+                rotW = math.min(104, availW)
+                rotX = rowRightEdge - rotW
+                if syncShown then
+                    syncW = math.min(126, availW)
+                    if not canJoin and availW >= rotW + syncW + 6 then
+                        syncX = rotX - syncW - 6
+                    else
+                        syncX = rowRightEdge - syncW
+                        syncY = window.embedded and (reJoinY + 32) or (reJoinY - 32)
+                    end
+                end
+            elseif syncShown then
+                syncW = math.min(126, availW)
+                syncX = rowRightEdge - syncW
+            end
+            if stShown and stX and stW then
                 window.staticToggle:ClearAllPoints()
-                window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, stY)
-                window.staticToggle:SetSize(stW, canJoin and reJoinH or 28)
+                window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, rowY)
+                window.staticToggle:SetSize(stW, rowH)
+            end
+            if rotShown and rotX and rotW then
+                window.rotationBtn:ClearAllPoints()
+                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rotY)
+                window.rotationBtn:SetSize(rotW, rowH)
+            end
+            if syncShown and syncX and syncW then
+                window.staticSyncBtn:ClearAllPoints()
+                window.staticSyncBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', syncX, syncY)
+                window.staticSyncBtn:SetSize(syncW, rowH)
             end
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
@@ -2197,9 +2464,10 @@ refresh=function()
                     window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + joinW + 6, window.leaveY)
                     window.leave:SetWidth(dw - joinW - cancelW - 12)
                     if window.reannounce then
+                        local reW = grid2x2 and (dw - math.floor((dw - 6) / 2) - 6) or cancelW
                         window.reannounce:ClearAllPoints()
-                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, reJoinY)
-                        window.reannounce:SetSize(cancelW, reJoinH)
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - reW, reJoinY)
+                        window.reannounce:SetSize(reW, reJoinH)
                     end
                     window.cancel:ClearAllPoints()
                     window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, window.leaveY)
@@ -2254,7 +2522,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; if window.staticToggle then window.staticToggle:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; if window.staticToggle then window.staticToggle:Hide() end; if window.staticSyncBtn then window.staticSyncBtn:Hide() end; if window.rotationBtn then window.rotationBtn:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         if window.attChips then for _, chip in ipairs(window.attChips) do chip:Hide() end end
         if window.signupNote then window.signupNote:Hide() end
         if not window.embedded and window.detailsScroll then window.detailsScroll:SetHeight(320) end
@@ -2691,6 +2959,73 @@ local function createWindow(parent)
         end
     end,nil,{rounded=true,height=28})
     f.staticToggle:Hide()
+    local function reportStaticSyncResult(ok, addedOrErr, staticName)
+        if ok then
+            local added = tonumber(addedOrErr) or 0
+            if added > 0 then
+                chatInfo(string.format(T('Old Kraken: додано %d учасн. зі статика «%s».'), added, staticName or ''))
+            else
+                chatInfo(T('Old Kraken: нових учасників у статику не знайдено.'))
+            end
+        elseif addedOrErr == 'no_static' or addedOrErr == 'no_statics' then
+            chatError(T('Old Kraken: не знайдено ваш статик для синхронізації ростера.'))
+        else
+            chatError(T('Old Kraken: не вдалося підтягнути учасників зі статика.'))
+        end
+    end
+    local staticSyncMenu = CreateFrame('Frame', 'OldKrakenEventsStaticSyncMenu', f, 'UIDropDownMenuTemplate')
+    f.staticSyncBtn = action(f, T('+ Із статика'), 450 + shift + detailsWidth - 296, embedded and -524 or -434, 120, function(self)
+        if not selected then return end
+        local e = events[selected]
+        if not e then return end
+        local candidates = Events:GetStaticSyncCandidates(selected)
+        if #candidates == 0 then
+            reportStaticSyncResult(false, 'no_static')
+            return
+        end
+        if #candidates == 1 or (type(e.sourceStaticId) == 'string' and e.sourceStaticId ~= '' and candidates[1].id == e.sourceStaticId) then
+            local ok, addedOrErr, staticName = Events:AddMissingFromStatic(selected, candidates[1].id)
+            reportStaticSyncResult(ok, addedOrErr, staticName)
+            return
+        end
+        local eventKeyForMenu = selected
+        if type(UIDropDownMenu_Initialize) == 'function' and type(ToggleDropDownMenu) == 'function' then
+            UIDropDownMenu_Initialize(staticSyncMenu, function(_, level)
+                for i = 1, #candidates do
+                    local cand = candidates[i]
+                    local item = UIDropDownMenu_CreateInfo()
+                    item.text = cand.name or cand.id
+                    item.notCheckable = true
+                    item.func = function()
+                        local ok, addedOrErr, staticName = Events:AddMissingFromStatic(eventKeyForMenu, cand.id)
+                        reportStaticSyncResult(ok, addedOrErr, staticName)
+                    end
+                    UIDropDownMenu_AddButton(item, level)
+                end
+            end, 'MENU')
+            ToggleDropDownMenu(1, nil, staticSyncMenu, self, 0, 0)
+        else
+            local ok, addedOrErr, staticName = Events:AddMissingFromStatic(eventKeyForMenu, candidates[1].id)
+            reportStaticSyncResult(ok, addedOrErr, staticName)
+        end
+    end, nil, { rounded = true, height = 28 })
+    f.staticSyncBtn:SetScript('OnEnter', function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+            GameTooltip:SetText(T('Підтягнути зі статика'))
+            GameTooltip:AddLine(T('Додає відсутніх учасників із ростера вашого статика (основа → прийняті, резерв → резерв). Наявні записи та відмови не змінюються.'), 1, 1, 1, true)
+            GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
+        end
+    end)
+    f.staticSyncBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    f.staticSyncBtn:Hide()
+    f.rotationBaseX = 450 + shift + detailsWidth - 110
+    f.rotationY = embedded and -524 or -434
+    f.rotationBtn = action(f, T('Ротація'), f.rotationBaseX, f.rotationY, 110, function()
+        if selected then Events:OpenRotation(selected) end
+    end, nil, { rounded = true, height = 28 })
+    f.rotationBtn:Hide()
     function f.UpdateReannounceControl()
         local e = selected and events[selected]
         local canShow = active and not f.creationMode and type(e) == 'table' and not e.cancelled and not e.relayed
@@ -3852,7 +4187,8 @@ local function createWindow(parent)
         local eventTitle = (f.title:GetText() or ''):match('^%s*(.-)%s*$')
         local initialRoster = (staticSeed and f.includeStaticRoster) and staticSeed.roster or nil
         local staticOnly = (staticSeed and f.includeStaticRoster and f.staticOnlyEvent) and true or false
-        local created, newKey = Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity, initialRoster, staticOnly)
+        local sourceStaticId = (staticSeed and f.includeStaticRoster) and staticSeed.staticId or nil
+        local created, newKey = Events:Create(f.title:GetText(), f.description:GetText(), when, currentKind, f.size:GetText(), activity, initialRoster, staticOnly, sourceStaticId)
         if created then
             if newKey then selected = newKey end
             if f.announceGuildEnabled and type(IsInGuild) == 'function' and IsInGuild() then
@@ -3889,7 +4225,7 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.staticToggle,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.staticToggle,f.staticSyncBtn,f.rotationBtn,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
     for _, chip in ipairs(f.attChips) do f.viewControls[#f.viewControls + 1] = chip end
     f.SetCreationMode=function(_,value) local nextMode=value==true; if (not nextMode or not f.creationMode) and f.ResetDraft then f:ResetDraft() end; f.creationMode=nextMode; refresh() end
     f:HookScript('OnShow', function()

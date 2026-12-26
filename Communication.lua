@@ -29,9 +29,9 @@ Communication.retryAt, Communication.backoff = 0, 0
 Communication.stats.deduplicated, Communication.stats.backpressure, Communication.stats.restarted = 0, 0, 0
 local PRIORITY = {JOIN=0,RESPONSE=0,CANCEL=0,LFGCAN=0,CEVRSVP=0,CVCANCEL=0,CEVACT=0,
     WOREQ=0,WOACT=0,WOPAY=0,WOPAYR=0,WORESULT=0,WORESR=0,
-    STAPP=0,STAPPILVL=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,
+    STAPP=0,STAPPILVL=0,STRESP=0,STDEL=0,STFAINV=0,STFAINVR=0,RCD=0,
     ANNOUNCE=1,UPDATE=1,BUMP=1,LFGPUB=1,LFGSYNC=1,WORDER=1,CVNEW=1,CVSTATE=1,CEVENT=1,CEVAST=1,CEVMETA=1,
-    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1}
+    STNEW=1,STUPD=1,STSYNC=1,STFA=1,STFARELAY=1,STFAILVL=1,RCDK=1}
 local WHISPER_MIN_VERSION = "0.5.8-alpha.2"
 local UNICAST_KINDS = { WRGET = true, WRPAGE = true, GRALT = true, STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
 local WHISPER_ONLY_KINDS = { STAPP = true, STAPPILVL = true, STRESP = true, STFAINV = true, STFAINVR = true }
@@ -125,7 +125,9 @@ local VALID_TYPES = { WODEL = true, ANNOUNCE = true, CANCEL = true, JOIN = true,
     GRALT = true, GRALTQ = true,
     STNEW = true, STUPD = true, STDEL = true, STSYNC = true, STRELAY = true, STQ = true, STAPP = true, STAPPILVL = true, STRESP = true,
     STFA = true, STFARELAY = true, STFAILVL = true, STFAINV = true, STFAINVR = true,
-    GCFG = true, GCFGQ = true }
+    GCFG = true, GCFGQ = true, RCD = true, RCDK = true }
+
+local GROUP_BROADCAST_KINDS = { RCD = true, RCDK = true }
 
 local function messageTrafficKind(message)
     if type(message) ~= 'string' then return 'INVALID' end
@@ -219,6 +221,11 @@ local function isWhisperCompatible(self, name)
 end
 
 local function resolveChannel(self, kind, target)
+    if GROUP_BROADCAST_KINDS[kind] then
+        if type(IsInRaid) == 'function' and IsInRaid() then return 'RAID', nil end
+        if type(IsInGroup) == 'function' and IsInGroup() then return 'PARTY', nil end
+        return nil, nil
+    end
     if not UNICAST_KINDS[kind] or type(target) ~= 'string' or target == '' or #target > 128 or target:find('[%z\1-\31\127]') then
         return 'GUILD', nil
     end
@@ -245,6 +252,10 @@ function Communication:SendProtocol(kind, payload, target)
     if type(guild)~='string' or guild=='' then return false,'transport unavailable' end
     if #self.queue==0 then self.pendingTransmissions={} end
     local channel, dest = resolveChannel(self, kind, target)
+    if GROUP_BROADCAST_KINDS[kind] and not channel then
+        recordTxDrop(self, kind, 'not_in_group')
+        return false, 'not in group'
+    end
     if (WHISPER_ONLY_KINDS[kind] or (kind == 'GRALT' and type(target) == 'string' and target ~= '')) and channel ~= 'WHISPER' then
         recordTxDrop(self, kind, 'whisper_unavailable')
         return false, 'whisper unavailable'
@@ -654,6 +665,8 @@ local function runPump(self)
             return
         end
         ok,result=pcall(chatInfo.SendAddonMessage,self.PREFIX,entry.message,'WHISPER',sendTarget)
+    elseif (sendChannel == 'RAID' or sendChannel == 'PARTY') then
+        ok,result=pcall(chatInfo.SendAddonMessage,self.PREFIX,entry.message,sendChannel)
     else
         sendChannel = 'GUILD'
         ok,result=pcall(chatInfo.SendAddonMessage,self.PREFIX,entry.message,'GUILD')
@@ -1820,12 +1833,18 @@ function Communication:OnAddonMessage(prefix, message, channel, sender)
     end
     if Secret(channel) or Secret(sender) then return end
     if channel ~= "GUILD" then
-        if channel ~= "WHISPER" or message:sub(1, 4) ~= "GF2^" then return end
-        local kind = message:match("^GF2%^([A-Z]+)%^")
-        if not UNICAST_KINDS[kind] then return end
-        if type(sender) ~= "string" or sender == "" or #sender > 128 then return end
-        if not self:HasRosterAddon(sender) or self.presenceGuild == '' then return end
-        if kind == 'GRALT' and not isWhisperCompatible(self, sender) then return end
+        if (channel == "RAID" or channel == "PARTY") and message:sub(1, 4) == "GF2^" then
+            local kind = message:match("^GF2%^([A-Z]+)%^")
+            if not GROUP_BROADCAST_KINDS[kind] then return end
+            if type(sender) ~= "string" or sender == "" or #sender > 128 then return end
+        else
+            if channel ~= "WHISPER" or message:sub(1, 4) ~= "GF2^" then return end
+            local kind = message:match("^GF2%^([A-Z]+)%^")
+            if not UNICAST_KINDS[kind] then return end
+            if type(sender) ~= "string" or sender == "" or #sender > 128 then return end
+            if not self:HasRosterAddon(sender) or self.presenceGuild == '' then return end
+            if kind == 'GRALT' and not isWhisperCompatible(self, sender) then return end
+        end
     elseif message:sub(1, 4) == "GF2^" then
         local kind = message:match("^GF2%^([A-Z]+)%^")
         if not kind or not VALID_TYPES[kind] then

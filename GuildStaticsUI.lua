@@ -70,7 +70,78 @@ local rotationGhostFrame = nil
 local rotationExportPopup = nil
 local rotationDragState = nil
 
+local makeLabel
+local rotationRoleMenu = nil
+local function closeRotationRoleMenu()
+    if rotationRoleMenu then
+        rotationRoleMenu:Hide()
+        rotationRoleMenu._playerName = nil
+    end
+end
+
+local function ensureRotationRoleMenu(hostParent)
+    if rotationRoleMenu then
+        rotationRoleMenu:SetParent(hostParent)
+        if rotationRoleMenu.SetFrameStrata then rotationRoleMenu:SetFrameStrata('FULLSCREEN_DIALOG') end
+        if rotationRoleMenu.SetFrameLevel then rotationRoleMenu:SetFrameLevel(150) end
+        return rotationRoleMenu
+    end
+    local c = UIStyle.Colors
+    local rowH = 22
+    local width = 132
+    local menu = CreateFrame('Frame', nil, hostParent)
+    menu:SetSize(width, rowH * 4 + 8)
+    if menu.SetFrameStrata then menu:SetFrameStrata('FULLSCREEN_DIALOG') end
+    if menu.SetFrameLevel then menu:SetFrameLevel(150) end
+    if menu.SetToplevel then menu:SetToplevel(true) end
+    if menu.SetClampedToScreen then menu:SetClampedToScreen(true) end
+    if menu.EnableMouse then menu:EnableMouse(true) end
+    if UIStyle.PanelFrame then
+        local bg = UIStyle.PanelFrame(menu, 'panelEdge')
+        bg:SetAllPoints(menu)
+        if bg.SetFrameLevel then bg:SetFrameLevel(149) end
+    else
+        UIStyle.Panel(menu, 0, 0, width, rowH * 4 + 8)
+    end
+    menu:Hide()
+    menu._rows = {}
+    for i = 1, 4 do
+        local row = CreateFrame('Button', nil, menu)
+        row:SetSize(width - 8, rowH)
+        row:SetPoint('TOPLEFT', menu, 'TOPLEFT', 4, -4 - (i - 1) * rowH)
+        if row.SetFrameLevel then row:SetFrameLevel(151) end
+        local activeBg = row:CreateTexture(nil, 'BACKGROUND')
+        activeBg:SetAllPoints(row)
+        if activeBg.SetColorTexture then
+            activeBg:SetColorTexture(c.brandGold[1], c.brandGold[2], c.brandGold[3], 0.14)
+        end
+        activeBg:Hide()
+        local hl = row:CreateTexture(nil, 'HIGHLIGHT')
+        hl:SetAllPoints(row)
+        if hl.SetColorTexture then
+            hl:SetColorTexture(c.primaryButton[1], c.primaryButton[2], c.primaryButton[3], 0.25)
+        end
+        row:SetHighlightTexture(hl)
+        local lbl = makeLabel(row, 12, false, c.text)
+        lbl:SetPoint('LEFT', row, 'LEFT', 8, 0)
+        lbl:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
+        lbl:SetJustifyH('LEFT')
+        row.activeBg = activeBg
+        row.lbl = lbl
+        row:SetScript('OnClick', function(self)
+            local cb = menu._onSelect
+            local val = self._val
+            closeRotationRoleMenu()
+            if cb then cb(val) end
+        end)
+        menu._rows[i] = row
+    end
+    rotationRoleMenu = menu
+    return menu
+end
+
 local function stopRotationDrag()
+    closeRotationRoleMenu()
     rotationDragState = nil
     if rotationGhostFrame then
         if rotationGhostFrame.SetScript then
@@ -136,7 +207,7 @@ local function reportStaticError(err)
     end
 end
 
-local function makeLabel(parent, size, bold, color)
+makeLabel = function(parent, size, bold, color)
     local fs = parent:CreateFontString(nil, 'OVERLAY', 'GameFontHighlight')
     if UIStyle.Font then UIStyle.Font(fs, size or 13, bold) end
     if color then fs:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
@@ -229,7 +300,7 @@ local function makeBackButton(parent, onClick)
     local btn = makeButton(parent, nil)
     btn:SetSize(116, 22)
     btn:SetPoint('TOPRIGHT', parent, 'TOPRIGHT', -12, -7)
-    btn:SetText(T('< До вітрини'))
+    btn:SetText(T('← До вітрини'))
     tintBorder(btn, c.brandGold, 0.55)
     local fs = type(btn.GetFontString) == 'function' and btn:GetFontString()
     if type(fs) == 'table' and type(fs.SetTextColor) == 'function' then
@@ -398,6 +469,7 @@ local function makeArmoryButton(parent, charName)
             GameTooltip:SetOwner(self, 'ANCHOR_TOP')
             GameTooltip:SetText('Armory')
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end
     end)
     btn:SetScript('OnLeave', function()
@@ -462,13 +534,27 @@ local function createStaticCard(parent, s, x, y, onAction, previewMode, opts)
     title:SetText(s.name ~= '' and s.name or T('Назва статика'))
 
     local styleCol = STYLE_COLORS[s.style] or c.brandGold
-    local sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
-    sizeBadgeFrame:SetSize(84, 22)
+    local sizeBadgeFrame
+    if type(UIStyle.PillBadge) == 'function' then
+        sizeBadgeFrame = UIStyle.PillBadge(card, T(STYLE_LABELS[s.style] or 'Прогрес'), 'neutral', {
+            width = 84, height = 22, fontSize = 11, bold = true, rounded = true,
+            customColors = { neutral = {styleCol[1], styleCol[2], styleCol[3], 1} },
+        })
+        if type(sizeBadgeFrame.fillParts) == 'table' then
+            for _, t in ipairs(sizeBadgeFrame.fillParts) do t:SetVertexColor(styleCol[1], styleCol[2], styleCol[3], 0.12) end
+        end
+        if type(sizeBadgeFrame.ringParts) == 'table' then
+            for _, t in ipairs(sizeBadgeFrame.ringParts) do t:SetVertexColor(styleCol[1], styleCol[2], styleCol[3], 0.50) end
+        end
+    else
+        sizeBadgeFrame = UIStyle.PanelFrame(card, 'panelEdge')
+        sizeBadgeFrame:SetSize(84, 22)
+        tintBorder(sizeBadgeFrame, styleCol, 0.35)
+        local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
+        sizeBadge:SetPoint('CENTER')
+        sizeBadge:SetText(T(STYLE_LABELS[s.style] or 'Прогрес'))
+    end
     sizeBadgeFrame:SetPoint('TOPRIGHT', card, 'TOPRIGHT', -12, -10)
-    tintBorder(sizeBadgeFrame, styleCol, 0.35)
-    local sizeBadge = makeLabel(sizeBadgeFrame, 11, true, styleCol)
-    sizeBadge:SetPoint('CENTER')
-    sizeBadge:SetText(T(STYLE_LABELS[s.style] or 'Прогрес'))
 
     local rlPrefix = makeLabel(card, 12, false, c.mutedText)
     rlPrefix:SetPoint('TOPLEFT', title, 'BOTTOMLEFT', 0, -5)
@@ -1241,6 +1327,7 @@ local function renderAuthor()
                 GameTooltip:SetText(signText)
                 GameTooltip:AddLine(T('Shift + клік — змінити на 5'), 0.75, 0.82, 0.9, true)
                 GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
             end)
             btn:SetScript('OnLeave', function()
                 if GameTooltip then GameTooltip:Hide() end
@@ -1376,6 +1463,7 @@ local function renderAuthor()
             GameTooltip:SetText(T('Є незбережені зміни'))
             GameTooltip:AddLine(T('Спочатку збережіть зміни, щоб надіслати актуальний анонс у гі-чат.'), 0.75, 0.82, 0.9, true)
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end)
         announceBtn:SetScript('OnLeave', function()
             if GameTooltip then GameTooltip:Hide() end
@@ -1441,6 +1529,7 @@ local function renderAuthor()
                 GameTooltip:AddLine(T('Використовується остання збережена версія статика.'), 0.95, 0.78, 0.35, true)
             end
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end)
         createEventBtn:SetScript('OnLeave', function()
             if GameTooltip then GameTooltip:Hide() end
@@ -1608,7 +1697,6 @@ local function renderAuthor()
     end
 
     -- Roster section below form (left column, framed container + 2-column member cards)
-    local NEXT_ROLE = { T = 'H', H = 'D', D = 'T' }
     local rosterPanel = track(UIStyle.PanelFrame(scrollChild, 'panelEdge'))
     rosterPanel:SetPoint('TOPLEFT', scrollChild, 'TOPLEFT', 0, leftY)
 
@@ -1700,6 +1788,7 @@ local function renderAuthor()
                         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                         GameTooltip:SetText(T('Виключити зі складу статика'))
                         GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
                     end
                 end)
                 xBtn:SetScript('OnLeave', function()
@@ -1752,6 +1841,7 @@ local function renderAuthor()
                             GameTooltip:AddLine(T('Основний склад статика вже заповнений — спочатку переведіть когось у резерв або звільніть місце.'), 1, 0.48, 0.43, true)
                         end
                         GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
                     end
                 end)
                 resBtn:SetScript('OnLeave', function()
@@ -1816,6 +1906,7 @@ local function renderAuthor()
                             GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                             GameTooltip:SetText(isMemOnline and T('Шепнути') or T('Гравець офлайн'))
                             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
                         end
                     end)
                     wBtn:SetScript('OnLeave', function()
@@ -1831,7 +1922,15 @@ local function renderAuthor()
                 local roleColored = colorWrap(T(ROLE_LABELS[m.role] or 'DPS'), ROLE_COLORS[m.role] or c.text)
                 local resTag = m.reserve == true and (' · ' .. colorWrap(T('Резерв'), c.brandGold)) or ''
                 local lineText = string.format('%s · %s%s', coloredName(m.name, m.classFile), roleColored, resTag)
+                local selfAllowedRoles = nil
                 if m.name == me then
+                    if type(Statics.GetAllowedRolesForClass) == 'function' then
+                        selfAllowedRoles = Statics:GetAllowedRolesForClass(m.classFile)
+                    else
+                        selfAllowedRoles = { 'T', 'H', 'D' }
+                    end
+                end
+                if m.name == me and selfAllowedRoles and #selfAllowedRoles > 1 then
                     local roleBtn = CreateFrame('Button', nil, mCard)
                     roleBtn:SetPoint('TOPLEFT', dot, 'RIGHT', 6, 10)
                     roleBtn:SetPoint('BOTTOMRIGHT', rightAnchor, 'BOTTOMLEFT', -6, 4)
@@ -1840,19 +1939,33 @@ local function renderAuthor()
                     mLbl:SetAllPoints(roleBtn)
                     mLbl:SetJustifyH('LEFT')
                     mLbl:SetText(lineText)
+                    local roleNames = {}
+                    for i = 1, #selfAllowedRoles do
+                        roleNames[i] = T(ROLE_LABELS[selfAllowedRoles[i]] or selfAllowedRoles[i])
+                    end
+                    local roleHint = table.concat(roleNames, ' → ')
                     roleBtn:SetScript('OnEnter', function(self)
                         if not GameTooltip then return end
                         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                         GameTooltip:SetText(T('Змінити роль'))
-                        GameTooltip:AddLine(T('Натисніть, щоб перемкнути роль: Танк → Лікар → DPS'), 0.75, 0.82, 0.9, true)
+                        GameTooltip:AddLine(string.format('%s: %s', T('Натисніть, щоб перемкнути роль'), roleHint), 0.75, 0.82, 0.9, true)
                         GameTooltip:Show()
+                        if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
                     end)
                     roleBtn:SetScript('OnLeave', function()
                         if GameTooltip then GameTooltip:Hide() end
                     end)
                     roleBtn:SetScript('OnClick', function()
                         local oldRole = m.role or 'D'
-                        local newRole = NEXT_ROLE[oldRole] or 'T'
+                        local nextIdx = 1
+                        for i = 1, #selfAllowedRoles do
+                            if selfAllowedRoles[i] == oldRole then
+                                nextIdx = (i % #selfAllowedRoles) + 1
+                                break
+                            end
+                        end
+                        local newRole = selfAllowedRoles[nextIdx] or 'D'
+                        if newRole == oldRole then return end
                         m.role = newRole
                         if m.reserve ~= true then
                             if draft.needs[oldRole] ~= nil then
@@ -3025,6 +3138,7 @@ local function renderFreeAgents()
                 GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                 GameTooltip:SetText(rLabel)
                 GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
             end)
             badge:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
             roleX = roleX + 27
@@ -3057,6 +3171,7 @@ local function renderFreeAgents()
                 GameTooltip:SetText(fa.name or '')
                 GameTooltip:AddLine(fa.note, 1, 1, 1, true)
                 GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
             end)
             noteBox:SetScript('OnLeave', function()
                 if GameTooltip then GameTooltip:Hide() end
@@ -3075,6 +3190,7 @@ local function renderFreeAgents()
                 GameTooltip:SetText(fa.name or '')
                 GameTooltip:AddLine(string.format(T('Зараз онлайн на персонажі: %s'), tostring(onlineAlias)), 1, 1, 1, true)
                 GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
             end)
             wBtn:SetScript('OnLeave', function()
                 if GameTooltip then GameTooltip:Hide() end
@@ -3132,7 +3248,13 @@ local function renderFreeAgents()
     scrollChild:SetHeight(math.abs(cursorY) + rows * (FA_CARD_H + CARD_GAP) + 20)
 end
 
+local externalRotationTarget = nil
+local externalRotationReturnPage = nil
+
 local function getActiveRotationStatic()
+    if type(externalRotationTarget) == 'table' then
+        return externalRotationTarget
+    end
     local s = selectedStaticId and Statics:GetStatic(selectedStaticId) or nil
     if s then return s end
     return nil
@@ -3387,10 +3509,20 @@ local function renderRotation()
     local backBtn = makeButton(topBar, nil, { rounded = true })
     backBtn:SetSize(88, 24)
     backBtn:SetPoint('LEFT', topBar, 'LEFT', 0, 0)
-    backBtn:SetText('< ' .. T('Назад'))
+    backBtn:SetText('← ' .. T('Назад'))
     backBtn:SetScript('OnClick', function()
         rotationSelected = nil
         rotationAddingPreset = false
+        if externalRotationTarget and externalRotationReturnPage then
+            local retPage = externalRotationReturnPage
+            externalRotationTarget = nil
+            externalRotationReturnPage = nil
+            currentView = 'browse'
+            if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+                OldKraken.UIHub:ShowPage(retPage)
+            end
+            return
+        end
         currentView = selectedStaticId and 'author' or 'browse'
         refreshUI()
     end)
@@ -3525,6 +3657,7 @@ local function renderRotation()
                 GameTooltip:AddLine(APPLY_REASON_TEXT[applyReason] or T('Недоступно зараз.'), 1.0, 0.48, 0.43, true)
             end
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end)
         applyBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
         applyBtn:SetScript('OnClick', function()
@@ -3572,6 +3705,7 @@ local function renderRotation()
                 GameTooltip:AddLine(T('Доступно лише у рейді.'), 1.0, 0.48, 0.43, true)
             end
             GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
         end)
         syncRaidBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
         syncRaidBtn:SetScript('OnClick', function()
@@ -3706,24 +3840,76 @@ local function renderRotation()
         end
         statusLbl:SetText(string.format(T('Обрано: %s — клікни інший слот або перетягни.'), srcName))
     else
-        statusLbl:SetText(T('Перетягуй гравців, клікни два слоти для обміну, ПКМ на зовнішньому гравці — задати роль.'))
+        statusLbl:SetText(T('Перетягуй гравців, клікни два слоти для обміну, ПКМ — змінити роль.'))
     end
 
     -- Drop targets collected during build for drag-and-drop hit testing
     local slotTargets = {}
     local zoneTargets = {}
 
-    local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
+    local function openRotationRoleMenu(btn, playerName, info)
+        local sameTarget = rotationRoleMenu and rotationRoleMenu:IsShown() and rotationRoleMenu._playerName == playerName
+        closeRotationRoleMenu()
+        if sameTarget then return end
+        local allowed = type(Statics.GetAllowedRotationRoles) == 'function'
+            and Statics:GetAllowedRotationRoles(s, playerName)
+            or { 'T', 'H', 'D' }
+        local isOverridden = info and info.isRoleOverridden == true or false
+        if #allowed <= 1 and not isOverridden then return end
+        local items = {}
+        for i = 1, #allowed do
+            local r = allowed[i]
+            items[#items + 1] = { value = r, label = ROLE_LABELS[r] or r }
+        end
+        if isOverridden then
+            items[#items + 1] = { value = '__reset__', label = 'Скинути роль' }
+        end
+        if GameTooltip then GameTooltip:Hide() end
+        local c = UIStyle.Colors
+        local curRole = info and info.role or nil
+        local menu = ensureRotationRoleMenu(UIParent or pageFrame)
+        local rowH = 22
+        menu:SetSize(132, #items * rowH + 8)
+        menu:ClearAllPoints()
+        menu:SetPoint('TOPLEFT', btn, 'BOTTOMLEFT', 0, -2)
+        for i = 1, #menu._rows do
+            local row = menu._rows[i]
+            local it = items[i]
+            if it then
+                row._val = it.value
+                row.lbl:SetText(T(it.label))
+                local active = (it.value == curRole)
+                if active then row.activeBg:Show() else row.activeBg:Hide() end
+                local col = active and c.brandGold or c.text
+                row.lbl:SetTextColor(col[1], col[2], col[3])
+                row:Show()
+            else
+                row._val = nil
+                row:Hide()
+            end
+        end
+        menu._onSelect = function(val)
+            if val == '__reset__' then
+                Statics:SetRotationRoleOverride(s, rotationPresetIdx, playerName, nil)
+            else
+                Statics:SetRotationRoleOverride(s, rotationPresetIdx, playerName, val)
+            end
+            refreshUI()
+        end
+        menu._playerName = playerName
+        menu:Show()
+        if menu.Raise then menu:Raise() end
+    end
+
+    local function attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, info)
         if btn.RegisterForClicks then btn:RegisterForClicks('LeftButtonUp', 'RightButtonUp') end
         btn:SetScript('OnClick', function(_, mouseButton)
             if rotationDragState then return end
             if mouseButton == 'RightButton' then
-                if isExternal and type(Statics.CycleRotationRoleOverride) == 'function' then
-                    Statics:CycleRotationRoleOverride(s, rotationPresetIdx, playerName)
-                    refreshUI()
-                end
+                openRotationRoleMenu(btn, playerName, info)
                 return
             end
+            closeRotationRoleMenu()
             if not rotationSelected then
                 rotationSelected = { zone = zone, g = gIdx, i = sIdx }
                 refreshUI()
@@ -3741,6 +3927,7 @@ local function renderRotation()
 
         btn:RegisterForDrag('LeftButton')
         btn:SetScript('OnDragStart', function()
+            closeRotationRoleMenu()
             rotationDragState = { zone = zone, g = gIdx, i = sIdx, name = playerName }
             rotationSelected = nil
             local ghost = ensureRotationGhost()
@@ -3818,7 +4005,6 @@ local function renderRotation()
 
         local info = Statics:GetRotationMemberInfo(s, playerName, rotationPresetIdx)
         local roleKey = info and info.role or nil
-        local isExternal = info and info.isExternal == true or false
         local rc = (roleKey and ROLE_COLORS[roleKey]) or c.mutedText
         local roleTexIdx = roleKey == 'T' and 0 or roleKey == 'H' and 1 or roleKey == 'D' and 2 or nil
         local roleAnchor
@@ -3848,18 +4034,28 @@ local function renderRotation()
         nameLbl:SetJustifyH('LEFT')
         nameLbl:SetText(isSel and playerName or coloredName(playerName, info and info.classFile))
 
-        if isExternal then
+        local isRoleOverridden = info and info.isRoleOverridden == true or false
+        local allowedRoles = type(Statics.GetAllowedRotationRoles) == 'function'
+            and Statics:GetAllowedRotationRoles(s, playerName) or nil
+        local canCycleRole = not allowedRoles or #allowedRoles > 1
+        if canCycleRole or isRoleOverridden then
             btn:SetScript('OnEnter', function(self)
                 if not GameTooltip then return end
                 GameTooltip:SetOwner(self, 'ANCHOR_TOP')
                 GameTooltip:SetText(coloredName(playerName, info and info.classFile))
-                GameTooltip:AddLine(T('ПКМ — задати роль (Танк / Лікар / DPS).'), 0.78, 0.84, 0.92, true)
+                if canCycleRole then
+                    GameTooltip:AddLine(T('ПКМ — змінити роль (Танк / Лікар / DPS).'), 0.78, 0.84, 0.92, true)
+                end
+                if isRoleOverridden then
+                    GameTooltip:AddLine(T('Роль перевизначена лише для цього пресета.'), c.brandGold[1], c.brandGold[2], c.brandGold[3], true)
+                end
                 GameTooltip:Show()
+            if OldKraken.UIStyle and type(OldKraken.UIStyle.ApplyTooltipFont) == 'function' then OldKraken.UIStyle.ApplyTooltipFont(GameTooltip) end
             end)
             btn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
         end
 
-        attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, isExternal)
+        attachSlotBehavior(btn, playerName, zone, gIdx, sIdx, info)
         slotTargets[#slotTargets + 1] = { frame = btn, zone = zone, g = gIdx, i = sIdx }
         return btn
     end
@@ -3958,12 +4154,13 @@ refreshUI = function()
         listScroll:ClearAllPoints()
         listScroll:SetPoint('TOPLEFT', pageFrame, 'TOPLEFT', 0, -offset)
         listScroll:SetPoint('BOTTOMRIGHT', pageFrame, 'BOTTOMRIGHT', -22, 0)
-        if currentView ~= lastRenderedView or selectedStaticId ~= lastRenderedStaticId then
+        local currentTargetKey = (currentView == 'rotation' and externalRotationTarget and externalRotationTarget.id) or selectedStaticId
+        if currentView ~= lastRenderedView or currentTargetKey ~= lastRenderedStaticId then
             if type(listScroll.SetVerticalScroll) == 'function' then
                 listScroll:SetVerticalScroll(0)
             end
             lastRenderedView = currentView
-            lastRenderedStaticId = selectedStaticId
+            lastRenderedStaticId = currentTargetKey
         end
     end
     if modeTabBrowse and modeTabAgents then
@@ -3989,6 +4186,8 @@ end
 local refreshedInOnShow = false
 
 function Statics:ShowFreeAgents()
+    externalRotationTarget = nil
+    externalRotationReturnPage = nil
     currentView = 'freeAgents'
     refreshedInOnShow = false
     if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
@@ -3997,31 +4196,123 @@ function Statics:ShowFreeAgents()
     if pageFrame and not refreshedInOnShow then refreshUI() end
 end
 
-function Statics:OpenRotation(staticId)
-    local targetId = staticId
-    if not targetId then
-        local me = self:GetPlayerIdentity()
-        if selectedStaticId and self:GetStatic(selectedStaticId) then
-            local sel = self:GetStatic(selectedStaticId)
-            if sel and sel.rl == me then targetId = selectedStaticId end
+function Statics:OpenRotationForTarget(target, returnPage)
+    if type(target) ~= 'table' then return false end
+    externalRotationTarget = target
+    externalRotationReturnPage = type(returnPage) == 'string' and returnPage ~= '' and returnPage or nil
+    rotationPresetIdx = 1
+    rotationSelected = nil
+    rotationAddingPreset = false
+    currentView = 'rotation'
+    refreshedInOnShow = false
+    if OldKraken.UIHub and type(OldKraken.UIHub.ShowPage) == 'function' then
+        OldKraken.UIHub:ShowPage('statics')
+    end
+    if pageFrame and not refreshedInOnShow then refreshUI() end
+    return true
+end
+
+local lastRotationSource = nil
+
+function Statics:SetLastRotationSource(kind, id)
+    if (kind ~= 'static' and kind ~= 'event') or type(id) ~= 'string' or id == '' then return end
+    lastRotationSource = { kind = kind, id = id }
+    if OldKraken and type(OldKraken.DB) == 'table' and type(OldKraken.DB.statics) == 'table' then
+        OldKraken.DB.statics._lastRotation = { kind = kind, id = id }
+    end
+end
+
+function Statics:GetLastRotationSource()
+    if type(lastRotationSource) == 'table' and lastRotationSource.kind and lastRotationSource.id then
+        return lastRotationSource
+    end
+    if OldKraken and type(OldKraken.DB) == 'table' and type(OldKraken.DB.statics) == 'table' then
+        local saved = OldKraken.DB.statics._lastRotation
+        if type(saved) == 'table' and (saved.kind == 'static' or saved.kind == 'event') and type(saved.id) == 'string' and saved.id ~= '' then
+            lastRotationSource = { kind = saved.kind, id = saved.id }
+            return lastRotationSource
         end
-        if not targetId then
-            for _, item in ipairs(self:ListStatics()) do
-                if item and item.rl == me then
-                    targetId = item.id
-                    break
-                end
+    end
+    return nil
+end
+
+local function findOwnedStaticIdForRotation(self)
+    local me = self:GetPlayerIdentity()
+    if selectedStaticId and self:GetStatic(selectedStaticId) then
+        local sel = self:GetStatic(selectedStaticId)
+        if sel and sel.rl == me then return selectedStaticId end
+    end
+    for _, item in ipairs(self:ListStatics()) do
+        if item and item.rl == me then
+            return item.id
+        end
+    end
+    return nil
+end
+
+function Statics:OpenSmartRotation(mode)
+    if mode == 'event' then
+        local ev = OldKraken and OldKraken.GuildEvents
+        local key = ev and type(ev.GetNearestOwnedEventKey) == 'function' and ev:GetNearestOwnedEventKey() or nil
+        if key and ev:OpenRotation(key) then return true end
+        if OldKraken and type(OldKraken.Print) == 'function' then
+            OldKraken:Print(T('Немає активної події під вашим керівництвом для відкриття ротації.'))
+        end
+        return false
+    end
+    if mode == 'static' then
+        local staticId = findOwnedStaticIdForRotation(self)
+        if staticId then return self:OpenRotation(staticId) end
+        if OldKraken and type(OldKraken.Print) == 'function' then
+            OldKraken:Print(T('Немає статика під вашим керівництвом для відкриття ротації.'))
+        end
+        return false
+    end
+    local last = self:GetLastRotationSource()
+    if last then
+        if last.kind == 'event' then
+            local ev = OldKraken and OldKraken.GuildEvents
+            if ev and type(ev.OpenRotation) == 'function' and ev:OpenRotation(last.id) then
+                return true
+            end
+        elseif last.kind == 'static' then
+            local s = self:GetStatic(last.id)
+            if s and s.rl == self:GetPlayerIdentity() then
+                return self:OpenRotation(last.id)
             end
         end
     end
+    local staticId = findOwnedStaticIdForRotation(self)
+    if staticId then
+        return self:OpenRotation(staticId)
+    end
+    local ev = OldKraken and OldKraken.GuildEvents
+    local key = ev and type(ev.GetNearestOwnedEventKey) == 'function' and ev:GetNearestOwnedEventKey() or nil
+    if key and ev:OpenRotation(key) then
+        return true
+    end
+    if OldKraken and type(OldKraken.Print) == 'function' then
+        OldKraken:Print(T('Немає статика або активної події під вашим керівництвом для відкриття ротації.'))
+    end
+    return false
+end
+
+function Statics:OpenRotation(staticId)
+    externalRotationTarget = nil
+    externalRotationReturnPage = nil
+    local targetId = staticId
+    if not targetId then
+        targetId = findOwnedStaticIdForRotation(self)
+    end
     if targetId and self:GetStatic(targetId) then
         selectedStaticId = targetId
+        self:SetLastRotationSource('static', targetId)
     else
         selectedStaticId = nil
         if OldKraken and type(OldKraken.Print) == 'function' then
             OldKraken:Print(T('Немає статика під вашим керівництвом для відкриття ротації.'))
         end
-        return
+        return false
     end
     rotationPresetIdx = 1
     rotationSelected = nil
@@ -4032,10 +4323,13 @@ function Statics:OpenRotation(staticId)
         OldKraken.UIHub:ShowPage('statics')
     end
     if pageFrame and not refreshedInOnShow then refreshUI() end
+    return true
 end
 
 function Statics:OpenStaticDetails(staticId)
     if type(staticId) ~= 'string' or staticId == '' then return end
+    externalRotationTarget = nil
+    externalRotationReturnPage = nil
     if not pageFrame then
         pendingDeepLinkId = staticId
         return

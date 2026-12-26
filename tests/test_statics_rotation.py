@@ -570,13 +570,69 @@ def test_sync_rotation_from_raid_idempotent_and_class_fallback():
             assert(me and me.classFile == 'HUNTER' and me.role == 'D' and me.isExternal == true, 'self Hunter resolves classFile + D role')
             local gSub = s:GetRotationMemberInfo(static, 'GuildSub', 1)
             assert(gSub and gSub.classFile == 'PRIEST' and gSub.role == nil and gSub.isExternal == true, 'hybrid guild sub defaults to unknown role')
-            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'T', 'override 1 -> T')
-            assert(s:GetRotationMemberInfo(static, 'PugPriest', 1).role == 'T', 'override T reflected')
-            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'H', 'override 2 -> H')
+            -- Priest can only cycle H -> D -> nil (no Tank)
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'H', 'priest override 1 -> H')
+            assert(s:GetRotationMemberInfo(static, 'PugPriest', 1).role == 'H', 'priest override H reflected')
             local counts = s:GetRotationRoleCounts(static, 1)
             assert(counts.H >= 1, 'role counts must include overridden H')
-            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'D', 'override 3 -> D')
-            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == nil, 'override 4 -> nil')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == 'D', 'priest override 2 -> D')
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugPriest') == nil, 'priest override 3 -> nil')
+
+            -- Pure DPS Mage cannot be overridden to Tank/Healer
+            assert(s:CycleRotationRoleOverride(static, 1, 'PugMage') == nil, 'mage cannot cycle role override')
+            assert(s:GetRotationMemberInfo(static, 'PugMage', 1).role == 'D', 'mage remains D')
+            static.rotations[1].roleOverrides = static.rotations[1].roleOverrides or {}
+            static.rotations[1].roleOverrides['PugMage'] = 'T'
+            assert(s:GetRotationMemberInfo(static, 'PugMage', 1).role == 'D', 'stale mage T override ignored')
+            static.rotations[1].roleOverrides['PugMage'] = nil
+
+            -- Shaman (WoW Forever) allows T -> H -> D -> nil
+            assert(s:CycleRotationRoleOverride(static, 1, 'SubB') == 'T', 'shaman override 1 -> T')
+            assert(s:CycleRotationRoleOverride(static, 1, 'SubB') == 'H', 'shaman override 2 -> H')
+            assert(s:CycleRotationRoleOverride(static, 1, 'SubB') == 'D', 'shaman override 3 -> D')
+            assert(s:CycleRotationRoleOverride(static, 1, 'SubB') == nil, 'shaman override 4 -> nil')
+
+            -- Static roster member role override stays local to the rotation preset
+            -- Warrior (base T) cycles straight to D on first click, then back to nil (T)
+            local baseBefore = s:GetRotationMemberInfo(static, 'MainTank', 1)
+            assert(baseBefore.role == 'T' and not baseBefore.isRoleOverridden, 'base role starts as T')
+            assert(s:CycleRotationRoleOverride(static, 1, 'MainTank') == 'D', 'warrior static override 1 -> D (skips base T)')
+            local overridden = s:GetRotationMemberInfo(static, 'MainTank', 1)
+            assert(overridden.role == 'D' and overridden.baseRole == 'T' and overridden.isRoleOverridden == true, 'static member override D reflected')
+            assert(overridden.classFile == 'WARRIOR', 'static member retains classFile when overridden')
+            assert(static.roster[1].role == 'T', 'static roster itself must remain untouched')
+            local copyPreset, copyIdx = s:AddRotationPreset(static, 'CopyBoss', 1)
+            assert(copyPreset and copyIdx == 2, 'copy preset created')
+            local copied = s:GetRotationMemberInfo(static, 'MainTank', 2)
+            assert(copied.role == 'D' and copied.isRoleOverridden == true, 'copied preset preserves roleOverrides')
+            assert(s:CycleRotationRoleOverride(static, 1, 'MainTank') == nil, 'warrior static override 2 -> nil')
+            local restored = s:GetRotationMemberInfo(static, 'MainTank', 1)
+            assert(restored.role == 'T' and not restored.isRoleOverridden, 'clearing override restores base role')
+            assert(s:GetRotationMemberInfo(static, 'MainTank', 2).role == 'D', 'preset 1 clear must not affect preset 2')
+
+            -- Direct SetRotationRoleOverride (used by right-click menu)
+            assert(s:SetRotationRoleOverride(static, 1, 'MainTank', 'H') == nil, 'warrior cannot be set to H')
+            assert(s:SetRotationRoleOverride(static, 1, 'MainTank', 'D') == 'D', 'warrior directly set to D')
+            assert(s:GetRotationMemberInfo(static, 'MainTank', 1).isRoleOverridden == true, 'override active')
+            assert(s:SetRotationRoleOverride(static, 1, 'MainTank', 'T') == 'T', 'setting back to base role clears override')
+            assert(not s:GetRotationMemberInfo(static, 'MainTank', 1).isRoleOverridden, 'matching baseRole clears redundant override')
+            assert(s:SetRotationRoleOverride(static, 1, 'PugMage', 'T') == nil, 'mage cannot be set to T')
+            assert(s:SetRotationRoleOverride(static, 1, 'SubB', 'H') == 'H', 'shaman set directly to H')
+            assert(s:GetRotationMemberInfo(static, 'SubB', 1).role == 'H', 'shaman role is H')
+            assert(s:SetRotationRoleOverride(static, 1, 'SubB', nil) == nil, 'reset shaman role')
+
+            -- 3-role hybrid with middle baseRole 'H' must visit ALL roles: H -> D -> T -> nil (H)
+            static.roster[#static.roster + 1] = { name = 'HolyPal', classFile = 'PALADIN', role = 'H' }
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == 'D', 'hybrid base H step 1 -> D')
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == 'T', 'hybrid base H step 2 -> T')
+            assert(s:CycleRotationRoleOverride(static, 1, 'HolyPal') == nil, 'hybrid base H step 3 -> nil (restores H)')
+            assert(s:GetRotationMemberInfo(static, 'HolyPal', 1).role == 'H', 'hybrid base H restored')
+
+            -- Returned allowed-role lists must be copies (mutating caller list cannot corrupt module table)
+            local pRoles = s:GetAllowedRolesForClass('MAGE')
+            pRoles[2] = 'T'
+            local pRolesAgain = s:GetAllowedRolesForClass('MAGE')
+            assert(#pRolesAgain == 1 and pRolesAgain[1] == 'D', 'GetAllowedRolesForClass must return a copy')
 
             return true
         end)()

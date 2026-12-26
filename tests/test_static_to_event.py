@@ -280,10 +280,152 @@ def test_static_only_client_sync_and_signup_block():
     assert reopened is True
 
 
+def test_add_missing_from_static_event():
+    lua = make_client('Leader', realm='Test Realm', guild='Guild')
+    res = lua.eval("""
+        (function()
+            local now = GetServerTime()
+            local staticsById = {
+                ['st-1'] = {
+                    id = 'st-1',
+                    name = 'Alpha Static',
+                    rl = 'Leader',
+                    size = 2,
+                    roster = {
+                        { name = 'TankOne', role = 'T' },
+                        { name = 'HealOne', role = 'H' },
+                        { name = 'NewMain', role = 'D' },
+                        { name = 'NewRes', role = 'D', reserve = true },
+                    },
+                },
+                ['st-2'] = {
+                    id = 'st-2',
+                    name = 'Beta Static',
+                    rl = 'Leader',
+                    size = 20,
+                    roster = {
+                        { name = 'BetaGuy', role = 'D' },
+                    },
+                },
+            }
+            OldKraken.GuildStatics = {
+                GetStatic = function(_, id) return staticsById[id] end,
+                ListStatics = function(_) return { staticsById['st-1'], staticsById['st-2'] } end,
+                BuildEventSeed = function(_, s)
+                    local map = { T = 'tank', H = 'healer', D = 'dps' }
+                    local roster = {}
+                    for _, m in ipairs(s.roster or {}) do
+                        roster[#roster + 1] = {
+                            name = m.name,
+                            role = map[m.role] or 'dps',
+                            status = m.reserve and 'reserve' or 'accepted',
+                        }
+                    end
+                    return { staticId = s.id, roster = roster }
+                end,
+            }
+
+            -- 1. Linked event (sourceStaticId = 'st-1')
+            local initial = {
+                { name = 'TankOne', role = 'tank', status = 'accepted' },
+                { name = 'HealOne', role = 'healer', status = 'accepted' },
+            }
+            local ok, key = OldKraken.GuildEvents:Create('Static Raid', 'desc', now + 86400, 'raid', 2, 'barrowdeeps', initial, true, 'st-1')
+            assert(ok == true and key, 'Create must succeed')
+            local ev = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key]
+            assert(ev.sourceStaticId == 'st-1', 'sourceStaticId must be stored locally')
+            -- Reject HealOne manually to verify sync does not overwrite existing rejection
+            ev.statuses['HealOne'] = 'rejected'
+            local revBefore = ev.rev
+
+            local syncOk, added, sName = OldKraken.GuildEvents:AddMissingFromStatic(key)
+            assert(syncOk == true, 'AddMissingFromStatic must succeed')
+            assert(added == 2, 'expected 2 missing members added, got ' .. tostring(added))
+            assert(sName == 'Alpha Static', 'expected static name returned')
+            assert(ev.rev == revBefore + 1, 'rev must increment when members are added')
+            assert(ev.people['NewMain'] == 'dps' and ev.statuses['NewMain'] == 'accepted', 'NewMain added as accepted since HealOne is rejected')
+            assert(ev.people['NewRes'] == 'dps' and ev.statuses['NewRes'] == 'reserve', 'NewRes added as reserve')
+            assert(ev.statuses['HealOne'] == 'rejected', 'existing rejection must not be overwritten')
+
+            -- 2. Calling again with no new members is a no-op
+            local revAfter = ev.rev
+            local noopOk, noopAdded = OldKraken.GuildEvents:AddMissingFromStatic(key)
+            assert(noopOk == true and noopAdded == 0, 'second sync must add 0')
+            assert(ev.rev == revAfter, 'rev must not increment when nothing added')
+
+            -- 3. Multi-static event without sourceStaticId asks to choose static
+            local ok2, key2 = OldKraken.GuildEvents:Create('Legacy Static', 'desc', now + 86400, 'raid', 20, 'hyjalsummit', initial, true)
+            assert(ok2 == true and key2, 'Create legacy staticOnly must succeed')
+            local multiOk, multiErr = OldKraken.GuildEvents:AddMissingFromStatic(key2)
+            assert(multiOk == false and multiErr == 'choose_static', 'expected choose_static when multiple owned statics exist')
+            local pickOk, pickAdded = OldKraken.GuildEvents:AddMissingFromStatic(key2, 'st-2')
+            assert(pickOk == true and pickAdded == 1, 'explicit staticId must add BetaGuy')
+            local ev2 = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key2]
+            assert(ev2.sourceStaticId == 'st-2', 'chosen staticId must be saved locally')
+            assert(ev2.people['BetaGuy'] == 'dps', 'BetaGuy must be added')
+
+            -- 3b. Selecting a static whose roster is empty or already synced still saves sourceStaticId without bumping rev
+            staticsById['st-empty'] = {
+                id = 'st-empty',
+                name = 'Empty Static',
+                rl = 'Leader',
+                size = 20,
+                roster = {},
+            }
+            local ok3, key3 = OldKraken.GuildEvents:Create('Empty Link', 'desc', now + 86400, 'raid', 20, 'hyjalsummit', initial, true)
+            assert(ok3 == true and key3, 'Create empty link event must succeed')
+            local ev3 = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key3]
+            local rev3 = ev3.rev
+            local eOk, eAdded = OldKraken.GuildEvents:AddMissingFromStatic(key3, 'st-empty')
+            assert(eOk == true and eAdded == 0, 'empty static sync must succeed with 0 added')
+            assert(ev3.sourceStaticId == 'st-empty', 'sourceStaticId must be persisted even when roster is empty')
+            assert(ev3.rev == rev3, 'rev must not bump when roster is empty')
+
+            staticsById['st-same'] = {
+                id = 'st-same',
+                name = 'Already Synced',
+                rl = 'Leader',
+                size = 20,
+                roster = {
+                    { name = 'TankOne', role = 'T' },
+                    { name = 'HealOne', role = 'H' },
+                },
+            }
+            local ok4, key4 = OldKraken.GuildEvents:Create('Same Link', 'desc', now + 86400, 'raid', 20, 'hyjalsummit', initial, true)
+            assert(ok4 == true and key4, 'Create same link event must succeed')
+            local ev4 = OldKraken.DB.events.guildCalendarV1['Test Realm\\001Guild\\001Leader'].owned[key4]
+            local rev4 = ev4.rev
+            local sOk, sAdded = OldKraken.GuildEvents:AddMissingFromStatic(key4, 'st-same')
+            assert(sOk == true and sAdded == 0, 'already-synced static must succeed with 0 added')
+            assert(ev4.sourceStaticId == 'st-same', 'sourceStaticId must be persisted even when 0 members added')
+            assert(ev4.rev == rev4, 'rev must not bump when 0 members added')
+
+            -- 4. Non-staticOnly event rejects sync
+            assert(OldKraken.GuildEvents:SetStaticOnly(key, false) == true, 'SetStaticOnly(false) must succeed')
+            local openOk, openErr = OldKraken.GuildEvents:AddMissingFromStatic(key)
+            assert(openOk == false and openErr == 'not_static_only', 'open event must reject static sync')
+
+            return true
+        end)()
+    """)
+    assert res is True
+
+
+def test_add_missing_from_static_locale_and_ui_strings():
+    locale_src = (ROOT / "Locale.lua").read_text(encoding="utf-8")
+    events_src = (ROOT / "GuildEvents.lua").read_text(encoding="utf-8")
+    assert '["+ Із статика"] = "+ From static"' in locale_src
+    assert '["Підтягнути зі статика"] = "Sync from static"' in locale_src
+    assert "f.staticSyncBtn" in events_src
+    assert "OldKrakenEventsStaticSyncMenu" in events_src
+
+
 if __name__ == "__main__":
     test_build_event_seed_and_next_time()
     test_events_create_with_initial_roster_and_size_cap()
     test_create_event_button_not_wiped_by_refresh_preview()
     test_static_only_event_enforcement_and_toggle()
     test_static_only_client_sync_and_signup_block()
+    test_add_missing_from_static_event()
+    test_add_missing_from_static_locale_and_ui_strings()
     print("Static -> Event seed and creation checks passed")

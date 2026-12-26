@@ -318,7 +318,7 @@ def test_guild_statics_ui_fixes():
                 if found then return found end
             end
         end
-        local backBtn = findButtonByText(pageFrame, '< До вітрини')
+        local backBtn = findButtonByText(pageFrame, '← До вітрини')
         assert(backBtn and backBtn.scripts.OnClick, 'backBtn must exist in details view')
         backBtn.scripts.OnClick(backBtn)
         local newBtn = findButtonByText(pageFrame, '+ Новий статик')
@@ -603,7 +603,7 @@ def test_guild_statics_ui_followups():
         assert(t == 9, 'Removing RL from roster must restore +1 to T')
 
         -- Save new static with RL re-entered? Create fresh to verify UnitClass classFile='MAGE' on SaveStatic
-        local backBtn = findButtonByText(pageFrame, '< До вітрини')
+        local backBtn = findButtonByText(pageFrame, '← До вітрини')
         assert(backBtn)
         backBtn.scripts.OnClick(backBtn)
         newBtn = findButtonByText(pageFrame, '+ Новий статик')
@@ -645,7 +645,7 @@ def test_guild_statics_ui_followups():
         assert(altOpt, 'charMenu option for alt must exist')
         altOpt.scripts.OnClick(altOpt)
         assert(submitBtn.text == 'Подати заявку' and submitBtn.enabled == true, 'Selecting alt must enable submitBtn')
-        local detailsBack = findButtonByText(pageFrame, '< До вітрини')
+        local detailsBack = findButtonByText(pageFrame, '← До вітрини')
         assert(detailsBack)
         detailsBack.scripts.OnClick(detailsBack)
         assert(findButtonByText(pageFrame, '+ Новий статик') ~= nil, 'Back from details must return to browse')
@@ -1458,8 +1458,8 @@ def test_statics_rl_roster_polish():
             if inReserve == false then return false, 'main_full' end
             return true
         end
-        local backBtn = findButtonByText(pageFrame, '< До вітрини')
-        assert(backBtn, 'Expected < До вітрини button')
+        local backBtn = findButtonByText(pageFrame, '← До вітрини')
+        assert(backBtn, 'Expected ← До вітрини button')
         backBtn.scripts.OnClick(backBtn)
         local editBtnFull = walk(OldKrakenStaticsScroll.scrollChild, function(n)
             return n._kind == 'Button' and type(n.text) == 'string' and n.text:find('Керувати', 1, true) ~= nil
@@ -1483,7 +1483,7 @@ def test_statics_rl_roster_polish():
         st.size = origSize
         OldKraken.GuildStatics.SetRosterMemberReserve = origSetReserve
         OldKraken.PrintError = nil
-        local backBtn2 = findButtonByText(pageFrame, '< До вітрини')
+        local backBtn2 = findButtonByText(pageFrame, '← До вітрини')
         backBtn2.scripts.OnClick(backBtn2)
         local editBtnRestore = walk(OldKrakenStaticsScroll.scrollChild, function(n)
             return n._kind == 'Button' and type(n.text) == 'string' and n.text:find('Керувати', 1, true) ~= nil

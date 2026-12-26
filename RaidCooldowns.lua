@@ -1,7 +1,7 @@
 -- Lightweight passive raid cooldown tracker for WoW Forever 1.60.1.
 -- Uses UNIT_SPELLCAST_SUCCEEDED + C_Spell.GetSpellInfo (legacy CLEU API is nil on Forever).
 -- Layout: compact ready-count icon strip on top + active cooldown bars underneath (scales cleanly to 40-man).
--- Zero network traffic, no external libraries, no XML layout.
+-- Lightweight RCD/RCDK sync over PARTY/RAID via Communication.lua (no GUILD broadcast, no external libraries, no XML layout).
 
 local RC = {}
 OldKraken.RaidCooldowns = RC
@@ -33,14 +33,14 @@ local SPELL_DEFS = {
     { key = 'innervate',         id = 29166, class = 'DRUID',   cd = 360,  label = 'Innervate',              cat = 'heal'  },
     { key = 'tranquility',       id = 740,   class = 'DRUID',   cd = 300,  label = 'Tranquility',            cat = 'heal'  },
     { key = 'shield_wall',       id = 871,   class = 'WARRIOR', cd = 1800, label = 'Shield Wall',            cat = 'saves' },
-    { key = 'last_stand',        id = 12975, class = 'WARRIOR', cd = 480,  label = 'Last Stand',             cat = 'saves' },
+    { key = 'last_stand',        id = 12975, class = 'WARRIOR', cd = 480,  label = 'Last Stand',             cat = 'saves', talentTree = 3, talentMin = 11 },
     { key = 'challenging_shout', id = 1161,  class = 'WARRIOR', cd = 600,  label = 'Challenging Shout',      cat = 'saves' },
     { key = 'lay_on_hands',      id = 633,   class = 'PALADIN', cd = 3600, label = 'Lay on Hands',           cat = 'heal'  },
     { key = 'divine_shield',     id = 642,   class = 'PALADIN', cd = 300,  label = 'Divine Shield',          cat = 'saves' },
     { key = 'bop',               id = 1022,  class = 'PALADIN', cd = 300,  label = 'Blessing of Protection', cat = 'saves' },
     { key = 'divine_interv',     id = 19752, class = 'PALADIN', cd = 3600, label = 'Divine Intervention',    cat = 'util'  },
-    { key = 'mana_tide',         id = 16190, class = 'SHAMAN',  cd = 300,  label = 'Mana Tide Totem',        cat = 'heal'  },
-    { key = 'power_infusion',    id = 10060, class = 'PRIEST',  cd = 180,  label = 'Power Infusion',         cat = 'heal'  },
+    { key = 'mana_tide',         id = 16190, class = 'SHAMAN',  cd = 300,  label = 'Mana Tide Totem',        cat = 'heal',  talentTree = 3, talentMin = 16 },
+    { key = 'power_infusion',    id = 10060, class = 'PRIEST',  cd = 180,  label = 'Power Infusion',         cat = 'heal',  talentTree = 1, talentMin = 31 },
     { key = 'soulstone',         id = 20707, class = 'WARLOCK', cd = 1800, label = 'Soulstone',              cat = 'util'  },
 }
 
@@ -55,8 +55,20 @@ for _, def in ipairs(SPELL_DEFS) do
     defByKey[def.key] = def
 end
 
+local function isSecret(value)
+    if type(issecretvalue) == 'function' then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret then return true end
+    end
+    if type(canaccessvalue) == 'function' then
+        local ok, accessible = pcall(canaccessvalue, value)
+        if not ok or not accessible then return true end
+    end
+    return false
+end
+
 local function fetchSpellInfo(spellId)
-    if type(spellId) ~= 'number' then return nil, nil end
+    if isSecret(spellId) or type(spellId) ~= 'number' then return nil, nil end
     local cached = spellMetaCache[spellId]
     if cached ~= nil then
         if cached == false then return nil, nil end
@@ -65,9 +77,18 @@ local function fetchSpellInfo(spellId)
     local name, icon
     if C_Spell and type(C_Spell.GetSpellInfo) == 'function' then
         local ok, info = pcall(C_Spell.GetSpellInfo, spellId)
-        if ok and type(info) == 'table' then
-            name = info.name
-            icon = info.iconID or info.originalIconID
+        if ok and not isSecret(info) and type(info) == 'table' then
+            local infoName = info.name
+            if not isSecret(infoName) then name = infoName end
+            local iconPrimary = info.iconID
+            if not isSecret(iconPrimary) and iconPrimary ~= nil then
+                icon = iconPrimary
+            else
+                local iconFallback = info.originalIconID
+                if not isSecret(iconFallback) and iconFallback ~= nil then
+                    icon = iconFallback
+                end
+            end
         end
     end
     if type(name) == 'string' and name ~= '' then
@@ -91,7 +112,7 @@ local function ensureNameIndex()
 end
 
 local function matchSpellDef(spellId)
-    if type(spellId) ~= 'number' then return nil end
+    if isSecret(spellId) or type(spellId) ~= 'number' then return nil end
     local direct = defById[spellId]
     if direct then return direct end
     ensureNameIndex()
@@ -125,12 +146,22 @@ end
 -- State
 local activeTimers = {} -- ["playerName:spellKey"] = { name, classFile, spellKey, expiresAt, cd, icon, spellName }
 local rosterByKey = {}  -- ["playerName:spellKey"] = { name, classFile, spellKey, cd, icon, spellName }
+local confirmedTalentKeys = {} -- ["playerName:spellKey"] = true once cast is observed in session
+local exactKnownTalentsByName = {} -- [playerName] = { [spellKey] = true } exact ground truth from RCDK
+local lastKnownSpecPointsByName = {} -- [playerName] = "t1/t2/t3" for respec invalidation
+local lastSentBySpell = {} -- [spellKey] = GetTime() for 1s broadcast dedup
+local lastRemoteByKey = {} -- ["playerName:spellKey"] = GetTime() for 2s inbound semantic dedup
+local lastKnownPayloadSent = nil
+local lastKnownBroadcastAt = 0
 local widget = nil
+local filterPopup = nil
+local filterRows = {}
 local iconCells = {}
 local barRows = {}
 local colHeaders = {}
 local colRows = {}
 local eventFrame = nil
+local selfCastFrame = nil
 local updateElapsed = 0
 
 local function clampScale(val)
@@ -157,18 +188,275 @@ local function getSettings()
     if db.settings.raidCooldowns.layout ~= 'columns' then
         db.settings.raidCooldowns.layout = 'compact'
     end
+    if type(db.settings.raidCooldowns.disabled) ~= 'table' then
+        db.settings.raidCooldowns.disabled = {}
+    end
     db.settings.raidCooldowns.scale = clampScale(db.settings.raidCooldowns.scale)
     return db.settings.raidCooldowns
+end
+
+local function refreshFilterPopup()
+    if not filterPopup then return end
+    local cfg = getSettings()
+    local isCols = cfg and cfg.layout == 'columns'
+    if filterPopup.compactBtn and filterPopup.compactBtn.bg and filterPopup.compactBtn.label then
+        if isCols then
+            filterPopup.compactBtn.bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+            filterPopup.compactBtn.label:SetTextColor(0.72, 0.78, 0.88)
+        else
+            filterPopup.compactBtn.bg:SetColorTexture(0.20, 0.31, 0.56, 0.95)
+            filterPopup.compactBtn.label:SetTextColor(0.95, 0.97, 1.0)
+        end
+    end
+    if filterPopup.colsBtn and filterPopup.colsBtn.bg and filterPopup.colsBtn.label then
+        if isCols then
+            filterPopup.colsBtn.bg:SetColorTexture(0.20, 0.31, 0.56, 0.95)
+            filterPopup.colsBtn.label:SetTextColor(0.95, 0.97, 1.0)
+        else
+            filterPopup.colsBtn.bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+            filterPopup.colsBtn.label:SetTextColor(0.72, 0.78, 0.88)
+        end
+    end
+    for i = 1, #filterRows do
+        local row = filterRows[i]
+        local on = RC:IsSpellTracked(row.spellKey)
+        if row.checkFill then row.checkFill:SetShown(on) end
+        if row.icon then row.icon:SetAlpha(on and 1 or 0.45) end
+        if row.nameLbl then row.nameLbl:SetAlpha(on and 1 or 0.60) end
+    end
+end
+
+local function createFilterPopup()
+    if filterPopup then return filterPopup end
+    if type(CreateFrame) ~= 'function' then return nil end
+    local UIStyle = OldKraken.UIStyle
+    local c = (UIStyle and UIStyle.Colors) or {}
+    local popW = 216
+    local p = CreateFrame('Frame', nil, UIParent, 'BackdropTemplate')
+    p:SetSize(popW, 300)
+    p:SetFrameStrata('DIALOG')
+    p:SetMovable(true)
+    p:EnableMouse(true)
+    if p.SetClampedToScreen then p:SetClampedToScreen(true) end
+    p:RegisterForDrag('LeftButton')
+    p:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    p:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+    if p.SetBackdrop then
+        p:SetBackdrop({
+            bgFile = 'Interface\\Buttons\\WHITE8X8',
+            edgeFile = 'Interface\\Buttons\\WHITE8X8',
+            edgeSize = 1,
+        })
+        p:SetBackdropColor(0.035, 0.048, 0.072, 0.86)
+        local edge = c.panelEdge or { 0.16, 0.21, 0.29, 1 }
+        p:SetBackdropBorderColor(edge[1], edge[2], edge[3], 0.80)
+    end
+
+    local hdr = p:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    hdr:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, -8)
+    if UIStyle and UIStyle.Font then UIStyle.Font(hdr, 11, true) end
+    local gold = c.brandGold or { 0.88, 0.69, 0.32 }
+    hdr:SetTextColor(gold[1], gold[2], gold[3])
+    hdr:SetText(T('Фільтр КД'))
+
+    local closeBtn = CreateFrame('Button', nil, p)
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -5, -4)
+    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    closeTxt:SetAllPoints(closeBtn)
+    if UIStyle and UIStyle.Font then UIStyle.Font(closeTxt, 14, true) end
+    closeTxt:SetText('×')
+    closeTxt:SetTextColor(0.76, 0.82, 0.90)
+    closeBtn:SetScript('OnClick', function() RC:HideFilter() end)
+    closeBtn:SetScript('OnEnter', function() closeTxt:SetTextColor(1, 1, 1) end)
+    closeBtn:SetScript('OnLeave', function() closeTxt:SetTextColor(0.76, 0.82, 0.90) end)
+
+    -- Clear layout mode selector inside popup (replaces cryptic 1C/3C header button)
+    local function makeModeBtn(label, xOff, targetLayout)
+        local btn = CreateFrame('Button', nil, p)
+        btn:SetSize(94, 20)
+        btn:SetPoint('TOPLEFT', p, 'TOPLEFT', xOff, -28)
+        local bg = btn:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(btn)
+        bg:SetColorTexture(0.09, 0.12, 0.18, 0.90)
+        btn.bg = bg
+        local txt = btn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        txt:SetAllPoints(btn)
+        if UIStyle and UIStyle.Font then UIStyle.Font(txt, 10, true) end
+        txt:SetText(label)
+        btn.label = txt
+        btn:SetScript('OnClick', function()
+            local cfg = getSettings()
+            if cfg then cfg.layout = targetLayout end
+            refreshFilterPopup()
+            if widget and widget:IsShown() then RC:RefreshUI() end
+        end)
+        return btn
+    end
+    p.compactBtn = makeModeBtn(T('Іконки'), 10, 'compact')
+    p.colsBtn = makeModeBtn(T('3 колонки'), 112, 'columns')
+
+    local y = -56
+    filterRows = {}
+    for _, cat in ipairs(CATEGORIES) do
+        local catLbl = p:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        catLbl:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, y)
+        if UIStyle and UIStyle.Font then UIStyle.Font(catLbl, 10, true) end
+        catLbl:SetTextColor(0.68, 0.76, 0.88)
+        catLbl:SetText(T(cat.label))
+        y = y - 16
+        for _, def in ipairs(SPELL_DEFS) do
+            if def.cat == cat.key then
+                local row = CreateFrame('Button', nil, p)
+                row:SetSize(popW - 20, 19)
+                row:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, y)
+                local box = row:CreateTexture(nil, 'BORDER')
+                box:SetSize(12, 12)
+                box:SetPoint('LEFT', row, 'LEFT', 0, 0)
+                box:SetColorTexture(0.26, 0.33, 0.44, 0.95)
+                local boxIn = row:CreateTexture(nil, 'ARTWORK')
+                boxIn:SetSize(10, 10)
+                boxIn:SetPoint('CENTER', box, 'CENTER', 0, 0)
+                boxIn:SetColorTexture(0.05, 0.07, 0.11, 1)
+                local checkFill = row:CreateTexture(nil, 'OVERLAY')
+                checkFill:SetSize(6, 6)
+                checkFill:SetPoint('CENTER', box, 'CENTER', 0, 0)
+                checkFill:SetColorTexture(0.41, 0.86, 0.55, 1)
+                row.checkFill = checkFill
+
+                local sName, sIcon = fetchSpellInfo(def.id)
+                local icon = row:CreateTexture(nil, 'ARTWORK')
+                icon:SetSize(15, 15)
+                icon:SetPoint('LEFT', box, 'RIGHT', 6, 0)
+                icon:SetTexture(sIcon or FALLBACK_ICON)
+                row.icon = icon
+
+                local r, g, b = classColor(def.class)
+                local nameLbl = row:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+                nameLbl:SetPoint('LEFT', icon, 'RIGHT', 6, 0)
+                nameLbl:SetPoint('RIGHT', row, 'RIGHT', 0, 0)
+                nameLbl:SetJustifyH('LEFT')
+                nameLbl:SetWordWrap(false)
+                if UIStyle and UIStyle.Font then UIStyle.Font(nameLbl, 10, false) end
+                nameLbl:SetTextColor(r, g, b)
+                nameLbl:SetText(sName or def.label or def.key)
+                row.nameLbl = nameLbl
+                row.spellKey = def.key
+
+                row:SetScript('OnClick', function()
+                    RC:SetSpellTracked(def.key, not RC:IsSpellTracked(def.key))
+                end)
+                filterRows[#filterRows + 1] = row
+                y = y - 20
+            end
+        end
+        y = y - 6
+    end
+
+    local function makeFooterBtn(label, xOff, enableAll)
+        local btn = CreateFrame('Button', nil, p)
+        btn:SetSize(94, 20)
+        btn:SetPoint('TOPLEFT', p, 'TOPLEFT', xOff, y - 2)
+        local bg = btn:CreateTexture(nil, 'BACKGROUND')
+        bg:SetAllPoints(btn)
+        bg:SetColorTexture(0.11, 0.16, 0.24, 0.95)
+        local txt = btn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        txt:SetAllPoints(btn)
+        if UIStyle and UIStyle.Font then UIStyle.Font(txt, 10, true) end
+        txt:SetTextColor(0.84, 0.89, 0.96)
+        txt:SetText(label)
+        btn:SetScript('OnClick', function() RC:SetAllSpellsTracked(enableAll) end)
+        return btn
+    end
+    makeFooterBtn(T('Усі'), 10, true)
+    makeFooterBtn(T('Жодного'), 112, false)
+
+    p:SetHeight(math.abs(y) + 32)
+    p:Hide()
+    filterPopup = p
+    refreshFilterPopup()
+    return p
+end
+
+function RC:ShowFilter()
+    local p = createFilterPopup()
+    if not p then return false end
+    p:ClearAllPoints()
+    if widget and widget:IsShown() then
+        local openLeft = false
+        if type(widget.GetRight) == 'function' and UIParent and type(UIParent.GetRight) == 'function' then
+            local wr, pr = widget:GetRight(), UIParent:GetRight()
+            if wr and pr and (pr - wr) < 224 then openLeft = true end
+        end
+        if openLeft then
+            p:SetPoint('TOPRIGHT', widget, 'TOPLEFT', -6, 0)
+        else
+            p:SetPoint('TOPLEFT', widget, 'TOPRIGHT', 6, 0)
+        end
+    else
+        p:SetPoint('CENTER', UIParent, 'CENTER', 0, 0)
+    end
+    refreshFilterPopup()
+    p:Show()
+    return true
+end
+
+function RC:HideFilter()
+    if filterPopup then filterPopup:Hide() end
+    return true
+end
+
+function RC:ToggleFilter()
+    if filterPopup and filterPopup:IsShown() then
+        return self:HideFilter()
+    end
+    return self:ShowFilter()
+end
+
+function RC:IsSpellTracked(spellKey)
+    if type(spellKey) ~= 'string' or spellKey == '' then return false end
+    local cfg = getSettings()
+    if not cfg or type(cfg.disabled) ~= 'table' then return true end
+    return cfg.disabled[spellKey] ~= true
+end
+
+function RC:SetSpellTracked(spellKey, enabled)
+    if not defByKey[spellKey] then return false end
+    local cfg = getSettings()
+    if not cfg then return false end
+    if enabled == false then
+        cfg.disabled[spellKey] = true
+    else
+        cfg.disabled[spellKey] = nil
+    end
+    refreshFilterPopup()
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
+end
+
+function RC:SetAllSpellsTracked(enabled)
+    local cfg = getSettings()
+    if not cfg then return false end
+    if enabled == false then
+        for _, def in ipairs(SPELL_DEFS) do
+            cfg.disabled[def.key] = true
+        end
+    else
+        cfg.disabled = {}
+    end
+    refreshFilterPopup()
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
 end
 
 local function updateHeaderButtons()
     if not widget then return end
     local cfg = getSettings()
-    local isCols = cfg and cfg.layout == 'columns'
     local isLocked = cfg and cfg.locked == true
-    if widget.layoutBtn and widget.layoutBtn.label then
-        widget.layoutBtn.label:SetText(isCols and '1C' or '3C')
-    end
     if widget.lockBtn and widget.lockBtn.label then
         widget.lockBtn.label:SetText(isLocked and T('Lock') or T('Free'))
         if isLocked then
@@ -177,6 +465,7 @@ local function updateHeaderButtons()
             widget.lockBtn.label:SetTextColor(0.70, 0.76, 0.84)
         end
     end
+    refreshFilterPopup()
 end
 
 local function buildSnapshot(now)
@@ -186,16 +475,18 @@ local function buildSnapshot(now)
     for k, entry in pairs(activeTimers) do
         if entry.expiresAt > now then
             activeKeys[k] = true
-            activeList[#activeList + 1] = {
-                key = k,
-                name = entry.name,
-                classFile = entry.classFile,
-                spellKey = entry.spellKey,
-                icon = entry.icon or FALLBACK_ICON,
-                spellName = entry.spellName or entry.spellKey,
-                rem = entry.expiresAt - now,
-                cd = entry.cd or 1,
-            }
+            if RC:IsSpellTracked(entry.spellKey) then
+                activeList[#activeList + 1] = {
+                    key = k,
+                    name = entry.name,
+                    classFile = entry.classFile,
+                    spellKey = entry.spellKey,
+                    icon = entry.icon or FALLBACK_ICON,
+                    spellName = entry.spellName or entry.spellKey,
+                    rem = entry.expiresAt - now,
+                    cd = entry.cd or 1,
+                }
+            end
         else
             activeTimers[k] = nil
         end
@@ -209,14 +500,16 @@ local function buildSnapshot(now)
     -- Aggregate per-spell ready/active counts for the top icon strip
     local bySpell = {}
     for _, def in ipairs(SPELL_DEFS) do
-        local sName, sIcon = fetchSpellInfo(def.id)
-        bySpell[def.key] = {
-            def = def,
-            spellName = sName or def.label or def.key,
-            icon = sIcon or FALLBACK_ICON,
-            ready = {},
-            onCd = {},
-        }
+        if RC:IsSpellTracked(def.key) then
+            local sName, sIcon = fetchSpellInfo(def.id)
+            bySpell[def.key] = {
+                def = def,
+                spellName = sName or def.label or def.key,
+                icon = sIcon or FALLBACK_ICON,
+                ready = {},
+                onCd = {},
+            }
+        end
     end
     for k, entry in pairs(rosterByKey) do
         local bucket = bySpell[entry.spellKey]
@@ -315,7 +608,7 @@ function RC:RefreshUI()
         end
         local readyAll = {}
         for k, entry in pairs(rosterByKey) do
-            if not seenKeys[k] then
+            if not seenKeys[k] and RC:IsSpellTracked(entry.spellKey) then
                 local def = defByKey[entry.spellKey]
                 local catKey = (def and def.cat) or 'util'
                 readyAll[#readyAll + 1] = {
@@ -340,51 +633,73 @@ function RC:RefreshUI()
         end
 
         local maxShown = 0
+        local visibleCols = 0
         for cIdx, cat in ipairs(CATEGORIES) do
-            local colX = 7 + (cIdx - 1) * (COL_W + COL_GAP)
             local hdr = colHeaders[cIdx]
             local lst = catLists[cat.key]
-            if hdr then
-                hdr:ClearAllPoints()
-                hdr:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -26)
-                hdr:SetText(string.format('%s (%d)', T(cat.label), #lst))
-                hdr:Show()
-            end
             local rowsForCol = colRows[cIdx]
-            local shownInCol = math.min(#lst, MAX_COL_ROWS)
-            if shownInCol > maxShown then maxShown = shownInCol end
-            for rIdx = 1, MAX_COL_ROWS do
-                local row = rowsForCol and rowsForCol[rIdx]
-                local item = lst[rIdx]
-                if row then
-                    if item then
-                        row:ClearAllPoints()
-                        row:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -42 - (rIdx - 1) * (BAR_H + 2))
-                        row.icon:SetTexture(item.icon or FALLBACK_ICON)
-                        local r, g, b = classColor(item.classFile)
-                        row.nameLbl:SetText(item.name)
-                        row.nameLbl:SetTextColor(r, g, b)
-                        row.timeLbl:SetText(formatRemaining(item.rem))
-                        if item.active then
-                            local frac = math.max(0, math.min(1, item.rem / item.cd))
-                            row.bar:SetWidth(math.max(1, math.floor(COL_W * frac)))
-                            row.bar:SetColorTexture(r, g, b, 0.42)
-                            row.bar:Show()
-                            row.timeLbl:SetTextColor(1, 0.85, 0.45)
+            if #lst > 0 then
+                visibleCols = visibleCols + 1
+                local colX = 7 + (visibleCols - 1) * (COL_W + COL_GAP)
+                if hdr then
+                    hdr:ClearAllPoints()
+                    hdr:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -26)
+                    hdr:SetText(string.format('%s (%d)', T(cat.label), #lst))
+                    hdr:Show()
+                end
+                local shownInCol = math.min(#lst, MAX_COL_ROWS)
+                if shownInCol > maxShown then maxShown = shownInCol end
+                for rIdx = 1, MAX_COL_ROWS do
+                    local row = rowsForCol and rowsForCol[rIdx]
+                    local item = lst[rIdx]
+                    if row then
+                        if item then
+                            row:ClearAllPoints()
+                            row:SetPoint('TOPLEFT', widget, 'TOPLEFT', colX, -42 - (rIdx - 1) * (BAR_H + 2))
+                            row.icon:SetTexture(item.icon or FALLBACK_ICON)
+                            local r, g, b = classColor(item.classFile)
+                            row.nameLbl:SetText(item.name)
+                            row.nameLbl:SetTextColor(r, g, b)
+                            row.timeLbl:SetText(formatRemaining(item.rem))
+                            if item.active then
+                                local frac = math.max(0, math.min(1, item.rem / item.cd))
+                                row.bar:SetWidth(math.max(1, math.floor(COL_W * frac)))
+                                row.bar:SetColorTexture(r, g, b, 0.42)
+                                row.bar:Show()
+                                row.timeLbl:SetTextColor(1, 0.85, 0.45)
+                            else
+                                row.bar:Hide()
+                                row.timeLbl:SetTextColor(0.41, 0.86, 0.55)
+                            end
+                            row:Show()
                         else
-                            row.bar:Hide()
-                            row.timeLbl:SetTextColor(0.41, 0.86, 0.55)
+                            row:Hide()
                         end
-                        row:Show()
-                    else
-                        row:Hide()
                     end
+                end
+            else
+                if hdr then hdr:Hide() end
+                for rIdx = 1, MAX_COL_ROWS do
+                    local row = rowsForCol and rowsForCol[rIdx]
+                    if row then row:Hide() end
                 end
             end
         end
 
-        if widget.emptyLbl then widget.emptyLbl:SetShown(maxShown == 0) end
-        widget:SetHeight(42 + math.max(1, maxShown) * (BAR_H + 2) + 8)
+        if visibleCols > 0 then
+            local dynW = 14 + visibleCols * COL_W + (visibleCols - 1) * COL_GAP
+            widget:SetWidth(math.max(PANEL_W, dynW))
+            if widget.emptyLbl then widget.emptyLbl:SetShown(false) end
+            widget:SetHeight(42 + math.max(1, maxShown) * (BAR_H + 2) + 8)
+        else
+            widget:SetWidth(PANEL_W)
+            if widget.emptyLbl then
+                widget.emptyLbl:ClearAllPoints()
+                widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -30)
+                widget.emptyLbl:SetShown(true)
+            end
+            widget:SetHeight(56)
+        end
         ensureUpdateScript()
         return
     end
@@ -468,6 +783,8 @@ function RC:RefreshUI()
 
     local hasAnything = (#iconList > 0 or shownBars > 0)
     if widget.emptyLbl then
+        widget.emptyLbl:ClearAllPoints()
+        widget.emptyLbl:SetPoint('TOPLEFT', widget, 'TOPLEFT', 8, -30)
         widget.emptyLbl:SetShown(not hasAnything)
     end
 
@@ -484,7 +801,7 @@ local function createWidget()
     local c = (UIStyle and UIStyle.Colors) or {}
     local f = CreateFrame('Frame', nil, UIParent, 'BackdropTemplate')
     f:SetSize(PANEL_W, 60)
-    f:SetFrameStrata('MEDIUM')
+    f:SetFrameStrata('HIGH')
     f:SetMovable(true)
     f:EnableMouse(true)
     if f.SetClampedToScreen then f:SetClampedToScreen(true) end
@@ -536,36 +853,44 @@ local function createWidget()
     title:SetText(T('Кулдауни рейду'))
 
     local closeBtn = CreateFrame('Button', nil, f)
-    closeBtn:SetSize(16, 16)
-    closeBtn:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -6, -5)
-    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+    closeBtn:SetSize(18, 18)
+    closeBtn:SetPoint('TOPRIGHT', f, 'TOPRIGHT', -5, -4)
+    local closeTxt = closeBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
     closeTxt:SetAllPoints(closeBtn)
+    if UIStyle and UIStyle.Font then UIStyle.Font(closeTxt, 14, true) end
     closeTxt:SetText('×')
-    closeTxt:SetTextColor(0.70, 0.76, 0.84)
+    closeTxt:SetTextColor(0.76, 0.82, 0.90)
     closeBtn:SetScript('OnClick', function() RC:Hide() end)
+    closeBtn:SetScript('OnEnter', function() closeTxt:SetTextColor(1, 1, 1) end)
+    closeBtn:SetScript('OnLeave', function() closeTxt:SetTextColor(0.76, 0.82, 0.90) end)
 
-    local layoutBtn = CreateFrame('Button', nil, f)
-    layoutBtn:SetSize(22, 16)
-    layoutBtn:SetPoint('RIGHT', closeBtn, 'LEFT', -4, 0)
-    local layoutTxt = layoutBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
-    layoutTxt:SetAllPoints(layoutBtn)
-    if UIStyle and UIStyle.Font then UIStyle.Font(layoutTxt, 10, true) end
-    layoutTxt:SetTextColor(0.76, 0.83, 0.94)
-    layoutBtn.label = layoutTxt
-    layoutBtn:SetScript('OnClick', function() RC:ToggleLayout() end)
-    layoutBtn:SetScript('OnEnter', function(self)
+    local filterBtn = CreateFrame('Button', nil, f)
+    filterBtn:SetSize(16, 16)
+    filterBtn:SetPoint('RIGHT', closeBtn, 'LEFT', -4, 0)
+    local filterIcon = filterBtn:CreateTexture(nil, 'ARTWORK')
+    filterIcon:SetSize(13, 13)
+    filterIcon:SetPoint('CENTER', filterBtn, 'CENTER', 0, 0)
+    local addonName = (OldKraken and OldKraken.name) or 'OldKraken'
+    filterIcon:SetTexture('Interface\\AddOns\\' .. addonName .. '\\Media\\IconGear.tga')
+    filterIcon:SetAlpha(0.80)
+    filterBtn:SetScript('OnClick', function() RC:ToggleFilter() end)
+    filterBtn:SetScript('OnEnter', function(self)
+        filterIcon:SetAlpha(1.0)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
-        GameTooltip:SetText(T('Змінити вигляд'))
-        GameTooltip:AddLine(T('Перемикає між компактними іконками (1 колонка) і 3 колонками за категоріями.'), 0.78, 0.84, 0.92, true)
+        GameTooltip:SetText(T('Фільтр КД'))
+        GameTooltip:AddLine(T('Вибирає, які саме кулдауни показувати на вашому екрані (ваші касти все одно транслюються рейду).'), 0.78, 0.84, 0.92, true)
         GameTooltip:Show()
     end)
-    layoutBtn:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
-    f.layoutBtn = layoutBtn
+    filterBtn:SetScript('OnLeave', function()
+        filterIcon:SetAlpha(0.80)
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    f.filterBtn = filterBtn
 
     local lockBtn = CreateFrame('Button', nil, f)
     lockBtn:SetSize(30, 16)
-    lockBtn:SetPoint('RIGHT', layoutBtn, 'LEFT', -4, 0)
+    lockBtn:SetPoint('RIGHT', filterBtn, 'LEFT', -4, 0)
     local lockTxt = lockBtn:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
     lockTxt:SetAllPoints(lockBtn)
     if UIStyle and UIStyle.Font then UIStyle.Font(lockTxt, 10, true) end
@@ -730,6 +1055,7 @@ local function createWidget()
     f:SetScript('OnHide', function()
         updateElapsed = 0
         f:SetScript('OnUpdate', nil)
+        if filterPopup then filterPopup:Hide() end
     end)
 
     f:Hide()
@@ -737,10 +1063,80 @@ local function createWidget()
     return f
 end
 
-local function addUnitSpells(name, classFile)
+local function isLocalSpellKnown(spellId)
+    if type(spellId) ~= 'number' then return nil end
+    local fn = (type(IsPlayerSpell) == 'function' and IsPlayerSpell)
+        or (type(C_SpellBook) == 'table' and type(C_SpellBook.IsSpellKnown) == 'function' and C_SpellBook.IsSpellKnown)
+    if not fn then return nil end
+    local ok, known = pcall(fn, spellId)
+    if not ok then return nil end
+    return known == true
+end
+
+local function parseTreePoints(points, treeIndex)
+    if type(points) ~= 'string' then return nil end
+    local t1, t2, t3 = points:match('^(%d+)/(%d+)/(%d+)$')
+    if not t1 then return nil end
+    if treeIndex == 1 then return tonumber(t1) end
+    if treeIndex == 2 then return tonumber(t2) end
+    if treeIndex == 3 then return tonumber(t3) end
+    return nil
+end
+
+local function clearConfirmedTalentsForPlayer(name)
+    if type(name) ~= 'string' or name == '' then return end
+    for _, def in ipairs(SPELL_DEFS) do
+        if def.talentTree then
+            confirmedTalentKeys[name .. ':' .. def.key] = nil
+        end
+    end
+end
+
+local function hasTalentCooldown(def, name, unit)
+    if not def.talentTree then return true end
+    local isSelf = (unit == 'player')
+    if not isSelf and type(UnitName) == 'function' then
+        local pName = UnitName('player')
+        if type(pName) == 'string' and pName ~= '' and name == pName then
+            isSelf = true
+        end
+    end
+    if isSelf then
+        local known = isLocalSpellKnown(def.id)
+        if known ~= nil then return known end
+    end
+    local exact = exactKnownTalentsByName[name]
+    if exact ~= nil then
+        return exact[def.key] == true
+    end
+    local comm = OldKraken.Communication
+    local specPoints = nil
+    if comm and type(comm.GetRosterSpec) == 'function' then
+        local spec = comm:GetRosterSpec(name)
+        if type(spec) == 'table' and type(spec.points) == 'string' then
+            specPoints = spec.points
+            local prevPoints = lastKnownSpecPointsByName[name]
+            if prevPoints ~= nil and prevPoints ~= specPoints then
+                clearConfirmedTalentsForPlayer(name)
+            end
+            lastKnownSpecPointsByName[name] = specPoints
+        end
+    end
+    local key = name .. ':' .. def.key
+    if confirmedTalentKeys[key] then return true end
+    if specPoints then
+        local pts = parseTreePoints(specPoints, def.talentTree)
+        if pts ~= nil then
+            return pts >= (def.talentMin or 1)
+        end
+    end
+    return false
+end
+
+local function addUnitSpells(name, classFile, unit, ignoreTalentFilter)
     if type(name) ~= 'string' or name == '' or type(classFile) ~= 'string' then return end
     for _, def in ipairs(SPELL_DEFS) do
-        if def.class == classFile then
+        if def.class == classFile and (ignoreTalentFilter or hasTalentCooldown(def, name, unit)) then
             local sName, sIcon = fetchSpellInfo(def.id)
             local key = name .. ':' .. def.key
             rosterByKey[key] = {
@@ -761,26 +1157,26 @@ local function refreshRosterCache()
         local count = GetNumGroupMembers() or 0
         for i = 1, count do
             local rName, _, _, _, _, classFile = GetRaidRosterInfo(i)
-            addUnitSpells(rName, classFile)
+            addUnitSpells(rName, classFile, 'raid' .. i)
         end
     elseif type(UnitName) == 'function' and type(UnitClass) == 'function' then
         local pName = UnitName('player')
         local _, pClass = UnitClass('player')
-        addUnitSpells(pName, pClass)
+        addUnitSpells(pName, pClass, 'player')
         if type(IsInGroup) == 'function' and IsInGroup() and type(GetNumGroupMembers) == 'function' then
             local count = math.max(0, (GetNumGroupMembers() or 1) - 1)
             for i = 1, math.min(count, 4) do
                 local u = 'party' .. i
                 local n = UnitName(u)
                 local _, c = UnitClass(u)
-                addUnitSpells(n, c)
+                addUnitSpells(n, c, u)
             end
         end
     end
 end
 
 local function isTrackedCastUnit(unit)
-    if type(unit) ~= 'string' then return false end
+    if isSecret(unit) or type(unit) ~= 'string' then return false end
     if unit == 'player' then return true end
     local rIdx = unit:match('^raid(%d+)$')
     if rIdx then
@@ -810,31 +1206,255 @@ local function registerGroupCastEvents()
     end
 end
 
-function RC:RecordCast(unit, spellId, overrideName, overrideClass)
-    local def = matchSpellDef(spellId)
+local function readLocalCooldownDuration(spellId, fallbackCd)
+    if isSecret(spellId) or type(spellId) ~= 'number' then return fallbackCd end
+    if not (C_Spell and type(C_Spell.GetSpellCooldown) == 'function') then return fallbackCd end
+    local ok, info = pcall(C_Spell.GetSpellCooldown, spellId)
+    if not ok or isSecret(info) or type(info) ~= 'table' then return fallbackCd end
+    local d = info.duration
+    if isSecret(d) or type(d) ~= 'number' then return fallbackCd end
+    local rounded = math.floor(d + 0.5)
+    if rounded >= 10 and rounded <= 7200 then
+        return rounded
+    end
+    return fallbackCd
+end
+
+local function broadcastLocalCast(def, cd)
+    if RC._sampleShown or not def then return false end
+    local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+    local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+    if not (inRaid or inGroup) then return false end
+    local comm = OldKraken.Communication
+    if not comm or type(comm.SendProtocol) ~= 'function' then return false end
+    local now = nowClock()
+    local prev = lastSentBySpell[def.key]
+    if prev and (now - prev) < 1 then return false end
+    lastSentBySpell[def.key] = now
+    local ok = comm:SendProtocol('RCD', def.key .. '^' .. tostring(cd or def.cd))
+    return ok == true
+end
+
+local function resolveSenderIdentity(sender)
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' then return nil, nil end
+    local shortSender = sender:match('^([^%-]+)') or sender
+    local pName = type(UnitName) == 'function' and UnitName('player') or nil
+    if not isSecret(pName) and type(pName) == 'string' and pName ~= '' then
+        if sender == pName or shortSender == pName then
+            local _, cf = type(UnitClass) == 'function' and UnitClass('player')
+            return pName, (not isSecret(cf) and cf) or nil
+        end
+    end
+    if type(IsInRaid) == 'function' and IsInRaid() and type(GetNumGroupMembers) == 'function' and type(GetRaidRosterInfo) == 'function' then
+        local count = GetNumGroupMembers() or 0
+        for i = 1, count do
+            local rName, _, _, _, _, cf = GetRaidRosterInfo(i)
+            if not isSecret(rName) and type(rName) == 'string' and rName ~= '' then
+                local rShort = rName:match('^([^%-]+)') or rName
+                if sender == rName or shortSender == rShort then
+                    return rName, (not isSecret(cf) and cf) or nil
+                end
+            end
+        end
+    elseif type(IsInGroup) == 'function' and IsInGroup() and type(GetNumGroupMembers) == 'function' and type(UnitName) == 'function' then
+        local count = math.max(0, (GetNumGroupMembers() or 1) - 1)
+        for i = 1, math.min(count, 4) do
+            local u = 'party' .. i
+            local uName = UnitName(u)
+            if not isSecret(uName) and type(uName) == 'string' and uName ~= '' then
+                local uShort = uName:match('^([^%-]+)') or uName
+                if sender == uName or shortSender == uShort then
+                    local _, cf = type(UnitClass) == 'function' and UnitClass(u)
+                    return uName, (not isSecret(cf) and cf) or nil
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+function RC:ApplyRemoteCast(sender, spellKey, cdSeconds)
+    if self._sampleShown then return false end
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' then return false end
+    if isSecret(spellKey) or type(spellKey) ~= 'string' then return false end
+    if isSecret(cdSeconds) then return false end
+    local def = defByKey[spellKey]
     if not def then return false end
-    local name = overrideName
-    local classFile = overrideClass
-    if (not name or name == '') and unit and type(UnitName) == 'function' then
-        name = UnitName(unit)
-    end
-    if (not classFile or classFile == '') and unit and type(UnitClass) == 'function' then
-        local _, cf = UnitClass(unit)
-        classFile = cf
-    end
-    if type(name) ~= 'string' or name == '' then return false end
-    local sName, sIcon = fetchSpellInfo(def.id)
+    local cd = tonumber(cdSeconds)
+    if not cd or math.floor(cd) ~= cd or cd < 10 or cd > 7200 then return false end
+    local name, classFile = resolveSenderIdentity(sender)
+    if not name or name == '' then return false end
     local now = nowClock()
     local key = name .. ':' .. def.key
+    local prevRemote = lastRemoteByKey[key]
+    if prevRemote and (now - prevRemote) < 2 then return false end
+    lastRemoteByKey[key] = now
+    local sName, sIcon = fetchSpellInfo(def.id)
+    if def.talentTree then
+        confirmedTalentKeys[key] = true
+        if not rosterByKey[key] then
+            rosterByKey[key] = {
+                name = name,
+                classFile = classFile or def.class,
+                spellKey = def.key,
+                cd = cd,
+                icon = sIcon or FALLBACK_ICON,
+                spellName = sName or def.label or def.key,
+            }
+        end
+    end
     activeTimers[key] = {
         name = name,
         classFile = classFile or def.class,
         spellKey = def.key,
         icon = sIcon or FALLBACK_ICON,
         spellName = sName or def.label or def.key,
-        cd = def.cd,
-        expiresAt = now + def.cd,
+        cd = cd,
+        expiresAt = now + cd,
     }
+    if widget and widget:IsShown() then
+        self:RefreshUI()
+    end
+    return true
+end
+
+local function buildLocalKnownPayload()
+    local foundAnyApi = false
+    local learned = {}
+    for _, def in ipairs(SPELL_DEFS) do
+        if def.talentTree then
+            local known = isLocalSpellKnown(def.id)
+            if known ~= nil then
+                foundAnyApi = true
+                if known == true then
+                    learned[#learned + 1] = def.key
+                end
+            end
+        end
+    end
+    if not foundAnyApi then return nil end
+    if #learned == 0 then return '-' end
+    return table.concat(learned, ',')
+end
+
+local function broadcastLocalKnownTalents(force)
+    if RC._sampleShown then return false end
+    local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+    local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+    if not (inRaid or inGroup) then return false end
+    local comm = OldKraken.Communication
+    if not comm or type(comm.SendProtocol) ~= 'function' then return false end
+    local payload = buildLocalKnownPayload()
+    if not payload then return false end
+    local now = nowClock()
+    if not force and payload == lastKnownPayloadSent and (now - lastKnownBroadcastAt) < 10 then
+        return false
+    end
+    local ok = comm:SendProtocol('RCDK', payload)
+    if ok == true then
+        lastKnownPayloadSent = payload
+        lastKnownBroadcastAt = now
+        return true
+    end
+    return false
+end
+
+function RC:ReceiveKnownSync(sender, _, payload)
+    if self._sampleShown then return false end
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' or #sender > 128 then return false end
+    if isSecret(payload) or type(payload) ~= 'string' or payload == '' or #payload > 128 then return false end
+    local name = resolveSenderIdentity(sender)
+    if not name or name == '' then return false end
+    local map = {}
+    if payload ~= '-' then
+        for token in payload:gmatch('[^,]+') do
+            local def = defByKey[token]
+            if not def or not def.talentTree then return false end
+            map[token] = true
+        end
+    end
+    exactKnownTalentsByName[name] = map
+    clearConfirmedTalentsForPlayer(name)
+    if widget and widget:IsShown() then
+        refreshRosterCache()
+        self:RefreshUI()
+    end
+    return true
+end
+
+function RC:ReceiveSync(sender, _, payload)
+    if isSecret(sender) or type(sender) ~= 'string' or sender == '' or #sender > 128 then return false end
+    if isSecret(payload) or type(payload) ~= 'string' or payload == '' or #payload > 64 then return false end
+    local spellKey, cdRaw = payload:match('^([a-z_]+)%^(%d+)$')
+    if not spellKey then return false end
+    return self:ApplyRemoteCast(sender, spellKey, cdRaw)
+end
+
+function RC:RecordCast(unit, spellId, overrideName, overrideClass)
+    if isSecret(spellId) then return false end
+    local def = matchSpellDef(spellId)
+    if not def then return false end
+    local name = (not isSecret(overrideName)) and overrideName or nil
+    local classFile = (not isSecret(overrideClass)) and overrideClass or nil
+    if unit ~= nil and isSecret(unit) then
+        if not name or name == '' then return false end
+    else
+        if (not name or name == '') and unit and type(UnitName) == 'function' then
+            name = UnitName(unit)
+        end
+        if (not classFile or classFile == '') and unit and type(UnitClass) == 'function' then
+            local _, cf = UnitClass(unit)
+            classFile = cf
+        end
+    end
+    if isSecret(name) or type(name) ~= 'string' or name == '' then return false end
+    if isSecret(classFile) then classFile = nil end
+    local sName, sIcon = fetchSpellInfo(def.id)
+    local now = nowClock()
+    local key = name .. ':' .. def.key
+    if not self._sampleShown and def.talentTree then
+        confirmedTalentKeys[key] = true
+        if not rosterByKey[key] then
+            rosterByKey[key] = {
+                name = name,
+                classFile = classFile or def.class,
+                spellKey = def.key,
+                cd = def.cd,
+                icon = sIcon or FALLBACK_ICON,
+                spellName = sName or def.label or def.key,
+            }
+        end
+    end
+    local cd = def.cd
+    if unit == 'player' then
+        cd = readLocalCooldownDuration(spellId, def.cd)
+    end
+    local timerEntry = {
+        name = name,
+        classFile = classFile or def.class,
+        spellKey = def.key,
+        icon = sIcon or FALLBACK_ICON,
+        spellName = sName or def.label or def.key,
+        cd = cd,
+        expiresAt = now + cd,
+    }
+    activeTimers[key] = timerEntry
+    if unit == 'player' then
+        if C_Timer and type(C_Timer.After) == 'function' and not self._sampleShown then
+            local castNow = now
+            C_Timer.After(0.05, function()
+                if RC._sampleShown then return end
+                if activeTimers[key] ~= timerEntry then return end
+                local realCd = readLocalCooldownDuration(spellId, cd)
+                timerEntry.cd = realCd
+                timerEntry.expiresAt = castNow + realCd
+                if widget and widget:IsShown() then RC:RefreshUI() end
+                broadcastLocalCast(def, realCd)
+            end)
+        else
+            broadcastLocalCast(def, cd)
+        end
+    end
     if widget and widget:IsShown() then
         self:RefreshUI()
     end
@@ -942,6 +1562,12 @@ end
 
 function RC:Reset()
     activeTimers = {}
+    confirmedTalentKeys = {}
+    exactKnownTalentsByName = {}
+    lastKnownSpecPointsByName = {}
+    lastRemoteByKey = {}
+    lastKnownPayloadSent = nil
+    lastKnownBroadcastAt = 0
     local cfg = getSettings()
     if cfg then
         cfg.point, cfg.x, cfg.y, cfg.scale = 'TOPRIGHT', -260, -180, 1
@@ -979,7 +1605,7 @@ function RC:ShowSample(mode)
             { name = 'Corvus Nightwing', classFile = 'WARLOCK' },
         }
         for _, m in ipairs(raid20) do
-            addUnitSpells(m.name, m.classFile)
+            addUnitSpells(m.name, m.classFile, nil, true)
         end
         activeSamples = {
             { name = 'Tarkan Windfury',  classFile = 'WARRIOR', def = defByKey.shield_wall,    rem = 1120 },
@@ -990,8 +1616,8 @@ function RC:ShowSample(mode)
             { name = 'Sera Whitefeather',classFile = 'PRIEST',  def = defByKey.power_infusion, rem = 155  }, -- shows 0 ready on icon!
         }
     else
-        addUnitSpells('TankOne', 'WARRIOR')
-        addUnitSpells('DruidOne', 'DRUID')
+        addUnitSpells('TankOne', 'WARRIOR', nil, true)
+        addUnitSpells('DruidOne', 'DRUID', nil, true)
         activeSamples = {
             { name = 'TankOne',  classFile = 'WARRIOR', def = defByKey.shield_wall, rem = 420 },
             { name = 'DruidOne', classFile = 'DRUID',   def = defByKey.rebirth,     rem = 95  },
@@ -1047,6 +1673,7 @@ function RC:Initialize()
             end
             refreshRosterCache()
             registerGroupCastEvents()
+            broadcastLocalKnownTalents(false)
             if cfg and cfg.enabled == true then
                 if inRaid then
                     if not (widget and widget:IsShown()) then
@@ -1064,6 +1691,7 @@ function RC:Initialize()
             local cfg = getSettings()
             if RC._sampleShown or not (cfg and cfg.enabled == true) then return end
             if not isTrackedCastUnit(unit) then return end
+            if unit == 'player' and selfCastFrame then return end
             RC:RecordCast(unit, spellId)
         end
     end)
@@ -1071,14 +1699,45 @@ function RC:Initialize()
         pcall(eventFrame.RegisterEvent, eventFrame, 'GROUP_ROSTER_UPDATE')
         pcall(eventFrame.RegisterEvent, eventFrame, 'PLAYER_ENTERING_WORLD')
     end
+    -- Lightweight self-cast listener broadcasts own CDs to the raid even when panel is hidden
+    selfCastFrame = CreateFrame('Frame')
+    selfCastFrame:SetScript('OnEvent', function(_, _, unit, _, spellId)
+        if unit ~= 'player' or RC._sampleShown then return end
+        local inRaid = type(IsInRaid) == 'function' and IsInRaid()
+        local inGroup = type(IsInGroup) == 'function' and IsInGroup()
+        if not (inRaid or inGroup) then return end
+        RC:RecordCast('player', spellId)
+    end)
+    if type(selfCastFrame.RegisterUnitEvent) == 'function' then
+        pcall(selfCastFrame.RegisterUnitEvent, selfCastFrame, 'UNIT_SPELLCAST_SUCCEEDED', 'player')
+    end
     refreshRosterCache()
     registerGroupCastEvents()
+    broadcastLocalKnownTalents(true)
     local cfg = getSettings()
     if cfg and cfg.enabled == true and type(IsInRaid) == 'function' and IsInRaid() then
         self:Show()
     end
 end
 
+if OldKraken.Communication and type(OldKraken.Communication.RegisterHandler) == 'function' then
+    OldKraken.Communication:RegisterHandler('RCD', function(sender, _, payload)
+        RC:ReceiveSync(sender, nil, payload)
+    end)
+    OldKraken.Communication:RegisterHandler('RCDK', function(sender, _, payload)
+        RC:ReceiveKnownSync(sender, nil, payload)
+    end)
+end
+
 if type(OldKraken.On) == 'function' then
-    OldKraken:On('READY', function() RC:Initialize() end)
+    OldKraken:On('INITIALIZED', function() RC:Initialize() end)
+    OldKraken:On('ROSTER_ADDON_CHANGED', function()
+        if not RC._sampleShown then
+            broadcastLocalKnownTalents(false)
+            if widget and widget:IsShown() then
+                refreshRosterCache()
+                RC:RefreshUI()
+            end
+        end
+    end)
 end

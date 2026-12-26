@@ -2,7 +2,7 @@ local ADDON_NAME = ...
 
 OldKraken = OldKraken or {}
 OldKraken.name = ADDON_NAME
-OldKraken.version = "0.5.21"
+OldKraken.version = "0.5.22"
 local metadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
 if type(metadata)=='function' and type(ADDON_NAME)=='string' then
     local ok,version=pcall(metadata,ADDON_NAME,'Version')
@@ -43,7 +43,7 @@ OldKraken.UIStyle.Colors = {
     actionBlue = {0.24, 0.38, 0.75, 0.24},
     scrollTrack = {0.035, 0.045, 0.068, 0.9},
     scrollThumb = {0.34, 0.41, 0.56, 0.95},
-    text = {0.93, 0.94, 0.96},
+    text = {0.84, 0.87, 0.91},
     mutedText = {0.63, 0.67, 0.73},
     dropdownTint = {0.68, 0.59, 0.42},
     -- Redesign palette: selection, zebra rows and status colours.
@@ -281,40 +281,35 @@ function OldKraken.UIStyle.Window(frame)
             end
         end
         if not close.oldKrakenStyled then
+            local mediaBase = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\'
             local fill = close:CreateTexture(nil, 'BACKGROUND')
             fill:SetAllPoints(close)
-            fill:SetColorTexture(unpack(colors.button))
+            fill:SetTexture(mediaBase .. 'PillFill.tga')
+            fill:SetVertexColor(colors.button[1], colors.button[2], colors.button[3], colors.button[4] or 1)
             close.fill = fill
-            addOutline(close, colors.buttonEdge)
 
-            local crossParts = {}
-            local function setCrossColor(r, g, b, a)
-                for _, part in ipairs(crossParts) do
-                    part:SetColorTexture(r, g, b, a or 1)
-                end
-            end
-            for d = -4, 4 do
-                local p1 = close:CreateTexture(nil, 'OVERLAY')
-                p1:SetSize(2, 2)
-                p1:SetPoint('CENTER', close, 'CENTER', d, d)
-                crossParts[#crossParts + 1] = p1
-                if d ~= 0 then
-                    local p2 = close:CreateTexture(nil, 'OVERLAY')
-                    p2:SetSize(2, 2)
-                    p2:SetPoint('CENTER', close, 'CENTER', d, -d)
-                    crossParts[#crossParts + 1] = p2
-                end
-            end
-            close.crossParts = crossParts
-            setCrossColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
+            local ring = close:CreateTexture(nil, 'BORDER')
+            ring:SetAllPoints(close)
+            ring:SetTexture(mediaBase .. 'PillRing.tga')
+            ring:SetVertexColor(colors.buttonEdge[1], colors.buttonEdge[2], colors.buttonEdge[3], colors.buttonEdge[4] or 0.85)
+            close.ring = ring
+
+            local glyph = close:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+            OldKraken.UIStyle.Font(glyph, 14, false)
+            glyph:SetPoint('CENTER', close, 'CENTER', 0, 1)
+            glyph:SetText('×')
+            glyph:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
+            close.glyph = glyph
 
             close:SetScript('OnEnter', function()
-                fill:SetColorTexture(colors.danger[1], colors.danger[2], colors.danger[3], 0.45)
-                setCrossColor(1, 1, 1, 1)
+                fill:SetVertexColor(colors.danger[1], colors.danger[2], colors.danger[3], 0.45)
+                ring:SetVertexColor(colors.danger[1], colors.danger[2], colors.danger[3], 0.85)
+                glyph:SetTextColor(1, 1, 1, 1)
             end)
             close:SetScript('OnLeave', function()
-                fill:SetColorTexture(unpack(colors.button))
-                setCrossColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
+                fill:SetVertexColor(colors.button[1], colors.button[2], colors.button[3], colors.button[4] or 1)
+                ring:SetVertexColor(colors.buttonEdge[1], colors.buttonEdge[2], colors.buttonEdge[3], colors.buttonEdge[4] or 0.85)
+                glyph:SetTextColor(colors.mutedText[1], colors.mutedText[2], colors.mutedText[3], 1)
             end)
             if type(close.SetScript) == 'function' then
                 close:SetScript('OnClick', function()
@@ -962,12 +957,12 @@ end
 
 function OldKraken.UIStyle.FontPath(weight)
     local base = 'Interface\\AddOns\\' .. (OldKraken and OldKraken.name or 'OldKraken') .. '\\Media\\Fonts\\'
-    if weight == 'semibold' then return base .. 'NotoSans-SemiBold.ttf' end
-    if weight == 'medium' then return base .. 'NotoSans-Medium.ttf' end
-    return base .. 'NotoSans-Regular.ttf'
+    if weight == 'semibold' then return base .. 'Inter-SemiBold.ttf' end
+    if weight == 'medium' then return base .. 'Inter-Medium.ttf' end
+    return base .. 'Inter-Regular.ttf'
 end
 
-function OldKraken.UIStyle.Font(fontString, size, bold)
+function OldKraken.UIStyle.Font(fontString, size, bold, outline)
     local currentPath, currentSize
     if type(fontString.GetFont) == 'function' then
         currentPath, currentSize = fontString:GetFont()
@@ -975,8 +970,15 @@ function OldKraken.UIStyle.Font(fontString, size, bold)
     local effectiveSize = size or currentSize or 13
     local weight = bold and (effectiveSize >= 15 and 'semibold' or 'medium') or 'regular'
     local path = OldKraken.UIStyle.FontPath(weight) or currentPath or STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local flags = outline and 'OUTLINE' or ''
     if type(fontString.SetFont) == 'function' then
-        fontString:SetFont(path, effectiveSize, bold and 'OUTLINE' or '')
+        fontString:SetFont(path, effectiveSize, flags)
+    end
+    if not outline and type(fontString.SetShadowOffset) == 'function' then
+        fontString:SetShadowOffset(1, -1)
+        if type(fontString.SetShadowColor) == 'function' then
+            fontString:SetShadowColor(0, 0, 0, bold and 0.65 or 0.5)
+        end
     end
     return fontString
 end

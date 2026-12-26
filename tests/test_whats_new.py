@@ -176,7 +176,7 @@ lua.execute('''
         return originalMarkSeen(self)
     end
     assert(wn ~= nil)
-    assert(#wn:GetCards() == 4)
+    assert(#wn:GetCards() == 6)
     assert(wn:CanOpenTab('roster') == true)
     assert(wn:CanOpenTab('statics') == true)
     assert(wn:CanOpenTab('groups') == true)
@@ -227,38 +227,52 @@ lua.execute('''
     -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Склад рейду по босах',
-            desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
-            enTitle = 'Boss Raid Lineups',
-            enDesc = 'For RLs: boss lineup presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
-            tab = 'rotation',
-            showOpenButton = true,
-        },
-        {
-            title = 'Закриті рейди для статика',
-            desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
-            enTitle = 'Closed Static Raids',
-            enDesc = 'RLs can now create a calendar event directly from their static. It stays closed so outsiders cannot sign up. If a replacement is needed, the RL clicks Reopen signups to open it for the whole guild.',
+            title = 'Ротація у звичайних подіях',
+            desc = 'Тепер розставляти склад по босах можна не лише в Статиках, а й у звичайних подіях календаря. Ролі зручно обирати прямо з меню, а /okr rot одразу відкриє потрібний склад.',
+            enTitle = 'Rotation in Regular Events',
+            enDesc = 'You can now build boss lineups for regular calendar events too, not just Statics. Pick roles right from the menu, and /okr rot jumps straight to the right lineup.',
             showOpenButton = false,
         },
         {
-            title = 'Кулдауни рейду',
-            desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
-            enTitle = 'Raid Cooldowns',
-            enDesc = 'Shows which key raid saves and utility cooldowns are ready or recharging. Optional toggle in Settings. Includes compact and expanded views, position lock, and Ctrl + scroll scaling.',
+            title = 'Спільні кулдауни рейду',
+            desc = 'Трекер тепер бачить, хто з рейду щойно натиснув сейв, і враховує відповідні таланти, а для твого персонажа показує точний час відновлення.',
+            enTitle = 'Shared Raid Cooldowns',
+            enDesc = 'The tracker now sees who just popped a cooldown and takes relevant talents into account, showing the exact recharge time for your own spells.',
             showOpenButton = false,
         },
         {
-            title = 'Налаштування та виправлення',
-            desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
-            enTitle = 'Settings & Fixes',
-            enDesc = 'Cleaner Settings layout so options are easier to find. Also fixed Cyrillic text rendering in Workshop order tooltips.',
+            title = 'Зручніший трекер КД',
+            desc = 'Сховай зайві здібності у «Фільтрі КД» — налаштування діє лише для тебе. У вигляді на 3 колонки порожні ховаються автоматично.',
+            enTitle = 'Cleaner CD Tracker',
+            enDesc = "Hide spells you don't need in CD Filter — it only affects your screen. In the 3-column view, empty ones hide automatically.",
+            showOpenButton = false,
+        },
+        {
+            title = 'Кнопка «+ Із статика»',
+            desc = 'Додав гравця в статик після створення події? Тисни «+ Із статика», і він зможе записатися. Поточні записи та відмови не змінюються.',
+            enTitle = '+ From static Button',
+            enDesc = 'Added a player to your static after creating the event? Hit + From static so they can sign up. Existing signups and rejections stay untouched.',
+            showOpenButton = false,
+        },
+        {
+            title = 'Швидша Майстерня',
+            desc = 'Прибрано зайві фонові перерахунки при роботі з рецептами й предметами — відкриття та прокрутка списків стали плавнішими.',
+            enTitle = 'Faster Workshop',
+            enDesc = 'Cut unnecessary background recalculations for recipes and items — opening and scrolling lists now feel smoother.',
+            showOpenButton = false,
+        },
+        {
+            title = 'Охайніший «Огляд»',
+            desc = 'Порожні картки на стартовій сторінці більше не займають місце, а в гільд-чаті уточнено підказку про онлайн-історію.',
+            enTitle = 'Cleaner Overview',
+            enDesc = 'Empty cards on the start page no longer take up space, and guild chat now clarifies that it shows online history.',
             showOpenButton = false,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 4 and #expected == 4, '0.5.20 must show the four 0.5.20 cards')
+    assert(#cards == 6 and #expected == 6, '0.5.22 must show the six 0.5.22 cards')
     local stale = {
+        'Склад рейду по босах', 'Закриті рейди для статика', 'Налаштування та виправлення',
         'Огляд гільдії', 'Статистика гільдії', 'Нагадування про події', 'Сезонне оформлення',
         'Дошка пошуку груп', 'Рівень предметів (ilvl)', 'Посилання на Discord гільдії',
         'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
@@ -276,26 +290,18 @@ lua.execute('''
     end
 
     -- Four cards must fit the symmetric 2x2 grid.
-    assert(OldKrakenWhatsNewFrame.w == 656 and OldKrakenWhatsNewFrame.h == 508, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
+    assert(OldKrakenWhatsNewFrame.w == 970 and OldKrakenWhatsNewFrame.h == 508, 'unexpected WhatsNew window size: ' .. tostring(OldKrakenWhatsNewFrame.w) .. 'x' .. tostring(OldKrakenWhatsNewFrame.h))
     local panels = {}
     for _, child in ipairs(OldKrakenWhatsNewFrame.children) do
         if child.w == 300 and child.h == 168 then panels[#panels + 1] = child end
     end
-    assert(#panels == 4, 'all four cards must be created at 300x168')
+    assert(#panels == 6, 'all six cards must be created at 300x168')
 
     local openButtons = {}
     for _, f in ipairs(_G.createdFrames) do
         if f.text == 'Відкрити' then openButtons[#openButtons + 1] = f end
     end
-    assert(#openButtons == 1, 'only rotation planner card shows an open button')
-    for i, card in ipairs(cards) do
-        if card.showOpenButton then
-            assert(card.tab == expected[i].tab, 'wrong destination for new card ' .. i)
-        end
-    end
-    openButtons[1].scripts.OnClick()
-    assert(openedRotationId == 'st_rl_1', 'rotation planner card must open the RL static directly on Rotation')
-    assert(shownPages[#shownPages] == 'statics', 'OpenRotation must open the Statics page')
+    assert(#openButtons == 0, '0.5.22 cards should not show an open button')
 
     -- Rotation shortcut is hidden when player does not lead a static.
     ownsStatic = false

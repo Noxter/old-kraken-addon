@@ -723,4 +723,53 @@ c:OnAddonMessage(c.PREFIX, packet, 'GUILD', 'Alice')
 assert(c.stats.received == receivedBefore, 'throwing canaccessvalue must block addon messages')
 ''')
 
+# RCD group-broadcast routing: RAID / PARTY only, never falls back to GUILD; whitelist on receive.
+scenario('''
+local inRaid, inGroup = false, false
+IsInRaid = function() return inRaid end
+IsInGroup = function() return inGroup end
+local rcdSent = {}
+local origSend = C_ChatInfo.SendAddonMessage
+C_ChatInfo.SendAddonMessage = function(prefix, message, channel, target)
+    rcdSent[#rcdSent + 1] = { ch = channel, msg = message, tgt = target }
+    return origSend(prefix, message, channel, target)
+end
+local got = {}
+c:RegisterHandler('RCD', function(sender, _, payload) got[#got + 1] = { sender = sender, payload = payload } end)
+
+-- Solo: rejected with no fallback to GUILD
+local okSolo, errSolo = c:SendProtocol('RCD', 'innervate^360')
+assert(not okSolo and errSolo == 'not in group', 'solo RCD must fail without GUILD fallback')
+assert(#c.queue == 0, 'solo RCD must not queue anything')
+
+-- Party: routed to PARTY
+inGroup = true
+assert(c:SendProtocol('RCD', 'innervate^360'))
+c:Pump()
+local lastParty = rcdSent[#rcdSent]
+assert(lastParty and lastParty.ch == 'PARTY', 'party RCD must send on PARTY channel')
+
+-- Raid: routed to RAID
+inRaid = true
+assert(c:SendProtocol('RCD', 'mana_tide^300'))
+c:Pump()
+local lastRaid = rcdSent[#rcdSent]
+assert(lastRaid and lastRaid.ch == 'RAID', 'raid RCD must send on RAID channel')
+
+-- Inbound: RCD accepted on RAID/PARTY, non-RCD rejected on RAID/PARTY
+local recvBefore = c.stats.received
+c:OnAddonMessage(c.PREFIX, lastRaid.msg, 'RAID', 'ShamanThree')
+assert(c.stats.received == recvBefore + 1 and #got == 1 and got[1].payload == 'mana_tide^300')
+c:OnAddonMessage(c.PREFIX, lastParty.msg, 'PARTY', 'DruidOne')
+assert(c.stats.received == recvBefore + 2 and #got == 2 and got[2].payload == 'innervate^360')
+
+assert(c:SendProtocol('ANNOUNCE', 'guild_only'))
+local guildMsg = c.queue[#c.queue].message
+c:Pump()
+local recvAfterRcd = c.stats.received
+c:OnAddonMessage(c.PREFIX, guildMsg, 'RAID', 'ShamanThree')
+c:OnAddonMessage(c.PREFIX, guildMsg, 'PARTY', 'DruidOne')
+assert(c.stats.received == recvAfterRcd, 'non-RCD GF2 must be ignored on RAID/PARTY')
+''')
+
 print('Transport reliability regression checks passed')
