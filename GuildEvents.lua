@@ -2386,9 +2386,16 @@ refresh=function()
             local rowRightEdge = canJoin and (window.leaveBaseX + dw - cancelW - 6) or (window.leaveBaseX + dw)
             local availW = math.max(100, rowRightEdge - window.leaveBaseX)
             local stX, stW = nil, nil
-            local rotX, rotW = nil, nil
+            local rotX, rotY, rotW = nil, rowY, nil
             local syncX, syncY, syncW = nil, rowY, nil
-            if stShown and rotShown and syncShown and not canJoin then
+            local grid2x2 = canJoin and stShown and rotShown and syncShown and hasReannounce
+            if grid2x2 then
+                local halfW = math.floor((dw - 6) / 2)
+                local topRowY = window.embedded and (reJoinY + 32) or (reJoinY - 32)
+                rotX, rotY, rotW = window.leaveBaseX, topRowY, halfW
+                syncX, syncY, syncW = window.leaveBaseX + halfW + 6, topRowY, dw - halfW - 6
+                stX, stW = window.leaveBaseX, halfW
+            elseif stShown and rotShown and syncShown and not canJoin then
                 rotW = dw >= 380 and 96 or 84
                 syncW = dw >= 380 and 120 or 106
                 stW = math.min(170, math.max(136, availW - rotW - syncW - 12))
@@ -2440,7 +2447,7 @@ refresh=function()
             end
             if rotShown and rotX and rotW then
                 window.rotationBtn:ClearAllPoints()
-                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rowY)
+                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rotY)
                 window.rotationBtn:SetSize(rotW, rowH)
             end
             if syncShown and syncX and syncW then
@@ -2457,9 +2464,10 @@ refresh=function()
                     window.leave:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + joinW + 6, window.leaveY)
                     window.leave:SetWidth(dw - joinW - cancelW - 12)
                     if window.reannounce then
+                        local reW = grid2x2 and (dw - math.floor((dw - 6) / 2) - 6) or cancelW
                         window.reannounce:ClearAllPoints()
-                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, reJoinY)
-                        window.reannounce:SetSize(cancelW, reJoinH)
+                        window.reannounce:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - reW, reJoinY)
+                        window.reannounce:SetSize(reW, reJoinH)
                     end
                     window.cancel:ClearAllPoints()
                     window.cancel:SetPoint('TOPLEFT', window, 'TOPLEFT', window.leaveBaseX + dw - cancelW, window.leaveY)
