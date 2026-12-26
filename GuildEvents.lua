@@ -893,6 +893,92 @@ function Events:CanManageSignups(key)
     return active and canManageSignups(events[key], identity) or false
 end
 
+local EVENT_ROLE_TO_ROTATION = { tank = 'T', healer = 'H', dps = 'D' }
+
+local function buildEventRotationTarget(key, e)
+    if not active or not storage or type(key) ~= 'string' or type(e) ~= 'table' then return nil end
+    if e.owner ~= identity or e.cancelled or e.relayed then return nil end
+    if type(storage.rotations) ~= 'table' then storage.rotations = {} end
+    if type(storage.rotations[key]) ~= 'table' then storage.rotations[key] = {} end
+    local classes = participantClasses()
+    local names = {}
+    if type(e.people) == 'table' then
+        for name in pairs(e.people) do
+            if type(name) == 'string' and name ~= '' then
+                names[#names + 1] = name
+            end
+        end
+    end
+    table.sort(names)
+    local roster = {}
+    for i = 1, #names do
+        local name = names[i]
+        local st = type(e.statuses) == 'table' and e.statuses[name] or nil
+        local att = type(e.attendance) == 'table' and e.attendance[name] or nil
+        if att ~= 'maybe' and (st == 'accepted' or st == 'reserve') then
+            local eventRole = e.people[name]
+            roster[#roster + 1] = {
+                name = name,
+                classFile = classes and classes[name] or nil,
+                role = EVENT_ROLE_TO_ROTATION[eventRole],
+                reserve = (st == 'reserve'),
+            }
+        end
+    end
+    return {
+        id = 'event:' .. key,
+        name = e.title or '',
+        size = tonumber(e.size) or 20,
+        roster = roster,
+        rotations = storage.rotations[key],
+        isEvent = true,
+        pruneUnlisted = true,
+    }
+end
+
+function Events:GetRotationTarget(key)
+    local e = type(key) == 'string' and events[key] or nil
+    if not e then return nil end
+    return buildEventRotationTarget(key, e)
+end
+
+function Events:GetNearestOwnedEventKey()
+    if not active then return nil end
+    local now = type(GetServerTime) == 'function' and GetServerTime() or 0
+    local bestRaidKey, bestRaidDist = nil, nil
+    local bestAnyKey, bestAnyDist = nil, nil
+    for key, e in pairs(events) do
+        if type(e) == 'table' and e.owner == identity and not e.cancelled and not e.relayed then
+            local w = tonumber(e.when) or 0
+            -- Prefer ongoing or upcoming events (allow up to 3h after start)
+            if w >= now - 10800 then
+                local dist = math.abs(w - now)
+                if e.kind == 'raid' then
+                    if not bestRaidDist or dist < bestRaidDist then
+                        bestRaidKey, bestRaidDist = key, dist
+                    end
+                end
+                if not bestAnyDist or dist < bestAnyDist then
+                    bestAnyKey, bestAnyDist = key, dist
+                end
+            end
+        end
+    end
+    return bestRaidKey or bestAnyKey
+end
+
+function Events:OpenRotation(key)
+    local target = self:GetRotationTarget(key)
+    if not target then return false end
+    local statics = OldKraken.GuildStatics
+    if not statics or type(statics.OpenRotationForTarget) ~= 'function' then return false end
+    local opened = statics:OpenRotationForTarget(target, 'events')
+    if opened and type(statics.SetLastRotationSource) == 'function' then
+        statics:SetLastRotationSource('event', key)
+    end
+    return opened
+end
+
 function Events:Create(title, description, when, kind, size, activity, initialRoster, staticOnly)
     if not active or count(events) >= 100 then return false end
     local validSize, validAct = validateEventFields(title, description, when, kind, size, activity)
@@ -1101,7 +1187,9 @@ function Events:Cancel(key)
     if not fitCancellation(e) then
         e.cancelled=false; e.rev=e.rev-1; e.notes, e.attendance, e.staticOnly = prevNotes, prevAttendance, prevStaticOnly; return false
     end
-    metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true; save(); fire(); return true
+    metaDirty[key]=nil; pendingMeta[key]=nil; dirty[key]=true
+    if storage and type(storage.rotations) == 'table' then storage.rotations[key] = nil end
+    save(); fire(); return true
 end
 function Events:SetStaticOnly(key, enabled)
     local e = events[key]
@@ -2148,11 +2236,15 @@ refresh=function()
                 window.staticToggle:SetText(e.staticOnly == true and T('Відкрити донабір') or T('Закрити для статика'))
             end
         end
+        local canOpenRotation = own and not e.cancelled and not e.relayed
+        if window.rotationBtn then
+            window.rotationBtn:SetShown(canOpenRotation)
+        end
         window.join:SetShown(canJoin)
         window.roleSelector:SetShown(canJoin)
         if window.detailsScroll then
-            local staticExtraH = (canToggleStatic and not canJoin) and 34 or 0
-            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or (432 - staticExtraH)) or (canJoin and 250 or (284 - staticExtraH))
+            local extraBottomH = ((canToggleStatic or canOpenRotation) and not canJoin) and 34 or 0
+            local viewH = window.embedded and (canJoin and (hasReannounce and 360 or 394) or (432 - extraBottomH)) or (canJoin and 250 or (284 - extraBottomH))
             window.detailsScroll:SetHeight(viewH)
             if window.detailsScroll.UpdateScrollChildRect then window.detailsScroll:UpdateScrollChildRect() end
             local contentH = window.detailsContent and window.detailsContent:GetHeight() or 250
@@ -2180,13 +2272,32 @@ refresh=function()
             local dw = window.detailsWidth or 400
             local reJoinY = window.embedded and -484 or (window.leaveY - 39)
             local reJoinH = window.embedded and 28 or 32
-            if window.staticToggle and window.staticToggle:IsShown() then
+            local stShown = window.staticToggle and window.staticToggle:IsShown()
+            local stX, stY = nil, nil
+            if stShown then
                 local stW = math.min(170, math.max(138, dw - 150))
-                local stY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
-                local stX = canJoin and (window.leaveBaseX + dw - 138 - stW - 6) or (window.leaveBaseX + dw - stW)
+                stY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
+                stX = canJoin and (window.leaveBaseX + dw - 138 - stW - 6) or (window.leaveBaseX + dw - stW)
                 window.staticToggle:ClearAllPoints()
                 window.staticToggle:SetPoint('TOPLEFT', window, 'TOPLEFT', stX, stY)
                 window.staticToggle:SetSize(stW, canJoin and reJoinH or 28)
+            end
+            if window.rotationBtn and window.rotationBtn:IsShown() then
+                local rotW = 104
+                local cancelW = dw >= 380 and 138 or 118
+                local rotY = canJoin and reJoinY or (window.embedded and -524 or (window.leaveY - 39))
+                local rotH = canJoin and reJoinH or 28
+                local rotX
+                if stShown and stX then
+                    rotX = stX - rotW - 6
+                elseif canJoin then
+                    rotX = window.leaveBaseX + dw - cancelW - rotW - 6
+                else
+                    rotX = window.leaveBaseX + dw - rotW
+                end
+                window.rotationBtn:ClearAllPoints()
+                window.rotationBtn:SetPoint('TOPLEFT', window, 'TOPLEFT', rotX, rotY)
+                window.rotationBtn:SetSize(rotW, rotH)
             end
             window.leave:ClearAllPoints()
             if window.cancel:IsShown() then
@@ -2254,7 +2365,7 @@ refresh=function()
         if window.participantsDivider then window.participantsDivider:Hide() end
         window.roleSummary:Hide(); window.roleFlex:Hide(); window.flexButton:Hide(); for _,button in ipairs(window.roleButtons) do button:Hide() end; for _,column in ipairs(window.roleColumns) do column:Hide() end
         window.participantHeader:Hide(); window.detailsTitle:Hide(); window.details:ClearAllPoints(); window.details:SetPoint('TOPLEFT',window.detailsContent,'TOPLEFT',0,0)
-        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; if window.staticToggle then window.staticToggle:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
+        window.details:SetText(T('Оберіть подію зі списку.')); window.inviteAll:Hide(); if window.duplicate then window.duplicate:Hide() end; if window.edit then window.edit:Hide() end; if window.assistantsBtn then window.assistantsBtn:Hide() end; if window.assistantsPanel then window.assistantsPanel:Hide() end; if window.editDesc then window.editDesc:Hide() end; if window.reannounce then window.reannounce:Hide(); window.reannounce:SetScript('OnUpdate', nil) end; if window.staticToggle then window.staticToggle:Hide() end; if window.rotationBtn then window.rotationBtn:Hide() end; window.cancel:Hide(); window.join:Hide(); window.leave:Hide(); window.roleSelector:Hide()
         if window.attChips then for _, chip in ipairs(window.attChips) do chip:Hide() end end
         if window.signupNote then window.signupNote:Hide() end
         if not window.embedded and window.detailsScroll then window.detailsScroll:SetHeight(320) end
@@ -2691,6 +2802,12 @@ local function createWindow(parent)
         end
     end,nil,{rounded=true,height=28})
     f.staticToggle:Hide()
+    f.rotationBaseX = 450 + shift + detailsWidth - 110
+    f.rotationY = embedded and -524 or -434
+    f.rotationBtn = action(f, T('Ротація'), f.rotationBaseX, f.rotationY, 110, function()
+        if selected then Events:OpenRotation(selected) end
+    end, nil, { rounded = true, height = 28 })
+    f.rotationBtn:Hide()
     function f.UpdateReannounceControl()
         local e = selected and events[selected]
         local canShow = active and not f.creationMode and type(e) == 'table' and not e.cancelled and not e.relayed
@@ -3889,7 +4006,7 @@ local function createWindow(parent)
         f.description, f.description.label,
         f.summaryBar, f.cancelCreate, f.submit,
     }
-    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.staticToggle,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
+    f.viewControls={f.empty,f.emptyAction,f.previousPage,f.nextPage,f.pageLabel,scroll,f.join,f.leave,f.cancel,f.reannounce,f.staticToggle,f.rotationBtn,f.inviteAll,f.edit,f.editDesc,f.assistantsBtn,f.roleSelector,f.detailPanel,f.signupNote}
     for _, chip in ipairs(f.attChips) do f.viewControls[#f.viewControls + 1] = chip end
     f.SetCreationMode=function(_,value) local nextMode=value==true; if (not nextMode or not f.creationMode) and f.ResetDraft then f:ResetDraft() end; f.creationMode=nextMode; refresh() end
     f:HookScript('OnShow', function()

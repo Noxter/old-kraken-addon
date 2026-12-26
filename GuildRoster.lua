@@ -5988,8 +5988,20 @@ SlashCmdList["OLDKRAKEN"] = function(message)
         if OldKraken.Workshop then OldKraken.Workshop:Show() end
         return
     elseif command == 'rot' or command == 'rotation' then
-        if OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenRotation) == 'function' then
+        if OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenSmartRotation) == 'function' then
+            OldKraken.GuildStatics:OpenSmartRotation()
+        elseif OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenRotation) == 'function' then
             OldKraken.GuildStatics:OpenRotation()
+        end
+        return
+    elseif command == 'rot event' or command == 'rotation event' then
+        if OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenSmartRotation) == 'function' then
+            OldKraken.GuildStatics:OpenSmartRotation('event')
+        end
+        return
+    elseif command == 'rot static' or command == 'rotation static' then
+        if OldKraken.GuildStatics and type(OldKraken.GuildStatics.OpenSmartRotation) == 'function' then
+            OldKraken.GuildStatics:OpenSmartRotation('static')
         end
         return
     elseif command == 'cd' or command == 'cooldowns' then

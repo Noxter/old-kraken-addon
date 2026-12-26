@@ -1144,6 +1144,7 @@ local english = {
     ["відкрити Майстерню"] = "open Workshop",
     ["відкрити Статики гільдії"] = "open Guild Statics",
     ["відкрити склад рейду по босах (для РЛів)"] = "open boss raid lineups (for RLs)",
+    ["ротація рейду по босах (остання, подія або статик)"] = "boss raid rotation (last, event, or static)",
     ["показати або сховати кулдауни рейду"] = "show or hide raid cooldowns",
     ["відкрити вікно «Що нового»"] = "open What's New window",
     ["оновити дані ростера"] = "refresh guild roster",

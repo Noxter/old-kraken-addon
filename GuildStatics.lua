@@ -2789,6 +2789,35 @@ function Statics:GetRotations(staticOrId)
     return s.rotations
 end
 
+local function getCurrentRaidMemberSet()
+    local set = {}
+    if type(IsInRaid) ~= 'function' or not IsInRaid() then return set end
+    if type(GetNumGroupMembers) ~= 'function' or type(GetRaidRosterInfo) ~= 'function' then return set end
+    local count = GetNumGroupMembers() or 0
+    for i = 1, count do
+        local rName = GetRaidRosterInfo(i)
+        if type(rName) == 'string' and rName ~= '' then
+            set[rName] = true
+        end
+    end
+    return set
+end
+
+local function pruneRotationArray(arr, allowed, inRaid)
+    if type(arr) ~= 'table' then return end
+    local write = 1
+    for read = 1, #arr do
+        local memberName = arr[read]
+        if type(memberName) == 'string' and memberName ~= '' and (allowed[memberName] or inRaid[memberName]) then
+            arr[write] = memberName
+            write = write + 1
+        end
+    end
+    for i = write, #arr do
+        arr[i] = nil
+    end
+end
+
 function Statics:EnsureDefaultRotation(staticOrId)
     local s = resolveRotationTarget(self, staticOrId)
     if type(s) ~= 'table' then return nil, 'not_found' end
@@ -2800,12 +2829,40 @@ function Statics:EnsureDefaultRotation(staticOrId)
     -- and includes any roster members added after the preset was created.
     local gCount = targetGroupCount(s)
     local hasRoster = type(s.roster) == 'table' and #s.roster > 0
+    local shouldPrune = s.pruneUnlisted == true
+    local allowed = nil
+    local inRaid = nil
+    if shouldPrune then
+        allowed = {}
+        if type(s.roster) == 'table' then
+            for _, m in ipairs(s.roster) do
+                if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' then
+                    allowed[m.name] = true
+                end
+            end
+        end
+        inRaid = getCurrentRaidMemberSet()
+    end
     for _, p in ipairs(s.rotations) do
         if type(p.groups) ~= 'table' then p.groups = {} end
         for g = 1, gCount do
             if type(p.groups[g]) ~= 'table' then p.groups[g] = {} end
         end
         if type(p.bench) ~= 'table' then p.bench = {} end
+        if shouldPrune then
+            for g = 1, #p.groups do
+                pruneRotationArray(p.groups[g], allowed, inRaid)
+            end
+            pruneRotationArray(p.bench, allowed, inRaid)
+            if type(p.roleOverrides) == 'table' then
+                for k in pairs(p.roleOverrides) do
+                    if not allowed[k] and not inRaid[k] then
+                        p.roleOverrides[k] = nil
+                    end
+                end
+                if next(p.roleOverrides) == nil then p.roleOverrides = nil end
+            end
+        end
         if hasRoster then
             local present = {}
             for _, grp in pairs(p.groups) do
@@ -2824,7 +2881,21 @@ function Statics:EnsureDefaultRotation(staticOrId)
             end
             for _, m in ipairs(s.roster) do
                 if type(m) == 'table' and type(m.name) == 'string' and m.name ~= '' and not present[m.name] then
-                    p.bench[#p.bench + 1] = m.name
+                    if s.isEvent == true and m.reserve ~= true then
+                        local placed = false
+                        for g = 1, gCount do
+                            if #p.groups[g] < ROTATION_GROUP_SIZE then
+                                p.groups[g][#p.groups[g] + 1] = m.name
+                                placed = true
+                                break
+                            end
+                        end
+                        if not placed then
+                            p.bench[#p.bench + 1] = m.name
+                        end
+                    else
+                        p.bench[#p.bench + 1] = m.name
+                    end
                     present[m.name] = true
                 end
             end

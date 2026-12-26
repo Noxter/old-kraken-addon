@@ -741,7 +741,8 @@ def test_c1_c2_c3_c4_sidecar_and_layout():
         assert(ev:Signup(ownKey, 'dps', 'maybe', 'Owner note'))
         ev:ShowEvent(ownKey)
         assert(ui.signupNote:IsShown() == false)
-        assert(ui.detailsScroll.height == 432)
+        assert(ui.detailsScroll.height == 398, 'owner rotation button reserves 34px below detailsScroll')
+        assert(ui.rotationBtn and ui.rotationBtn:IsShown() == true)
         assert(ui.reannounce._y == ui.leaveY, 'I2: owner signed-up reannounce must be on leaveY')
         local r1 = ui.signupRows[1]
         assert(r1 and r1.noteBtn and r1.noteBtn:IsShown())
