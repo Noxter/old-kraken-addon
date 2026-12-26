@@ -227,38 +227,39 @@ lua.execute('''
     -- 5. Card content, 2x2 geometry, and transitions to the matching UIHub pages
     local expected = {
         {
-            title = 'Склад рейду по босах',
-            desc = 'Для РЛів: пресети складу в Статиках, перетягування між групами, імпорт/експорт TSV, експорт у Discord та «Застосувати» в рейді.',
-            enTitle = 'Boss Raid Lineups',
-            enDesc = 'For RLs: boss lineup presets in Statics, drag-and-drop between groups, TSV import/export, Discord preview, and live raid Apply.',
+            title = 'Ротація для подій і ролі',
+            desc = 'Планувальник складу по босах тепер працює і для власних подій календаря. Додано меню вибору ролей із перевіркою класу та розумний перехід через /okr rot.',
+            enTitle = 'Event Rotations & Roles',
+            enDesc = 'Boss lineup planner now works for custom calendar events too. Added a class-checked role menu and smart /okr rot navigation.',
             tab = 'rotation',
             showOpenButton = true,
         },
         {
-            title = 'Закриті рейди для статика',
-            desc = 'РЛ тепер може створити подію в календарі одразу зі свого статика. Вона закрита — сторонні гравці не можуть записатися. Якщо потрібна заміна, РЛ натискає «Відкрити донабір», і запис відкривається для всієї гільдії.',
-            enTitle = 'Closed Static Raids',
-            enDesc = 'RLs can now create a calendar event directly from their static. It stays closed so outsiders cannot sign up. If a replacement is needed, the RL clicks Reopen signups to open it for the whole guild.',
+            title = 'Синхронізація КД рейду',
+            desc = 'Трекер кулдаунів обмінюється використаними КД і вивченими талантами у групі та рейді, а для власного персонажа читає фактичний час відкату.',
+            enTitle = 'Raid Cooldown Sync',
+            enDesc = 'The cooldown tracker syncs used cooldowns and learned talents across your party/raid and reads actual cooldown durations for your own spells.',
             showOpenButton = false,
         },
         {
-            title = 'Кулдауни рейду',
-            desc = 'Показує в рейді, які ключові сейви та підтримка готові, а які на КД. Вмикається в Налаштуваннях за бажанням. Є компактний і розгорнутий вигляд, блокування позиції та масштаб через Ctrl + скрол.',
-            enTitle = 'Raid Cooldowns',
-            enDesc = 'Shows which key raid saves and utility cooldowns are ready or recharging. Optional toggle in Settings. Includes compact and expanded views, position lock, and Ctrl + scroll scaling.',
+            title = 'Фільтр КД та 3 колонки',
+            desc = 'Новий попап «Фільтр КД» дозволяє вмикати потрібні здібності локально, а в 3-колонковому режимі порожні колонки автоматично приховуються.',
+            enTitle = 'Cooldown Filter & 3 Columns',
+            enDesc = 'New CD Filter popup lets you toggle tracked spells locally, and empty columns are automatically hidden in 3-column layout.',
             showOpenButton = false,
         },
         {
-            title = 'Налаштування та виправлення',
-            desc = 'Оновлено структуру Налаштувань — потрібні опції тепер простіше знаходити. Також виправлено відображення кирилиці в підказках замовлень Майстерні.',
-            enTitle = 'Settings & Fixes',
-            enDesc = 'Cleaner Settings layout so options are easier to find. Also fixed Cyrillic text rendering in Workshop order tooltips.',
+            title = '«+ Із статика» та оптимізація',
+            desc = 'У закриті події для статика тепер можна підтягнути нових учасників однією кнопкою «+ Із статика». Також зменшено навантаження у Майстерні та згортаються порожні картки в «00 Огляд».',
+            enTitle = '+ From static & Performance',
+            enDesc = 'Pull newly recruited static members into closed static-only events with one click using + From static. Also lowered Workshop CPU usage and collapsed empty cards in Overview.',
             showOpenButton = false,
         },
     }
     local cards = wn:GetCards()
-    assert(#cards == 4 and #expected == 4, '0.5.20 must show the four 0.5.20 cards')
+    assert(#cards == 4 and #expected == 4, '0.5.22 must show the four 0.5.22 cards')
     local stale = {
+        'Склад рейду по босах', 'Закриті рейди для статика', 'Налаштування та виправлення',
         'Огляд гільдії', 'Статистика гільдії', 'Нагадування про події', 'Сезонне оформлення',
         'Дошка пошуку груп', 'Рівень предметів (ilvl)', 'Посилання на Discord гільдії',
         'Резервісти понад 40 учасників', 'Масова зміна рангів', 'Фільтр неактивності в ростері',
